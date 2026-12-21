@@ -1,0 +1,48 @@
+{
+  "before": {
+    "at": "2026-11-09T21:42:50.393Z",
+    "media": {
+      "startedAt": "2026-11-09T21:36:19.926Z",
+      "events": []
+    },
+    "video": [
+      {
+        "time": 424.315285,
+        "paused": false,
+        "ready": 4
+      }
+    ],
+    "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+  },
+  "restored": {
+    "at": "2026-11-09T21:43:30.408Z",
+    "media": {
+      "startedAt": "2026-11-09T21:36:19.926Z",
+      "events": []
+    },
+    "video": [
+      {
+        "time": 464.33286,
+        "paused": false,
+        "ready": 4
+      }
+    ],
+    "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo\n!\nNo se pudo reproducir el flujo HLS\nFalló la carga del flujo HLS. Consultando el diagnóstico de transporte disponible.\nReintentar"
+  },
+  "after": {
+    "at": "2026-11-09T21:43:42.417Z",
+    "media": {
+      "startedAt": "2026-11-09T21:36:19.926Z",
+      "events": []
+    },
+    "video": [
+      {
+        "time": 0,
+        "paused": true,
+        "ready": 0
+      }
+    ],
+    "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo\n!\nLa sesión de reproducción ha caducado\nVuelve al catálogo para iniciar el contenido otra vez.\nReintentar"
+  },
+  "scenario": "Controlled blocking of heartbeat only for 40 seconds; not spontaneous provider failure"
+}

@@ -1,0 +1,3098 @@
+{
+  "scenario": "LA 1 HD real playback; intended 15-minute test stopped after reproducing a persistent failure without fault injection",
+  "elapsedSeconds": 495,
+  "samples": [
+    {
+      "at": "2026-11-09T21:46:33.844Z",
+      "time": 50.991421,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          80.005333
+        ]
+      ],
+      "frames": 1052,
+      "dropped": 0,
+      "heapMB": 36,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:46:38.847Z",
+      "time": 55.993905,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          80.005333
+        ]
+      ],
+      "frames": 1302,
+      "dropped": 0,
+      "heapMB": 37,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:46:43.850Z",
+      "time": 60.99689,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          90.010666
+        ]
+      ],
+      "frames": 1552,
+      "dropped": 0,
+      "heapMB": 36,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:46:48.852Z",
+      "time": 66.003293,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          90.010666
+        ]
+      ],
+      "frames": 1802,
+      "dropped": 0,
+      "heapMB": 37,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:46:53.854Z",
+      "time": 71.005514,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          100.015999
+        ]
+      ],
+      "frames": 2052,
+      "dropped": 0,
+      "heapMB": 36,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:46:58.857Z",
+      "time": 76.008069,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          100.015999
+        ]
+      ],
+      "frames": 2302,
+      "dropped": 0,
+      "heapMB": 36,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:47:03.858Z",
+      "time": 81.009002,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          109.999999
+        ]
+      ],
+      "frames": 2552,
+      "dropped": 0,
+      "heapMB": 36,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:47:08.862Z",
+      "time": 86.012946,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          109.999999
+        ]
+      ],
+      "frames": 2802,
+      "dropped": 0,
+      "heapMB": 36,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:47:13.864Z",
+      "time": 91.014933,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          120.005333
+        ]
+      ],
+      "frames": 3052,
+      "dropped": 0,
+      "heapMB": 37,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:47:18.867Z",
+      "time": 96.012617,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          120.005333
+        ]
+      ],
+      "frames": 3302,
+      "dropped": 0,
+      "heapMB": 37,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:47:23.869Z",
+      "time": 101.013966,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          130.010666
+        ]
+      ],
+      "frames": 3552,
+      "dropped": 0,
+      "heapMB": 36,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:47:28.872Z",
+      "time": 106.016757,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          130.010666
+        ]
+      ],
+      "frames": 3802,
+      "dropped": 0,
+      "heapMB": 36,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:47:33.873Z",
+      "time": 111.022422,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          140.015999
+        ]
+      ],
+      "frames": 4052,
+      "dropped": 0,
+      "heapMB": 60,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:47:38.877Z",
+      "time": 116.025486,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          140.015999
+        ]
+      ],
+      "frames": 4302,
+      "dropped": 0,
+      "heapMB": 60,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:47:43.879Z",
+      "time": 121.026887,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          149.999999
+        ]
+      ],
+      "frames": 4552,
+      "dropped": 0,
+      "heapMB": 36,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:47:48.882Z",
+      "time": 126.029603,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          149.999999
+        ]
+      ],
+      "frames": 4802,
+      "dropped": 0,
+      "heapMB": 36,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:47:53.883Z",
+      "time": 131.030931,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          160.005333
+        ]
+      ],
+      "frames": 5053,
+      "dropped": 0,
+      "heapMB": 36,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:47:58.886Z",
+      "time": 136.033428,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          160.005333
+        ]
+      ],
+      "frames": 5303,
+      "dropped": 0,
+      "heapMB": 36,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:48:03.887Z",
+      "time": 141.030495,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          170.010666
+        ]
+      ],
+      "frames": 5553,
+      "dropped": 0,
+      "heapMB": 35,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:48:08.891Z",
+      "time": 146.0345,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          170.010666
+        ]
+      ],
+      "frames": 5803,
+      "dropped": 0,
+      "heapMB": 35,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:48:13.894Z",
+      "time": 151.036762,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          180.015999
+        ]
+      ],
+      "frames": 6053,
+      "dropped": 0,
+      "heapMB": 35,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:48:18.896Z",
+      "time": 156.043431,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          180.015999
+        ]
+      ],
+      "frames": 6303,
+      "dropped": 0,
+      "heapMB": 35,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:48:23.898Z",
+      "time": 161.045234,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          189.999999
+        ]
+      ],
+      "frames": 6553,
+      "dropped": 0,
+      "heapMB": 35,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:48:28.901Z",
+      "time": 166.048357,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          189.999999
+        ]
+      ],
+      "frames": 6804,
+      "dropped": 0,
+      "heapMB": 35,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:48:33.902Z",
+      "time": 171.049224,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          200.005333
+        ]
+      ],
+      "frames": 7054,
+      "dropped": 0,
+      "heapMB": 34,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:48:38.907Z",
+      "time": 176.05369,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          200.005333
+        ]
+      ],
+      "frames": 7304,
+      "dropped": 0,
+      "heapMB": 35,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:48:43.908Z",
+      "time": 181.055214,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          210.010666
+        ]
+      ],
+      "frames": 7554,
+      "dropped": 0,
+      "heapMB": 35,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:48:48.911Z",
+      "time": 186.053878,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          210.010666
+        ]
+      ],
+      "frames": 7804,
+      "dropped": 0,
+      "heapMB": 35,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:48:53.912Z",
+      "time": 191.05456,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          220.015999
+        ]
+      ],
+      "frames": 8054,
+      "dropped": 0,
+      "heapMB": 34,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:48:58.916Z",
+      "time": 196.058253,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          220.015999
+        ]
+      ],
+      "frames": 8305,
+      "dropped": 0,
+      "heapMB": 35,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:49:03.917Z",
+      "time": 201.064102,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          229.999999
+        ]
+      ],
+      "frames": 8555,
+      "dropped": 0,
+      "heapMB": 35,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:49:08.922Z",
+      "time": 206.068308,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          229.999999
+        ]
+      ],
+      "frames": 8805,
+      "dropped": 0,
+      "heapMB": 35,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:49:13.923Z",
+      "time": 211.069835,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          240.005333
+        ]
+      ],
+      "frames": 9055,
+      "dropped": 0,
+      "heapMB": 35,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:49:18.926Z",
+      "time": 216.072221,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          240.005333
+        ]
+      ],
+      "frames": 9305,
+      "dropped": 0,
+      "heapMB": 35,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:49:23.928Z",
+      "time": 221.07289,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          250.010666
+        ]
+      ],
+      "frames": 9555,
+      "dropped": 0,
+      "heapMB": 34,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:49:28.931Z",
+      "time": 226.074635,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          250.010666
+        ]
+      ],
+      "frames": 9806,
+      "dropped": 0,
+      "heapMB": 35,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:49:33.933Z",
+      "time": 231.07262,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          260.015999
+        ]
+      ],
+      "frames": 10056,
+      "dropped": 0,
+      "heapMB": 35,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:49:38.937Z",
+      "time": 236.076606,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          260.015999
+        ]
+      ],
+      "frames": 10306,
+      "dropped": 0,
+      "heapMB": 35,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:49:43.939Z",
+      "time": 241.078467,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          269.999999
+        ]
+      ],
+      "frames": 10556,
+      "dropped": 0,
+      "heapMB": 33,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:49:48.942Z",
+      "time": 246.08574,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          269.999999
+        ]
+      ],
+      "frames": 10806,
+      "dropped": 0,
+      "heapMB": 34,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:49:53.943Z",
+      "time": 251.087055,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          280.005333
+        ]
+      ],
+      "frames": 11056,
+      "dropped": 0,
+      "heapMB": 35,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:49:58.947Z",
+      "time": 256.090711,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          30.06,
+          280.005333
+        ]
+      ],
+      "frames": 11307,
+      "dropped": 0,
+      "heapMB": 35,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:50:03.948Z",
+      "time": 261.09159,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          40.06,
+          290.010666
+        ]
+      ],
+      "frames": 11557,
+      "dropped": 0,
+      "heapMB": 34,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:50:08.952Z",
+      "time": 266.095459,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          40.06,
+          290.010666
+        ]
+      ],
+      "frames": 11807,
+      "dropped": 0,
+      "heapMB": 34,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:50:13.953Z",
+      "time": 271.096702,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          50.06,
+          300.015999
+        ]
+      ],
+      "frames": 12057,
+      "dropped": 0,
+      "heapMB": 33,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:50:18.956Z",
+      "time": 276.095477,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          50.06,
+          300.015999
+        ]
+      ],
+      "frames": 12307,
+      "dropped": 0,
+      "heapMB": 34,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:50:23.959Z",
+      "time": 281.097568,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          60.06,
+          309.999999
+        ]
+      ],
+      "frames": 12557,
+      "dropped": 0,
+      "heapMB": 34,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:50:28.961Z",
+      "time": 286.099735,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          60.06,
+          309.999999
+        ]
+      ],
+      "frames": 12807,
+      "dropped": 0,
+      "heapMB": 35,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:50:33.964Z",
+      "time": 291.106891,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          70.06,
+          320.005333
+        ]
+      ],
+      "frames": 13057,
+      "dropped": 0,
+      "heapMB": 34,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:50:38.967Z",
+      "time": 296.109936,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          70.06,
+          320.005333
+        ]
+      ],
+      "frames": 13307,
+      "dropped": 0,
+      "heapMB": 35,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:50:43.968Z",
+      "time": 301.110993,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          80.06,
+          330.010666
+        ]
+      ],
+      "frames": 13557,
+      "dropped": 0,
+      "heapMB": 34,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:50:48.972Z",
+      "time": 306.114575,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          80.06,
+          330.010666
+        ]
+      ],
+      "frames": 13807,
+      "dropped": 0,
+      "heapMB": 35,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:50:53.973Z",
+      "time": 311.115698,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          90.06,
+          340.015999
+        ]
+      ],
+      "frames": 14057,
+      "dropped": 0,
+      "heapMB": 34,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:50:58.977Z",
+      "time": 316.119652,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          90.06,
+          340.015999
+        ]
+      ],
+      "frames": 14308,
+      "dropped": 0,
+      "heapMB": 34,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:51:03.978Z",
+      "time": 321.116896,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          100.06,
+          349.999999
+        ]
+      ],
+      "frames": 14558,
+      "dropped": 0,
+      "heapMB": 34,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:51:08.983Z",
+      "time": 326.120784,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          100.06,
+          349.999999
+        ]
+      ],
+      "frames": 14808,
+      "dropped": 0,
+      "heapMB": 35,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:51:13.985Z",
+      "time": 331.122623,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          110.06,
+          360.005333
+        ]
+      ],
+      "frames": 15058,
+      "dropped": 0,
+      "heapMB": 35,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:51:18.987Z",
+      "time": 336.129496,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          110.06,
+          360.005333
+        ]
+      ],
+      "frames": 15308,
+      "dropped": 0,
+      "heapMB": 35,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:51:23.989Z",
+      "time": 341.131276,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          120.06,
+          370.010666
+        ]
+      ],
+      "frames": 15558,
+      "dropped": 1,
+      "heapMB": 34,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:51:28.992Z",
+      "time": 346.134295,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          120.06,
+          370.010666
+        ]
+      ],
+      "frames": 15809,
+      "dropped": 1,
+      "heapMB": 34,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:51:33.993Z",
+      "time": 351.134889,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          130.06,
+          380.015999
+        ]
+      ],
+      "frames": 16059,
+      "dropped": 1,
+      "heapMB": 34,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:51:38.998Z",
+      "time": 356.139249,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          130.06,
+          380.015999
+        ]
+      ],
+      "frames": 16309,
+      "dropped": 1,
+      "heapMB": 34,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:51:43.999Z",
+      "time": 361.141104,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          140.06,
+          389.999999
+        ]
+      ],
+      "frames": 16559,
+      "dropped": 1,
+      "heapMB": 35,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:51:49.002Z",
+      "time": 366.139448,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          140.06,
+          389.999999
+        ]
+      ],
+      "frames": 16809,
+      "dropped": 1,
+      "heapMB": 35,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:51:54.004Z",
+      "time": 371.141164,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 17059,
+      "dropped": 1,
+      "heapMB": 34,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:51:59.007Z",
+      "time": 376.143692,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 17310,
+      "dropped": 1,
+      "heapMB": 34,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:52:04.009Z",
+      "time": 381.150548,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 17560,
+      "dropped": 1,
+      "heapMB": 10,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:52:09.012Z",
+      "time": 386.15309,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 17810,
+      "dropped": 1,
+      "heapMB": 10,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:52:14.013Z",
+      "time": 391.154588,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 18060,
+      "dropped": 1,
+      "heapMB": 10,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:52:19.016Z",
+      "time": 396.156977,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 18310,
+      "dropped": 1,
+      "heapMB": 10,
+      "events": [],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:52:24.019Z",
+      "time": 339.526433,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 18573,
+      "dropped": 1,
+      "heapMB": 10,
+      "events": [
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:22.785Z",
+          "time": 399.925803
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:23.365Z",
+          "time": 339.136
+        },
+        {
+          "event": "playing",
+          "at": "2026-11-09T21:52:23.535Z",
+          "time": 339.136
+        }
+      ],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:52:29.021Z",
+      "time": 344.524816,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 18823,
+      "dropped": 1,
+      "heapMB": 10,
+      "events": [
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:22.785Z",
+          "time": 399.925803
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:23.365Z",
+          "time": 339.136
+        },
+        {
+          "event": "playing",
+          "at": "2026-11-09T21:52:23.535Z",
+          "time": 339.136
+        }
+      ],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:52:34.023Z",
+      "time": 349.526527,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 19074,
+      "dropped": 1,
+      "heapMB": 10,
+      "events": [
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:22.785Z",
+          "time": 399.925803
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:23.365Z",
+          "time": 339.136
+        },
+        {
+          "event": "playing",
+          "at": "2026-11-09T21:52:23.535Z",
+          "time": 339.136
+        }
+      ],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:52:39.025Z",
+      "time": 354.52863,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 19324,
+      "dropped": 1,
+      "heapMB": 10,
+      "events": [
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:22.785Z",
+          "time": 399.925803
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:23.365Z",
+          "time": 339.136
+        },
+        {
+          "event": "playing",
+          "at": "2026-11-09T21:52:23.535Z",
+          "time": 339.136
+        }
+      ],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:52:44.027Z",
+      "time": 359.529847,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 19574,
+      "dropped": 1,
+      "heapMB": 10,
+      "events": [
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:22.785Z",
+          "time": 399.925803
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:23.365Z",
+          "time": 339.136
+        },
+        {
+          "event": "playing",
+          "at": "2026-11-09T21:52:23.535Z",
+          "time": 339.136
+        }
+      ],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo"
+    },
+    {
+      "at": "2026-11-09T21:52:49.030Z",
+      "time": 364.536189,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 19824,
+      "dropped": 1,
+      "heapMB": 10,
+      "events": [
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:22.785Z",
+          "time": 399.925803
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:23.365Z",
+          "time": 339.136
+        },
+        {
+          "event": "playing",
+          "at": "2026-11-09T21:52:23.535Z",
+          "time": 339.136
+        }
+      ],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo\n!\nNo se pudo reproducir el flujo HLS\nFalló la carga del flujo HLS. Consultando el diagnóstico de transporte disponible.\nReintentar"
+    },
+    {
+      "at": "2026-11-09T21:52:54.032Z",
+      "time": 369.545767,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 20074,
+      "dropped": 1,
+      "heapMB": 10,
+      "events": [
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:22.785Z",
+          "time": 399.925803
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:23.365Z",
+          "time": 339.136
+        },
+        {
+          "event": "playing",
+          "at": "2026-11-09T21:52:23.535Z",
+          "time": 339.136
+        }
+      ],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo\n!\nNo se pudo reproducir el flujo HLS\nFalló la carga del flujo HLS. Consultando el diagnóstico de transporte disponible.\nReintentar"
+    },
+    {
+      "at": "2026-11-09T21:52:59.034Z",
+      "time": 374.543503,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 20324,
+      "dropped": 1,
+      "heapMB": 10,
+      "events": [
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:22.785Z",
+          "time": 399.925803
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:23.365Z",
+          "time": 339.136
+        },
+        {
+          "event": "playing",
+          "at": "2026-11-09T21:52:23.535Z",
+          "time": 339.136
+        }
+      ],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo\n!\nNo se pudo reproducir el flujo HLS\nFalló la carga del flujo HLS. Consultando el diagnóstico de transporte disponible.\nReintentar"
+    },
+    {
+      "at": "2026-11-09T21:53:04.036Z",
+      "time": 379.545096,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 20574,
+      "dropped": 1,
+      "heapMB": 10,
+      "events": [
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:22.785Z",
+          "time": 399.925803
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:23.365Z",
+          "time": 339.136
+        },
+        {
+          "event": "playing",
+          "at": "2026-11-09T21:52:23.535Z",
+          "time": 339.136
+        }
+      ],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo\n!\nNo se pudo reproducir el flujo HLS\nFalló la carga del flujo HLS. Consultando el diagnóstico de transporte disponible.\nReintentar"
+    },
+    {
+      "at": "2026-11-09T21:53:09.038Z",
+      "time": 384.546908,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 20824,
+      "dropped": 1,
+      "heapMB": 11,
+      "events": [
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:22.785Z",
+          "time": 399.925803
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:23.365Z",
+          "time": 339.136
+        },
+        {
+          "event": "playing",
+          "at": "2026-11-09T21:52:23.535Z",
+          "time": 339.136
+        }
+      ],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo\n!\nNo se pudo reproducir el flujo HLS\nFalló la carga del flujo HLS. Consultando el diagnóstico de transporte disponible.\nReintentar"
+    },
+    {
+      "at": "2026-11-09T21:53:14.040Z",
+      "time": 389.541084,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 21074,
+      "dropped": 1,
+      "heapMB": 10,
+      "events": [
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:22.785Z",
+          "time": 399.925803
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:23.365Z",
+          "time": 339.136
+        },
+        {
+          "event": "playing",
+          "at": "2026-11-09T21:52:23.535Z",
+          "time": 339.136
+        }
+      ],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo\n!\nNo se pudo reproducir el flujo HLS\nFalló la carga del flujo HLS. Consultando el diagnóstico de transporte disponible.\nReintentar"
+    },
+    {
+      "at": "2026-11-09T21:53:19.042Z",
+      "time": 394.553693,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 21324,
+      "dropped": 1,
+      "heapMB": 10,
+      "events": [
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:22.785Z",
+          "time": 399.925803
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:23.365Z",
+          "time": 339.136
+        },
+        {
+          "event": "playing",
+          "at": "2026-11-09T21:52:23.535Z",
+          "time": 339.136
+        }
+      ],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo\n!\nNo se pudo reproducir el flujo HLS\nFalló la carga del flujo HLS. Consultando el diagnóstico de transporte disponible.\nReintentar"
+    },
+    {
+      "at": "2026-11-09T21:53:24.044Z",
+      "time": 399.557996,
+      "paused": false,
+      "ready": 4,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 21574,
+      "dropped": 1,
+      "heapMB": 11,
+      "events": [
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:22.785Z",
+          "time": 399.925803
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:23.365Z",
+          "time": 339.136
+        },
+        {
+          "event": "playing",
+          "at": "2026-11-09T21:52:23.535Z",
+          "time": 339.136
+        }
+      ],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo\n!\nNo se pudo reproducir el flujo HLS\nFalló la carga del flujo HLS. Consultando el diagnóstico de transporte disponible.\nReintentar"
+    },
+    {
+      "at": "2026-11-09T21:53:29.047Z",
+      "time": 399.932032,
+      "paused": false,
+      "ready": 2,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 21590,
+      "dropped": 1,
+      "heapMB": 10,
+      "events": [
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:22.785Z",
+          "time": 399.925803
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:23.365Z",
+          "time": 339.136
+        },
+        {
+          "event": "playing",
+          "at": "2026-11-09T21:52:23.535Z",
+          "time": 339.136
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:53:24.419Z",
+          "time": 399.932032
+        }
+      ],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo\n!\nNo se pudo reproducir el flujo HLS\nFalló la carga del flujo HLS. Consultando el diagnóstico de transporte disponible.\nReintentar"
+    },
+    {
+      "at": "2026-11-09T21:53:34.048Z",
+      "time": 399.932032,
+      "paused": false,
+      "ready": 2,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 21590,
+      "dropped": 1,
+      "heapMB": 10,
+      "events": [
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:22.785Z",
+          "time": 399.925803
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:23.365Z",
+          "time": 339.136
+        },
+        {
+          "event": "playing",
+          "at": "2026-11-09T21:52:23.535Z",
+          "time": 339.136
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:53:24.419Z",
+          "time": 399.932032
+        }
+      ],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo\n!\nNo se pudo reproducir el flujo HLS\nFalló la carga del flujo HLS. Consultando el diagnóstico de transporte disponible.\nReintentar"
+    },
+    {
+      "at": "2026-11-09T21:53:39.051Z",
+      "time": 399.932032,
+      "paused": false,
+      "ready": 2,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 21590,
+      "dropped": 1,
+      "heapMB": 11,
+      "events": [
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:22.785Z",
+          "time": 399.925803
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:23.365Z",
+          "time": 339.136
+        },
+        {
+          "event": "playing",
+          "at": "2026-11-09T21:52:23.535Z",
+          "time": 339.136
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:53:24.419Z",
+          "time": 399.932032
+        }
+      ],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo\n!\nNo se pudo reproducir el flujo HLS\nFalló la carga del flujo HLS. Consultando el diagnóstico de transporte disponible.\nReintentar"
+    },
+    {
+      "at": "2026-11-09T21:53:44.054Z",
+      "time": 399.932032,
+      "paused": false,
+      "ready": 2,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 21590,
+      "dropped": 1,
+      "heapMB": 11,
+      "events": [
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:22.785Z",
+          "time": 399.925803
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:23.365Z",
+          "time": 339.136
+        },
+        {
+          "event": "playing",
+          "at": "2026-11-09T21:52:23.535Z",
+          "time": 339.136
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:53:24.419Z",
+          "time": 399.932032
+        }
+      ],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo\n!\nNo se pudo reproducir el flujo HLS\nFalló la carga del flujo HLS. Consultando el diagnóstico de transporte disponible.\nReintentar"
+    },
+    {
+      "at": "2026-11-09T21:53:49.057Z",
+      "time": 399.932032,
+      "paused": false,
+      "ready": 2,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 21590,
+      "dropped": 1,
+      "heapMB": 10,
+      "events": [
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:22.785Z",
+          "time": 399.925803
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:23.365Z",
+          "time": 339.136
+        },
+        {
+          "event": "playing",
+          "at": "2026-11-09T21:52:23.535Z",
+          "time": 339.136
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:53:24.419Z",
+          "time": 399.932032
+        }
+      ],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo\n!\nNo se pudo reproducir el flujo HLS\nFalló la carga del flujo HLS. Consultando el diagnóstico de transporte disponible.\nReintentar"
+    },
+    {
+      "at": "2026-11-09T21:53:54.060Z",
+      "time": 399.932032,
+      "paused": false,
+      "ready": 2,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 21590,
+      "dropped": 1,
+      "heapMB": 11,
+      "events": [
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:22.785Z",
+          "time": 399.925803
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:23.365Z",
+          "time": 339.136
+        },
+        {
+          "event": "playing",
+          "at": "2026-11-09T21:52:23.535Z",
+          "time": 339.136
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:53:24.419Z",
+          "time": 399.932032
+        }
+      ],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo\n!\nNo se pudo reproducir el flujo HLS\nFalló la carga del flujo HLS. Consultando el diagnóstico de transporte disponible.\nReintentar"
+    },
+    {
+      "at": "2026-11-09T21:53:59.061Z",
+      "time": 399.932032,
+      "paused": false,
+      "ready": 2,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 21590,
+      "dropped": 1,
+      "heapMB": 11,
+      "events": [
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:22.785Z",
+          "time": 399.925803
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:23.365Z",
+          "time": 339.136
+        },
+        {
+          "event": "playing",
+          "at": "2026-11-09T21:52:23.535Z",
+          "time": 339.136
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:53:24.419Z",
+          "time": 399.932032
+        }
+      ],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo\n!\nNo se pudo reproducir el flujo HLS\nFalló la carga del flujo HLS. Consultando el diagnóstico de transporte disponible.\nReintentar"
+    },
+    {
+      "at": "2026-11-09T21:54:04.064Z",
+      "time": 399.932032,
+      "paused": false,
+      "ready": 2,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 21590,
+      "dropped": 1,
+      "heapMB": 11,
+      "events": [
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:22.785Z",
+          "time": 399.925803
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:23.365Z",
+          "time": 339.136
+        },
+        {
+          "event": "playing",
+          "at": "2026-11-09T21:52:23.535Z",
+          "time": 339.136
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:53:24.419Z",
+          "time": 399.932032
+        }
+      ],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo\n!\nNo se pudo reproducir el flujo HLS\nFalló la carga del flujo HLS. Consultando el diagnóstico de transporte disponible.\nReintentar"
+    },
+    {
+      "at": "2026-11-09T21:54:09.067Z",
+      "time": 399.932032,
+      "paused": false,
+      "ready": 2,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 21590,
+      "dropped": 1,
+      "heapMB": 11,
+      "events": [
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:22.785Z",
+          "time": 399.925803
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:23.365Z",
+          "time": 339.136
+        },
+        {
+          "event": "playing",
+          "at": "2026-11-09T21:52:23.535Z",
+          "time": 339.136
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:53:24.419Z",
+          "time": 399.932032
+        }
+      ],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo\n!\nNo se pudo reproducir el flujo HLS\nFalló la carga del flujo HLS. Consultando el diagnóstico de transporte disponible.\nReintentar"
+    },
+    {
+      "at": "2026-11-09T21:54:14.070Z",
+      "time": 399.932032,
+      "paused": false,
+      "ready": 2,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 21590,
+      "dropped": 1,
+      "heapMB": 11,
+      "events": [
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:22.785Z",
+          "time": 399.925803
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:23.365Z",
+          "time": 339.136
+        },
+        {
+          "event": "playing",
+          "at": "2026-11-09T21:52:23.535Z",
+          "time": 339.136
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:53:24.419Z",
+          "time": 399.932032
+        }
+      ],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo\n!\nNo se pudo reproducir el flujo HLS\nFalló la carga del flujo HLS. Consultando el diagnóstico de transporte disponible.\nReintentar"
+    },
+    {
+      "at": "2026-11-09T21:54:19.072Z",
+      "time": 399.932032,
+      "paused": false,
+      "ready": 2,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 21590,
+      "dropped": 1,
+      "heapMB": 11,
+      "events": [
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:22.785Z",
+          "time": 399.925803
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:23.365Z",
+          "time": 339.136
+        },
+        {
+          "event": "playing",
+          "at": "2026-11-09T21:52:23.535Z",
+          "time": 339.136
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:53:24.419Z",
+          "time": 399.932032
+        }
+      ],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo\n!\nNo se pudo reproducir el flujo HLS\nFalló la carga del flujo HLS. Consultando el diagnóstico de transporte disponible.\nReintentar"
+    },
+    {
+      "at": "2026-11-09T21:54:24.074Z",
+      "time": 399.932032,
+      "paused": false,
+      "ready": 2,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 21590,
+      "dropped": 1,
+      "heapMB": 11,
+      "events": [
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:22.785Z",
+          "time": 399.925803
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:23.365Z",
+          "time": 339.136
+        },
+        {
+          "event": "playing",
+          "at": "2026-11-09T21:52:23.535Z",
+          "time": 339.136
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:53:24.419Z",
+          "time": 399.932032
+        }
+      ],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo\n!\nNo se pudo reproducir el flujo HLS\nFalló la carga del flujo HLS. Consultando el diagnóstico de transporte disponible.\nReintentar"
+    },
+    {
+      "at": "2026-11-09T21:54:29.076Z",
+      "time": 399.932032,
+      "paused": false,
+      "ready": 2,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 21590,
+      "dropped": 1,
+      "heapMB": 11,
+      "events": [
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:22.785Z",
+          "time": 399.925803
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:23.365Z",
+          "time": 339.136
+        },
+        {
+          "event": "playing",
+          "at": "2026-11-09T21:52:23.535Z",
+          "time": 339.136
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:53:24.419Z",
+          "time": 399.932032
+        }
+      ],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo\n!\nNo se pudo reproducir el flujo HLS\nFalló la carga del flujo HLS. Consultando el diagnóstico de transporte disponible.\nReintentar"
+    },
+    {
+      "at": "2026-11-09T21:54:34.079Z",
+      "time": 399.932032,
+      "paused": false,
+      "ready": 2,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 21590,
+      "dropped": 1,
+      "heapMB": 11,
+      "events": [
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:22.785Z",
+          "time": 399.925803
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:23.365Z",
+          "time": 339.136
+        },
+        {
+          "event": "playing",
+          "at": "2026-11-09T21:52:23.535Z",
+          "time": 339.136
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:53:24.419Z",
+          "time": 399.932032
+        }
+      ],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo\n!\nNo se pudo reproducir el flujo HLS\nFalló la carga del flujo HLS. Consultando el diagnóstico de transporte disponible.\nReintentar"
+    },
+    {
+      "at": "2026-11-09T21:54:39.081Z",
+      "time": 399.932032,
+      "paused": false,
+      "ready": 2,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 21590,
+      "dropped": 1,
+      "heapMB": 11,
+      "events": [
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:22.785Z",
+          "time": 399.925803
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:23.365Z",
+          "time": 339.136
+        },
+        {
+          "event": "playing",
+          "at": "2026-11-09T21:52:23.535Z",
+          "time": 339.136
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:53:24.419Z",
+          "time": 399.932032
+        }
+      ],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo\n!\nNo se pudo reproducir el flujo HLS\nFalló la carga del flujo HLS. Consultando el diagnóstico de transporte disponible.\nReintentar"
+    },
+    {
+      "at": "2026-11-09T21:54:44.083Z",
+      "time": 399.932032,
+      "paused": false,
+      "ready": 2,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 21590,
+      "dropped": 1,
+      "heapMB": 11,
+      "events": [
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:22.785Z",
+          "time": 399.925803
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:23.365Z",
+          "time": 339.136
+        },
+        {
+          "event": "playing",
+          "at": "2026-11-09T21:52:23.535Z",
+          "time": 339.136
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:53:24.419Z",
+          "time": 399.932032
+        }
+      ],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo\n!\nNo se pudo reproducir el flujo HLS\nFalló la carga del flujo HLS. Consultando el diagnóstico de transporte disponible.\nReintentar"
+    },
+    {
+      "at": "2026-11-09T21:54:49.085Z",
+      "time": 399.932032,
+      "paused": false,
+      "ready": 2,
+      "width": 1920,
+      "height": 1080,
+      "buffered": [
+        [
+          150.06,
+          400.005333
+        ]
+      ],
+      "frames": 21590,
+      "dropped": 1,
+      "heapMB": 11,
+      "events": [
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:22.785Z",
+          "time": 399.925803
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:52:23.365Z",
+          "time": 339.136
+        },
+        {
+          "event": "playing",
+          "at": "2026-11-09T21:52:23.535Z",
+          "time": 339.136
+        },
+        {
+          "event": "waiting",
+          "at": "2026-11-09T21:53:24.419Z",
+          "time": 399.932032
+        }
+      ],
+      "text": "walactv\nVolver al catálogo\nLA 1 HD [ES]\nEn directo\n!\nNo se pudo reproducir el flujo HLS\nFalló la carga del flujo HLS. Consultando el diagnóstico de transporte disponible.\nReintentar"
+    }
+  ],
+  "network": [
+    {
+      "at": "2026-11-09T21:46:39.950Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:46:40.698Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:46:40.784Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:46:49.945Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:46:50.801Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:46:50.894Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:46:59.944Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:47:00.730Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:47:00.815Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:47:09.943Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:47:10.919Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:47:11.008Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:47:19.943Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:47:22.906Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:47:22.994Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:47:29.948Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:47:30.692Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:47:30.791Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:47:39.943Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:47:40.903Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:47:41.010Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:47:49.944Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:47:50.802Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:47:50.892Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:47:59.944Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:48:00.911Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:48:00.996Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:48:09.947Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:48:10.828Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:48:10.928Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:48:19.943Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:48:20.955Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:48:21.039Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:48:29.943Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:48:30.862Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:48:30.945Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:48:39.942Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:48:40.814Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:48:40.899Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:48:49.942Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:48:51.011Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:48:51.101Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:48:59.943Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:49:01.014Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:49:01.103Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:49:09.943Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:49:11.003Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:49:11.087Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:49:19.942Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:49:21.573Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:49:21.662Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:49:29.941Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:49:30.857Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:49:30.977Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:49:39.943Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:49:40.941Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:49:41.021Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:49:49.943Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:49:50.909Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:49:50.998Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:49:59.946Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:50:01.025Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:50:01.109Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:50:09.942Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:50:12.122Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:50:12.225Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:50:19.943Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:50:20.802Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:50:20.883Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:50:29.942Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:50:32.368Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:50:32.457Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:50:40.092Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:50:40.908Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:50:40.989Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:50:50.381Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:50:51.225Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:50:51.313Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:50:59.943Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:51:00.911Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:51:00.997Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:51:09.942Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:51:11.033Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:51:11.124Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:51:19.949Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:51:21.070Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:51:21.157Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:51:29.943Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:51:30.957Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:51:31.068Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:51:39.946Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:51:40.703Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:51:40.796Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:51:49.943Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:51:50.829Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:51:50.939Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:51:59.948Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:52:00.948Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:52:05.854Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:52:09.942Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:52:10.568Z",
+      "type": "media",
+      "status": 502
+    },
+    {
+      "at": "2026-11-09T21:52:19.942Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:52:21.569Z",
+      "type": "media",
+      "failed": true,
+      "canceled": true,
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "at": "2026-11-09T21:52:23.367Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:52:24.189Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:52:29.551Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:52:29.948Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:52:39.942Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:52:45.078Z",
+      "type": "media",
+      "status": 200
+    },
+    {
+      "at": "2026-11-09T21:52:49.942Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:52:59.943Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:53:09.942Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:53:19.943Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:53:29.942Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:53:35.720Z",
+      "type": "media",
+      "status": 404
+    },
+    {
+      "at": "2026-11-09T21:53:39.944Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:53:47.496Z",
+      "type": "media",
+      "status": 404
+    },
+    {
+      "at": "2026-11-09T21:53:49.943Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:53:59.945Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:54:09.942Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:54:19.941Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:54:29.942Z",
+      "type": "heartbeat",
+      "status": 204
+    },
+    {
+      "at": "2026-11-09T21:54:39.941Z",
+      "type": "heartbeat",
+      "status": 204
+    }
+  ],
+  "termination": "Persistent natural HLS failure reproduced before intended 15 minutes",
+  "auditorProbes": {
+    "media404At": [
+      "2026-11-09T21:53:35.720Z",
+      "2026-11-09T21:53:47.496Z"
+    ],
+    "note": "Two manual probes to old media references after the natural failure began. Exclude these 404s from causal analysis."
+  }
+}

@@ -42,9 +42,12 @@ El usuario creará y cargará valores nuevos solo en la configuración privada d
 | `BOOTSTRAP_ADMIN_USERNAME` | Nombre de la cuenta inicial de Next, máximo 120 bytes |
 | `BOOTSTRAP_ADMIN_PASSWORD` | Contraseña inicial nueva de 12 a 72 bytes; recuperarla desde el almacén privado de Dokploy |
 | `IPTV_ALLOWED_HOSTS` | Opcional: vacío permite cualquier dominio proveedor con IP pública; lista separada por comas restringe por host |
+| `IPTV_PROVIDER_URL` | Necesario para conectar cuentas desde la interfaz: origen HTTP(S) del proveedor, sin ruta, parámetros ni credenciales. La web actual no ofrece alta por `playlistUrl`; los clientes existentes pueden seguir usándolo en la API |
 | `API_REPLICAS` | Mantener `1` |
 | `VOD_TRANSCODING_ENABLED` | Mantener `false` hasta medir recursos del servidor |
 | `TMDB_API_TOKEN` | Opcional; runtime de API únicamente |
+| `TRAKT_CLIENT_ID` | Opcional; runtime de API únicamente para vincular Trakt |
+| `TRAKT_ENCRYPTION_KEY` | Opcional junto a `TRAKT_CLIENT_ID`; base64 de exactamente 32 bytes, estable y recuperable |
 | `DOKPLOY_NETWORK_NAME` | Nombre real de la red compartida confirmada; si no se configura, el Compose usa `dokploy-network` |
 
 No reutilizar secretos locales ni antiguos. Nunca añadir `.env`, URL IPTV, credenciales, tokens o valores privados a Git, Compose, logs, capturas o informes. La fuente IPTV se añade después, desde la sesión del usuario, y se guarda cifrada en la base nueva. No existe importación automática de cuentas, sesiones, fuentes, favoritos ni progreso de la aplicación anterior.

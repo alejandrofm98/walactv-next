@@ -1,0 +1,27 @@
+# Live Program Guide Specification
+
+## Purpose
+
+Proporcionar contexto del programa actual y siguiente de un canal de directo cuando la fuente IPTV autorizada entregue programación utilizable.
+
+## Requirements
+
+### Requirement: Guía privada basada en datos reales
+Directo SHALL ofrecer programa actual y siguiente del canal consultado solo a partir de programación válida de su proveedor autorizado. SHALL mostrar título y horarios disponibles y permitir encontrar canales con la búsqueda del catálogo sin fabricar programación.
+
+#### Scenario: Proveedor con guía válida
+- **WHEN** se abre un canal cuyo proveedor devuelve programas vigentes con horarios válidos
+- **THEN** se muestran programa actual y siguiente ordenados con sus horas en la zona local del usuario
+- **AND** el acceso no expone credenciales ni URLs privadas del proveedor
+
+#### Scenario: Sin guía o fallo temporal
+- **WHEN** el proveedor no soporta guía, no entrega programas o falla la consulta
+- **THEN** se distingue guía no disponible, sin programación y fallo recuperable
+- **AND** el canal sigue siendo reproducible sin una programación simulada
+
+### Requirement: Consulta de guía acotada
+La guía SHALL limitar tiempo, respuesta, entradas, frecuencia y caché por fuente y canal. Cambiar canal o fuente SHALL invalidar resultados anteriores y ninguna consulta de guía SHALL duplicar una reproducción ni consumir conexiones de medios adicionales.
+
+#### Scenario: Cambio rápido y respuesta malformada
+- **WHEN** se cambia de canal antes de terminar una consulta o llegan datos excesivos o inválidos
+- **THEN** no se aplica programación al canal nuevo y la consulta termina dentro de sus límites

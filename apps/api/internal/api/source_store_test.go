@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,6 +25,15 @@ func TestSourceSessionGenerationRejectsLogoutRace(t *testing.T) {
 	if err := a.private.checkSourceSession(context.Background(), sess); err != errSourceSessionRevoked {
 		t.Fatalf("stale session generation accepted: %v", err)
 	}
+}
+
+func registerTestAPIShutdown(t *testing.T, a *API) {
+	t.Helper()
+	t.Cleanup(func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = a.Shutdown(shutdownCtx)
+	})
 }
 
 // This test only mutates an explicitly configured loopback database. The
@@ -62,7 +72,8 @@ func TestLocalPostgresPrivateSourcePersistenceAndWrongKey(t *testing.T) {
 	defer db.Exec(ctx, "DELETE FROM users WHERE id=$1", userID)
 
 	key := []byte(strings.Repeat("e", 32))
-	a := New(Config{DB: db, Origin: "http://127.0.0.1:8081", SessionSecret: []byte(strings.Repeat("s", 32)), IdentityKey: []byte(strings.Repeat("k", 32)), EncryptionKey: key, AllowedHosts: []string{"provider.example"}})
+	a := New(Config{DB: db, Origin: "http://127.0.0.1:8081", SessionSecret: []byte(strings.Repeat("s", 32)), IdentityKey: []byte(strings.Repeat("k", 32)), EncryptionKey: key, AllowedHosts: []string{"provider.example"}, DisableBackgroundWorkers: true})
+	registerTestAPIShutdown(t, a)
 	originalURL := "https://provider.example/get.php?username=private-user&password=private-password"
 	base, usernameValue, passwordValue, _, err := parsePlaylistURL(originalURL)
 	if err != nil {
@@ -133,12 +144,16 @@ func TestLocalPostgresPrivateSourcePersistenceAndWrongKey(t *testing.T) {
 		t.Fatal("could not prepare local source creation session")
 	}
 	providerStarted, providerRelease := make(chan struct{}), make(chan struct{})
+	var providerStartedOnce, providerReleaseOnce sync.Once
+	markProviderStarted := func() { providerStartedOnce.Do(func() { close(providerStarted) }) }
+	releaseProvider := func() { providerReleaseOnce.Do(func() { close(providerRelease) }) }
 	blockedClient := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-		close(providerStarted)
+		markProviderStarted()
 		<-providerRelease
 		return jsonResponse(http.StatusOK, `{"user_info":{"auth":1,"status":"Active","max_connections":"1"}}`), nil
 	})}
-	blockedApp := New(Config{DB: db, Origin: "http://127.0.0.1:8081", SessionSecret: []byte(strings.Repeat("s", 32)), IdentityKey: []byte(strings.Repeat("k", 32)), EncryptionKey: key, AllowedHosts: []string{"provider.example"}, HTTPClient: blockedClient})
+	blockedApp := New(Config{DB: db, Origin: "http://127.0.0.1:8081", SessionSecret: []byte(strings.Repeat("s", 32)), IdentityKey: []byte(strings.Repeat("k", 32)), EncryptionKey: key, AllowedHosts: []string{"provider.example"}, HTTPClient: blockedClient, DisableBackgroundWorkers: true})
+	registerTestAPIShutdown(t, blockedApp)
 	blockedApp.private.sources[sourceID] = src
 	createSession := session{User: user{ID: userID, Username: username, Role: "admin"}, Token: createToken, Generation: blockedApp.private.generation[userID], Absolute: now.Add(12 * time.Hour)}
 	createReq := httptest.NewRequest(http.MethodPost, "/api/v1/sources", strings.NewReader(`{"playlistUrl":"https://provider.example/get.php?username=second-user&password=second-password"}`))
@@ -152,7 +167,7 @@ func TestLocalPostgresPrivateSourcePersistenceAndWrongKey(t *testing.T) {
 	select {
 	case <-providerStarted:
 	case <-time.After(5 * time.Second):
-		close(providerRelease)
+		releaseProvider()
 		t.Fatal("provider request did not block during source creation")
 	}
 	logoutReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
@@ -160,10 +175,10 @@ func TestLocalPostgresPrivateSourcePersistenceAndWrongKey(t *testing.T) {
 	logoutResult := httptest.NewRecorder()
 	blockedApp.logout(logoutResult, logoutReq)
 	if logoutResult.Code != http.StatusNoContent {
-		close(providerRelease)
+		releaseProvider()
 		t.Fatalf("logout during provider check failed: %d", logoutResult.Code)
 	}
-	close(providerRelease)
+	releaseProvider()
 	select {
 	case <-createDone:
 	case <-time.After(5 * time.Second):
@@ -205,12 +220,16 @@ func TestLocalPostgresPrivateSourcePersistenceAndWrongKey(t *testing.T) {
 		t.Fatal("could not prepare local source deletion session")
 	}
 	catalogStarted, catalogRelease := make(chan struct{}), make(chan struct{})
+	var catalogStartedOnce, catalogReleaseOnce sync.Once
+	markCatalogStarted := func() { catalogStartedOnce.Do(func() { close(catalogStarted) }) }
+	releaseCatalog := func() { catalogReleaseOnce.Do(func() { close(catalogRelease) }) }
 	catalogClient := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-		close(catalogStarted)
+		markCatalogStarted()
 		<-catalogRelease
 		return jsonResponse(http.StatusOK, `[{"category_id":"7","category_name":"Films"}]`), nil
 	})}
-	catalogApp := New(Config{DB: db, Origin: "http://127.0.0.1:8081", SessionSecret: []byte(strings.Repeat("s", 32)), IdentityKey: []byte(strings.Repeat("k", 32)), EncryptionKey: key, AllowedHosts: []string{"provider.example"}, HTTPClient: catalogClient})
+	catalogApp := New(Config{DB: db, Origin: "http://127.0.0.1:8081", SessionSecret: []byte(strings.Repeat("s", 32)), IdentityKey: []byte(strings.Repeat("k", 32)), EncryptionKey: key, AllowedHosts: []string{"provider.example"}, HTTPClient: catalogClient, DisableBackgroundWorkers: true})
+	registerTestAPIShutdown(t, catalogApp)
 	loadedSource, err := catalogApp.private.loadSource(ctx, catalogUserID, catalogSourceID, now.Add(12*time.Hour))
 	if err != nil || loadedSource == nil {
 		t.Fatal("could not load source for blocked catalog test")
@@ -224,7 +243,7 @@ func TestLocalPostgresPrivateSourcePersistenceAndWrongKey(t *testing.T) {
 	select {
 	case <-catalogStarted:
 	case <-time.After(5 * time.Second):
-		close(catalogRelease)
+		releaseCatalog()
 		t.Fatal("provider request did not block during catalog fetch")
 	}
 	deleteReq := sessionRequest(http.MethodDelete, "/api/v1/sources/"+catalogSourceID, catalogUserID, nil)
@@ -236,10 +255,10 @@ func TestLocalPostgresPrivateSourcePersistenceAndWrongKey(t *testing.T) {
 	deleteResult := httptest.NewRecorder()
 	catalogApp.deleteSource(deleteResult, deleteReq)
 	if deleteResult.Code != http.StatusNoContent {
-		close(catalogRelease)
+		releaseCatalog()
 		t.Fatalf("delete during catalog fetch failed: %d", deleteResult.Code)
 	}
-	close(catalogRelease)
+	releaseCatalog()
 	select {
 	case <-catalogDone:
 	case <-time.After(5 * time.Second):
@@ -258,7 +277,8 @@ func TestLocalPostgresPrivateSourcePersistenceAndWrongKey(t *testing.T) {
 
 	// An omitted host list must still restore a previously encrypted public
 	// provider without changing its identity or persisted secret.
-	restarted := New(Config{DB: db, Origin: "http://127.0.0.1:8081", SessionSecret: []byte(strings.Repeat("s", 32)), IdentityKey: []byte(strings.Repeat("k", 32)), EncryptionKey: key})
+	restarted := New(Config{DB: db, Origin: "http://127.0.0.1:8081", SessionSecret: []byte(strings.Repeat("s", 32)), IdentityKey: []byte(strings.Repeat("k", 32)), EncryptionKey: key, DisableBackgroundWorkers: true})
+	registerTestAPIShutdown(t, restarted)
 	loaded, err := restarted.private.loadSources(ctx, userID, time.Now().Add(time.Hour))
 	if err != nil || len(loaded) != 1 || loaded[0].ID != sourceID || loaded[0].Password != passwordValue {
 		t.Fatal("source did not rehydrate after API restart")
@@ -274,7 +294,8 @@ func TestLocalPostgresPrivateSourcePersistenceAndWrongKey(t *testing.T) {
 	if err != nil || !ok || len(loadedCatalog.items["movie:7"]) != 1 || loadedCatalog.items["movie:7"][0].URL != "" {
 		t.Fatal("sanitized catalog did not rehydrate with playback metadata")
 	}
-	restricted := New(Config{DB: db, Origin: "http://127.0.0.1:8081", SessionSecret: []byte(strings.Repeat("s", 32)), IdentityKey: []byte(strings.Repeat("k", 32)), EncryptionKey: key, AllowedHosts: []string{"different-provider.example"}})
+	restricted := New(Config{DB: db, Origin: "http://127.0.0.1:8081", SessionSecret: []byte(strings.Repeat("s", 32)), IdentityKey: []byte(strings.Repeat("k", 32)), EncryptionKey: key, AllowedHosts: []string{"different-provider.example"}, DisableBackgroundWorkers: true})
+	registerTestAPIShutdown(t, restricted)
 	if _, err := restricted.private.loadSource(ctx, userID, sourceID, time.Now().Add(time.Hour)); err == nil {
 		t.Fatal("explicit host restriction restored a source from an excluded provider")
 	}
@@ -283,7 +304,8 @@ func TestLocalPostgresPrivateSourcePersistenceAndWrongKey(t *testing.T) {
 		t.Fatal("excluding a restored source deleted its encrypted persistence")
 	}
 
-	wrongKey := New(Config{DB: db, Origin: "http://127.0.0.1:8081", SessionSecret: []byte(strings.Repeat("s", 32)), IdentityKey: []byte(strings.Repeat("k", 32)), EncryptionKey: []byte(strings.Repeat("x", 32)), AllowedHosts: []string{"provider.example"}})
+	wrongKey := New(Config{DB: db, Origin: "http://127.0.0.1:8081", SessionSecret: []byte(strings.Repeat("s", 32)), IdentityKey: []byte(strings.Repeat("k", 32)), EncryptionKey: []byte(strings.Repeat("x", 32)), AllowedHosts: []string{"provider.example"}, DisableBackgroundWorkers: true})
+	registerTestAPIShutdown(t, wrongKey)
 	replacement := *src
 	replacement.ID, err = randomToken(18)
 	if err != nil {

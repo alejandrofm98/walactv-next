@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,6 +25,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/text/language"
+	"golang.org/x/text/language/display"
 )
 
 const (
@@ -44,10 +47,12 @@ var (
 )
 
 type CatalogStatus struct {
-	Status    string         `json:"status"`
-	UpdatedAt *time.Time     `json:"updatedAt,omitempty"`
-	ErrorCode string         `json:"errorCode,omitempty"`
-	Counts    map[string]int `json:"counts"`
+	Status          string         `json:"status"`
+	UpdatedAt       *time.Time     `json:"updatedAt,omitempty"`
+	LastSucceededAt *time.Time     `json:"lastSucceededAt,omitempty"`
+	NextSyncAt      *time.Time     `json:"nextSyncAt,omitempty"`
+	ErrorCode       string         `json:"errorCode,omitempty"`
+	Counts          map[string]int `json:"counts"`
 }
 
 type catalogEntry struct {
@@ -58,7 +63,10 @@ type catalogEntry struct {
 	IMDBID                                                 *string
 }
 
-type catalogSyncJob struct{ cancel context.CancelFunc }
+type catalogSyncJob struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+}
 
 type cachedImage struct {
 	key         string
@@ -167,7 +175,7 @@ func (a *API) getCatalogStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	status, err := a.private.catalogStatus(r.Context(), src.ID)
 	if err != nil {
-		writeError(w, 503, "SOURCE_STORE_UNAVAILABLE", "Could not load catalog status")
+		writeError(w, 503, "SOURCE_STORE_UNAVAILABLE", "No se pudo cargar el estado del catálogo.")
 		return
 	}
 	writeJSON(w, 200, status)
@@ -180,7 +188,7 @@ func (a *API) refreshCatalog(w http.ResponseWriter, r *http.Request) {
 	}
 	status, err := a.private.catalogStatus(r.Context(), src.ID)
 	if err != nil {
-		writeError(w, 503, "SOURCE_STORE_UNAVAILABLE", "Could not load catalog status")
+		writeError(w, 503, "SOURCE_STORE_UNAVAILABLE", "No se pudo cargar el estado del catálogo.")
 		return
 	}
 	if status.Status != "syncing" {
@@ -188,7 +196,6 @@ func (a *API) refreshCatalog(w http.ResponseWriter, r *http.Request) {
 	}
 	status.Status = "syncing"
 	status.ErrorCode = ""
-	w.WriteHeader(http.StatusAccepted)
 	writeJSON(w, http.StatusAccepted, status)
 }
 
@@ -196,11 +203,11 @@ func (a *API) catalogSource(w http.ResponseWriter, r *http.Request) (*source, bo
 	src, ok, err := a.private.sourceFor(r.Context(), requestSession(r), r.PathValue("id"))
 	if !ok {
 		if errors.Is(err, errSourceSessionRevoked) {
-			writeError(w, 401, "UNAUTHENTICATED", "Authentication required")
+			writeError(w, 401, "UNAUTHENTICATED", "Se requiere iniciar sesión.")
 		} else if err != nil {
-			writeError(w, 503, "SOURCE_STORE_UNAVAILABLE", "Could not load source")
+			writeError(w, 503, "SOURCE_STORE_UNAVAILABLE", "No se pudo cargar la fuente.")
 		} else {
-			writeError(w, 404, "NOT_FOUND", "Source not found")
+			writeError(w, 404, "NOT_FOUND", "No se encontró la fuente.")
 		}
 		return nil, false
 	}
@@ -212,18 +219,22 @@ func (s *privateState) catalogStatus(ctx context.Context, sourceID string) (Cata
 	if s.cfg.DB == nil {
 		return status, nil
 	}
-	var updated *time.Time
+	var updated, lastSucceeded, nextSync *time.Time
 	var countsJSON []byte
 	var state string
-	err := s.cfg.DB.QueryRow(ctx, `SELECT status,updated_at,COALESCE(error_code,''),counts FROM source_catalog_state WHERE source_id=$1`, sourceID).Scan(&state, &updated, &status.ErrorCode, &countsJSON)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return status, nil
-	}
+	err := s.cfg.DB.QueryRow(ctx, `SELECT COALESCE(c.status,'empty'),c.updated_at,COALESCE(c.error_code,''),
+		COALESCE(c.counts,'{"live":0,"movie":0,"series":0}'::jsonb),j.last_succeeded_at,j.next_sync_at
+		FROM (SELECT $1::text AS source_id) requested
+		LEFT JOIN source_catalog_state c ON c.source_id=requested.source_id
+		LEFT JOIN source_automatic_schedule j ON j.source_id=requested.source_id`, sourceID).
+		Scan(&state, &updated, &status.ErrorCode, &countsJSON, &lastSucceeded, &nextSync)
 	if err != nil {
 		return status, errSourceStore
 	}
 	status.Status = state
 	status.UpdatedAt = updated
+	status.LastSucceededAt = lastSucceeded
+	status.NextSyncAt = nextSync
 	if len(countsJSON) > 0 {
 		_ = json.Unmarshal(countsJSON, &status.Counts)
 	}
@@ -241,17 +252,24 @@ func (s *privateState) catalogStatus(ctx context.Context, sourceID string) (Cata
 }
 
 func (s *privateState) startCatalogSync(src *source) {
-	ctx, cancel := context.WithTimeout(context.Background(), maxCatalogRuntime)
-	job := &catalogSyncJob{cancel: cancel}
+	s.startCatalogSyncJob(context.Background(), src, false, nil)
+}
+
+// The automatic scheduler loads a saved source without creating a web session.
+// Both paths share the same per-source and per-account admission controls.
+func (s *privateState) startCatalogSyncJob(parent context.Context, src *source, automatic bool, finished func(error)) bool {
+	ctx, cancel := context.WithTimeout(parent, maxCatalogRuntime)
+	job := &catalogSyncJob{cancel: cancel, done: make(chan struct{})}
 	s.mu.Lock()
-	if _, exists := s.catalogSync[src.ID]; exists || s.sources[src.ID] != src {
+	if _, exists := s.catalogSync[src.ID]; exists || s.shuttingDown || (!automatic && s.sources[src.ID] != src) {
 		s.mu.Unlock()
 		cancel()
-		return
+		return false
 	}
 	s.catalogSync[src.ID] = job
 	s.mu.Unlock()
 	go func() {
+		var jobErr error
 		defer func() {
 			cancel()
 			s.mu.Lock()
@@ -259,22 +277,29 @@ func (s *privateState) startCatalogSync(src *source) {
 				delete(s.catalogSync, src.ID)
 			}
 			s.mu.Unlock()
+			if finished != nil {
+				finished(jobErr)
+			}
+			close(job.done)
 		}()
 		if s.cfg.DB != nil {
 			if err := s.markCatalogSyncing(ctx, src.ID); err != nil {
+				jobErr = err
 				return
 			}
 		}
 		release, acquired := s.acquireCatalogAccount(ctx, src.Fingerprint)
 		if !acquired {
+			jobErr = ctx.Err()
 			if ctx.Err() != nil {
 				s.markCatalogError(src.ID, "account_queue_timeout")
 			}
 			return
 		}
 		defer release()
-		_ = s.syncCatalog(ctx, src)
+		jobErr = s.syncCatalog(ctx, src)
 	}()
+	return true
 }
 
 func (s *privateState) acquireCatalogAccount(ctx context.Context, fingerprint string) (func(), bool) {
@@ -307,6 +332,12 @@ func (s *privateState) markCatalogSyncing(ctx context.Context, sourceID string) 
 	if err != nil {
 		return errSourceStore
 	}
+	_, err = s.cfg.DB.Exec(ctx, `INSERT INTO source_automatic_schedule(source_id,next_sync_at,last_started_at,last_error)
+		VALUES($1,now()+interval '1 hour',now(),'') ON CONFLICT(source_id) DO UPDATE
+		SET next_sync_at=now()+interval '1 hour',last_started_at=now(),last_error=''`, sourceID)
+	if err != nil {
+		return errSourceStore
+	}
 	return nil
 }
 
@@ -314,6 +345,9 @@ func (s *privateState) markCatalogError(sourceID, code string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_, _ = s.cfg.DB.Exec(ctx, `UPDATE source_catalog_state SET status='error',error_code=$2,sync_started_at=NULL WHERE source_id=$1`, sourceID, code)
+	_, _ = s.cfg.DB.Exec(ctx, `INSERT INTO source_automatic_schedule(source_id,next_sync_at,last_error)
+		SELECT id,now()+interval '5 minutes',$2 FROM sources WHERE id=$1
+		ON CONFLICT(source_id) DO UPDATE SET next_sync_at=LEAST(source_automatic_schedule.next_sync_at,now()+interval '5 minutes'),last_error=EXCLUDED.last_error`, sourceID, code)
 }
 
 func (s *privateState) syncCatalog(ctx context.Context, src *source) error {
@@ -375,13 +409,25 @@ func (s *privateState) syncCatalog(ctx context.Context, src *source) error {
 			return fail(err)
 		}
 		categoryNames := make(map[string]string, len(categories))
+		categoryIDs := make([]string, 0, len(categories))
 		for _, row := range categories {
 			id, name := toString(row["category_id"]), toString(row["category_name"])
 			if !numericID(id) || name == "" {
 				continue
 			}
+			if _, exists := categoryNames[id]; exists {
+				continue
+			}
 			categoryNames[id] = name
-			if _, err = s.cfg.DB.Exec(ctx, `INSERT INTO source_catalog_categories(source_id,generation,kind,id,name) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, src.ID, generation, kind, id, name); err != nil {
+			categoryIDs = append(categoryIDs, id)
+		}
+		for start := 0; start < len(categoryIDs); start += 500 {
+			end := min(start+500, len(categoryIDs))
+			query, args := multiRowInsert("source_catalog_categories", []string{"source_id", "generation", "kind", "id", "name"}, end-start, func(i int) []any {
+				id := categoryIDs[start+i]
+				return []any{src.ID, generation, kind, id, categoryNames[id]}
+			})
+			if _, err = s.cfg.DB.Exec(ctx, query+" ON CONFLICT DO NOTHING", args...); err != nil {
 				return fail(errSourceStore)
 			}
 		}
@@ -394,17 +440,18 @@ func (s *privateState) syncCatalog(ctx context.Context, src *source) error {
 			}
 			tx, e := s.cfg.DB.Begin(ctx)
 			if e != nil {
-				return e
+				return errSourceStore
 			}
 			defer tx.Rollback(context.Background())
-			for _, entry := range batch {
-				_, e = tx.Exec(ctx, `INSERT INTO source_catalog_entries(source_id,generation,kind,id,title,title_search,category_id,language,extension,content_key,image_ciphertext,release_year,tmdb_id,imdb_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT(source_id,generation,kind,id) DO NOTHING`, src.ID, generation, kind, entry.ID, entry.Title, strings.ToLower(entry.Title), entry.CategoryID, entry.Language, entry.Extension, entry.ContentKey, nilIfEmpty(entry.ImageCiphertext), entry.ReleaseYear, entry.TMDBID, entry.IMDBID)
-				if e != nil {
-					return e
-				}
+			query, args := multiRowInsert("source_catalog_entries", []string{"source_id", "generation", "kind", "id", "title", "title_search", "category_id", "language", "extension", "content_key", "image_ciphertext", "release_year", "tmdb_id", "imdb_id"}, len(batch), func(i int) []any {
+				entry := batch[i]
+				return []any{src.ID, generation, kind, entry.ID, entry.Title, normalizeCatalogSearch(entry.Title), entry.CategoryID, entry.Language, entry.Extension, entry.ContentKey, nilIfEmpty(entry.ImageCiphertext), entry.ReleaseYear, entry.TMDBID, entry.IMDBID}
+			})
+			if _, e = tx.Exec(ctx, query+" ON CONFLICT (source_id,generation,kind,id) DO NOTHING", args...); e != nil {
+				return errSourceStore
 			}
 			if e = tx.Commit(ctx); e != nil {
-				return e
+				return errSourceStore
 			}
 			batch = batch[:0]
 			return nil
@@ -462,8 +509,13 @@ func (s *privateState) syncCatalog(ctx context.Context, src *source) error {
 			langIDs = append(langIDs, value)
 		}
 		sort.Strings(langIDs)
-		for _, value := range langIDs {
-			if _, err := s.cfg.DB.Exec(ctx, `INSERT INTO source_catalog_languages(source_id,generation,kind,id,name) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, src.ID, generation, kind, value, languageName(value)); err != nil {
+		for start := 0; start < len(langIDs); start += 500 {
+			end := min(start+500, len(langIDs))
+			query, args := multiRowInsert("source_catalog_languages", []string{"source_id", "generation", "kind", "id", "name"}, end-start, func(i int) []any {
+				value := langIDs[start+i]
+				return []any{src.ID, generation, kind, value, languageName(value)}
+			})
+			if _, err = s.cfg.DB.Exec(ctx, query+" ON CONFLICT DO NOTHING", args...); err != nil {
 				return fail(errSourceStore)
 			}
 		}
@@ -485,30 +537,129 @@ func (s *privateState) syncCatalog(ctx context.Context, src *source) error {
 		_ = tx.Rollback(context.Background())
 		return fail(errSourceStore)
 	}
+	if previous >= generation {
+		_ = tx.Rollback(context.Background())
+		return fail(errSourceStore)
+	}
 	countsJSON, _ := json.Marshal(counts)
 	if _, err = tx.Exec(ctx, `UPDATE source_catalog_state SET status='ready',active_generation=$2,updated_at=now(),error_code=NULL,counts=$3::jsonb,sync_started_at=NULL WHERE source_id=$1`, src.ID, generation, string(countsJSON)); err != nil {
 		_ = tx.Rollback(context.Background())
 		return fail(errSourceStore)
 	}
-	if previous > 0 {
-		if _, err = tx.Exec(ctx, `DELETE FROM source_catalog_entries WHERE source_id=$1 AND generation=$2`, src.ID, previous); err != nil {
-			_ = tx.Rollback(context.Background())
-			return fail(errSourceStore)
-		}
-		if _, err = tx.Exec(ctx, `DELETE FROM source_catalog_categories WHERE source_id=$1 AND generation=$2`, src.ID, previous); err != nil {
-			_ = tx.Rollback(context.Background())
-			return fail(errSourceStore)
-		}
-		if _, err = tx.Exec(ctx, `DELETE FROM source_catalog_languages WHERE source_id=$1 AND generation=$2`, src.ID, previous); err != nil {
-			_ = tx.Rollback(context.Background())
-			return fail(errSourceStore)
-		}
+	if _, err = tx.Exec(ctx, `INSERT INTO source_automatic_schedule(source_id,next_sync_at,last_started_at,last_succeeded_at,last_error)
+		VALUES($1,now()+interval '1 hour',now(),now(),'') ON CONFLICT(source_id) DO UPDATE
+		SET next_sync_at=now()+interval '1 hour',last_started_at=now(),last_succeeded_at=now(),last_error=''`, src.ID); err != nil {
+		_ = tx.Rollback(context.Background())
+		return fail(errSourceStore)
+	}
+	if err = publishAutomaticIdentityQueue(ctx, tx, src.ID, generation); err != nil {
+		_ = tx.Rollback(context.Background())
+		return fail(errSourceStore)
 	}
 	if err = tx.Commit(ctx); err != nil {
 		_ = tx.Rollback(context.Background())
 		return fail(errSourceStore)
 	}
+	// Previous generations are removed lazily after the publish commits so the
+	// short publish transaction never waits on large deletes. Bounded and
+	// idempotent; the janitor retries any remainder if this attempt fails.
+	cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 15*time.Second)
+	_ = s.cleanupCatalogGenerations(cleanupCtx, src.ID)
+	cleanupCancel()
+	s.guide.invalidateSource(src.ID)
 	return nil
+}
+
+func multiRowInsert(table string, columns []string, rows int, values func(int) []any) (string, []any) {
+	if rows <= 0 {
+		return "", nil
+	}
+	var b strings.Builder
+	b.WriteString("INSERT INTO ")
+	b.WriteString(table)
+	b.WriteByte('(')
+	b.WriteString(strings.Join(columns, ","))
+	b.WriteString(") VALUES ")
+	args := make([]any, 0, rows*len(columns))
+	for row := 0; row < rows; row++ {
+		if row > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteByte('(')
+		rowValues := values(row)
+		for col, value := range rowValues {
+			if col > 0 {
+				b.WriteByte(',')
+			}
+			args = append(args, value)
+			fmt.Fprintf(&b, "$%d", len(args))
+		}
+		b.WriteByte(')')
+	}
+	return b.String(), args
+}
+
+// cleanupCatalogGenerations deletes only generations older than the active
+// one. The active generation and any in-progress generation (> active) are
+// never touched. Each statement removes a bounded batch so a failure or
+// shutdown can be retried without blocking publishing.
+func (s *privateState) cleanupCatalogGenerations(ctx context.Context, sourceID string) error {
+	if s.cfg.DB == nil {
+		return nil
+	}
+	const batchSize = 1000
+	for _, table := range []string{"source_catalog_entries", "source_catalog_categories", "source_catalog_languages"} {
+		for {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			tag, err := s.cfg.DB.Exec(ctx, `DELETE FROM `+table+` WHERE source_id=$1
+				AND generation < (SELECT active_generation FROM source_catalog_state WHERE source_id=$1)
+				AND ctid IN (SELECT ctid FROM `+table+` WHERE source_id=$1
+					AND generation < (SELECT active_generation FROM source_catalog_state WHERE source_id=$1)
+					LIMIT $2)`, sourceID, batchSize)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() < batchSize {
+				break
+			}
+		}
+	}
+	return nil
+}
+
+// sweepStaleCatalogGenerations gives the janitor a retry path for cleanup
+// work interrupted after a publish commit. Cleanup is generation-guarded so
+// it never removes the active generation or an in-progress sync.
+func (s *privateState) sweepStaleCatalogGenerations(ctx context.Context) {
+	if s.cfg.DB == nil {
+		return
+	}
+	rows, err := s.cfg.DB.Query(ctx, `SELECT c.source_id FROM source_catalog_state c
+		WHERE EXISTS (SELECT 1 FROM source_catalog_entries e WHERE e.source_id=c.source_id AND e.generation<c.active_generation)
+		   OR EXISTS (SELECT 1 FROM source_catalog_categories cc WHERE cc.source_id=c.source_id AND cc.generation<c.active_generation)
+		   OR EXISTS (SELECT 1 FROM source_catalog_languages l WHERE l.source_id=c.source_id AND l.generation<c.active_generation)
+		ORDER BY c.source_id LIMIT 50`)
+	if err != nil {
+		return
+	}
+	var sourceIDs []string
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil {
+			sourceIDs = append(sourceIDs, id)
+		}
+	}
+	rows.Close()
+	for _, id := range sourceIDs {
+		if ctx.Err() != nil {
+			return
+		}
+		sourceCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		_ = s.cleanupCatalogGenerations(sourceCtx, id)
+		cancel()
+	}
 }
 
 func nilIfEmpty(b []byte) any {
@@ -531,6 +682,8 @@ func (s *privateState) providerList(ctx context.Context, src *source, action str
 }
 
 func (s *privateState) providerEach(ctx context.Context, src *source, action string, each func(map[string]any) error) error {
+	ctx, cancel := bindSourceWorkContext(ctx, src.workContext)
+	defer cancel()
 	u, err := url.Parse(src.Base + "/player_api.php")
 	if err != nil {
 		return errProvider
@@ -626,12 +779,12 @@ func (a *API) getLanguages(w http.ResponseWriter, r *http.Request) {
 	}
 	kind := r.URL.Query().Get("type")
 	if !validCatalogType(kind) {
-		writeError(w, 400, "INVALID_INPUT", "Invalid catalog type")
+		writeError(w, 400, "INVALID_INPUT", "Tipo de catálogo no válido.")
 		return
 	}
 	rows, err := a.private.dbLanguages(r.Context(), src.ID, kind)
 	if err != nil {
-		writeError(w, 503, "SOURCE_STORE_UNAVAILABLE", "Could not load catalog languages")
+		writeError(w, 503, "SOURCE_STORE_UNAVAILABLE", "No se pudieron cargar los idiomas del catálogo.")
 		return
 	}
 	writeJSON(w, 200, map[string]any{"languages": rows})
@@ -703,20 +856,20 @@ func (a *API) getCatalogImage(w http.ResponseWriter, r *http.Request) {
 	}
 	kind, id := r.PathValue("kind"), r.PathValue("itemId")
 	if !validCatalogType(kind) || !numericID(id) {
-		writeError(w, 404, "NOT_FOUND", "Image not found")
+		writeError(w, 404, "NOT_FOUND", "No se encontró la imagen.")
 		return
 	}
 	var gen int64
 	var sealed []byte
 	err := a.cfg.DB.QueryRow(r.Context(), `SELECT s.active_generation,e.image_ciphertext FROM source_catalog_state s JOIN source_catalog_entries e ON e.source_id=s.source_id AND e.generation=s.active_generation WHERE s.source_id=$1 AND e.kind=$2 AND e.id=$3`, src.ID, kind, id).Scan(&gen, &sealed)
 	if err != nil || len(sealed) == 0 {
-		writeError(w, 404, "NOT_FOUND", "Image not found")
+		writeError(w, 404, "NOT_FOUND", "No se encontró la imagen.")
 		return
 	}
 	cacheKey := src.UserID + "\x00" + src.ID + "\x00" + strconv.FormatInt(gen, 10) + "\x00" + kind + "\x00" + id
 	body, contentType, err := a.private.cachedImage(r.Context(), src.ID, cacheKey, func() ([]byte, string, error) { return a.fetchCatalogImage(r, src, kind, id, sealed) })
 	if err != nil {
-		writeError(w, 502, "IMAGE_UNAVAILABLE", "Image unavailable")
+		writeError(w, 502, "IMAGE_UNAVAILABLE", "Imagen no disponible.")
 		return
 	}
 	w.Header().Set("Content-Type", contentType)
@@ -867,6 +1020,16 @@ func decryptCatalogImage(key []byte, userID, sourceID, kind, itemID string, seal
 
 func inferCatalogLanguage(title, categoryName string) string {
 	labels := []string{strings.ToLower(strings.TrimSpace(title)), strings.ToLower(strings.TrimSpace(categoryName))}
+	if lang := explicitLanguageTag(labels[0]); lang != "" && lang != "es" {
+		return lang
+	}
+	// Region-specific evidence takes precedence over a generic [ES] language
+	// marker. The title is checked first because it describes this version.
+	for _, label := range labels {
+		if region := spanishRegionTag(label); region != "" {
+			return region
+		}
+	}
 	for _, label := range labels {
 		if lang := explicitLanguageTag(label); lang != "" {
 			return lang
@@ -880,7 +1043,7 @@ func inferCatalogLanguage(title, categoryName string) string {
 			id    string
 			names []string
 		}{
-			{"es", []string{"español", "spanish", "castellano", "latino", "latina", "latam"}},
+			{"es", []string{"español", "espanol", "spanish"}},
 			{"en", []string{"english", "inglés", "ingles"}}, {"fr", []string{"français", "francais", "french", "francés", "frances"}},
 			{"de", []string{"deutsch", "german", "alemán", "aleman"}}, {"it", []string{"italiano", "italian"}},
 			{"pt", []string{"português", "portugues", "portuguese"}}, {"ru", []string{"русский", "russian"}},
@@ -901,6 +1064,34 @@ func inferCatalogLanguage(title, categoryName string) string {
 	}
 	return "und"
 }
+
+func spanishRegionTag(label string) string {
+	lower := strings.ToLower(strings.TrimSpace(label))
+	if match := spanishLocaleTag.FindStringSubmatch(lower); len(match) > 2 {
+		if match[2] == "es" {
+			return "es-es"
+		}
+		return "es-419"
+	}
+	tokens := languageTokens(lower)
+	for _, token := range tokens {
+		switch token {
+		case "lat", "latino", "latina", "latam":
+			return "es-419"
+		case "castellano", "castellana", "spain", "españa":
+			return "es-es"
+		}
+	}
+	// Provider catalog tags use ES for Spain; a generic "español" or
+	// "spanish" label alone does not identify the regional audio.
+	if explicitSpanishTag.MatchString(lower) {
+		return "es-es"
+	}
+	return ""
+}
+
+var spanishLocaleTag = regexp.MustCompile(`(^|[^[:alnum:]])es[-_](419|la|es)([^[:alnum:]]|$)`)
+var explicitSpanishTag = regexp.MustCompile(`(^es[[:space:]]*[|:_-]|\[[[:space:]]*es[[:space:]]*\]|\([[:space:]]*es[[:space:]]*\))`)
 
 func explicitLanguageTag(label string) string {
 	for _, lang := range []string{"es", "en", "fr", "de", "it", "pt", "ru", "ar", "tr"} {
@@ -941,28 +1132,45 @@ func isMediaQualifier(v string) bool {
 	return false
 }
 func languageName(id string) string {
-	names := map[string]string{"es": "Español", "en": "Inglés", "fr": "Francés", "de": "Alemán", "it": "Italiano", "pt": "Portugués", "ru": "Ruso", "ar": "Árabe", "tr": "Turco", "und": "Desconocido"}
+	id = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(id), "_", "-"))
+	names := map[string]string{"es": "Español (sin especificar)", "es-es": "Castellano", "es-419": "Español latino", "und": "Idioma no especificado"}
 	if v := names[id]; v != "" {
 		return v
 	}
-	return id
+	tag, err := language.Parse(id)
+	if err != nil || tag == language.Und {
+		return "Idioma no identificado"
+	}
+	name := display.Languages(language.Spanish).Name(tag)
+	if name == "" || strings.EqualFold(name, id) {
+		return "Idioma no identificado"
+	}
+	return name
 }
 
-func parseCatalogPage(q url.Values) (string, string, string, int, int, error) {
+func parseCatalogPage(q url.Values) (string, string, string, int, int, int, error) {
 	kind, cat, lang := q.Get("type"), q.Get("categoryId"), q.Get("language")
-	if !validCatalogType(kind) || cat != "" && !numericID(cat) || lang != "" && (lang != "und" && !validLanguageID(lang)) {
-		return "", "", "", 0, 0, errInvalidInput
+	if !validCatalogType(kind) || cat != "" && !numericID(cat) || !validCatalogLanguage(lang) {
+		return "", "", "", 0, 0, 0, errInvalidInput
 	}
 	search := strings.TrimSpace(q.Get("search"))
 	if utf8.RuneCountInString(search) > 150 {
-		return "", "", "", 0, 0, errInvalidInput
+		return "", "", "", 0, 0, 0, errInvalidInput
+	}
+	year := 0
+	if raw := strings.TrimSpace(q.Get("year")); raw != "" {
+		parsed, yearErr := strconv.Atoi(raw)
+		if yearErr != nil || parsed < 1888 || parsed > 2200 {
+			return "", "", "", 0, 0, 0, errInvalidInput
+		}
+		year = parsed
 	}
 	page, pageErr := parseStrictPositive(q.Get("page"), 1)
 	size, sizeErr := parseStrictPositive(q.Get("pageSize"), 40)
 	if pageErr != nil || sizeErr != nil || size > 100 || int64(page-1) > 1_000_000 {
-		return "", "", "", 0, 0, errInvalidInput
+		return "", "", "", 0, 0, 0, errInvalidInput
 	}
-	return kind, cat, lang, page, size, nil
+	return kind, cat, lang, year, page, size, nil
 }
 func parseStrictPositive(raw string, fallback int) (int, error) {
 	if raw == "" {
@@ -986,7 +1194,7 @@ func validLanguageID(v string) bool {
 	return true
 }
 func validCatalogLanguage(v string) bool {
-	return v == "" || v == "und" || validLanguageID(v)
+	return v == "" || v == "und" || v == "es-es" || v == "es-419" || validLanguageID(v)
 }
 func escapeLike(v string) string {
 	v = strings.ReplaceAll(v, `\`, `\\`)
@@ -994,7 +1202,7 @@ func escapeLike(v string) string {
 	return strings.ReplaceAll(v, `_`, `\_`)
 }
 
-func (a *API) queryCatalogItems(ctx context.Context, sourceID, kind, cat, lang, search string, page, pageSize int) ([]CatalogItem, int, error) {
+func (a *API) queryCatalogItems(ctx context.Context, sourceID, kind, cat, lang, search string, year, page, pageSize int) ([]CatalogItem, int, error) {
 	tx, err := a.cfg.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return nil, 0, errSourceStore
@@ -1008,15 +1216,18 @@ func (a *API) queryCatalogItems(ctx context.Context, sourceID, kind, cat, lang, 
 	if err != nil {
 		return nil, 0, errSourceStore
 	}
-	pattern := "%" + escapeLike(strings.ToLower(search)) + "%"
-	filters := `source_id=$1 AND generation=$2 AND kind=$3 AND ($4='' OR category_id=$4) AND ($5='' OR language=$5) AND ($6='' OR title_search LIKE $7 ESCAPE E'\\')`
-	args := []any{sourceID, g, kind, cat, lang, search, pattern}
+	search = normalizeCatalogSearch(search)
+	pattern := "%" + escapeLike(search) + "%"
+	// title_search stores the normalized value on write; avoid recomputing the
+	// SQL normalization expression for filters and ordering.
+	filters := `source_id=$1 AND generation=$2 AND kind=$3 AND ($4='' OR category_id=$4) AND ($5='' OR language=$5) AND ($6='' OR title_search LIKE $7 ESCAPE E'\\') AND ($8=0 OR release_year=$8)`
+	args := []any{sourceID, g, kind, cat, lang, search, pattern, year}
 	var total int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM source_catalog_entries WHERE `+filters, args...).Scan(&total); err != nil {
 		return nil, 0, errSourceStore
 	}
 	offset := (page - 1) * pageSize
-	rows, err := tx.Query(ctx, `SELECT id,title,category_id,language,extension,content_key,(image_ciphertext IS NOT NULL) FROM source_catalog_entries WHERE `+filters+` ORDER BY title_search,id LIMIT $8 OFFSET $9`, append(args, pageSize, offset)...)
+	rows, err := tx.Query(ctx, `SELECT id,title,category_id,language,extension,content_key,(image_ciphertext IS NOT NULL) FROM source_catalog_entries WHERE `+filters+` ORDER BY CASE WHEN $6='' THEN 0 WHEN title_search=$6 THEN 0 WHEN title_search LIKE $9 ESCAPE E'\\' THEN 1 WHEN title_search LIKE $7 ESCAPE E'\\' THEN 2 ELSE 3 END,title_search,id LIMIT $10 OFFSET $11`, append(args, escapeLike(search)+"%", pageSize, offset)...)
 	if err != nil {
 		return nil, 0, errSourceStore
 	}

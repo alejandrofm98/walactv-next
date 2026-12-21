@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -43,6 +44,7 @@ type vodTrackInventory struct {
 	asset        string
 	assetVersion string
 	partial      bool
+	duration     float64
 }
 
 type vodTracksResponse struct {
@@ -62,7 +64,7 @@ func (a *API) inspectVODTracks(w http.ResponseWriter, r *http.Request) {
 	p := a.private.playbacks[id]
 	if p == nil || p.UserID != sess.User.ID || p.Closing || time.Now().After(p.ExpiresAt) || p.Format != "file" {
 		a.private.mu.Unlock()
-		writeError(w, http.StatusNotFound, "NOT_FOUND", "Playback no encontrado")
+		writeError(w, http.StatusNotFound, "NOT_FOUND", "Reproducción no encontrada")
 		return
 	}
 	if p.Tracks != nil && p.Tracks.asset == p.RootAsset && p.Tracks.assetVersion != "" && p.Tracks.assetVersion == p.RootValidator {
@@ -78,25 +80,31 @@ func (a *API) inspectVODTracks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	markerCtx, markerCancel := context.WithCancel(context.Background())
-	marker := &vodJob{generation: "probe", ctx: markerCtx, cancel: markerCancel, done: make(chan struct{}), started: make(chan struct{}), pending: true}
+	marker := &vodJob{generation: "probe", ctx: markerCtx, cancel: markerCancel, done: make(chan struct{}), started: make(chan struct{}), pending: true, audioStream: -1, subtitleStream: -1}
 	p.VOD = marker
 	if p.MediaCancel != nil {
 		p.MediaCancel()
 	}
 	playDone := p.Done
 	a.private.mu.Unlock()
-	defer marker.finish()
-	defer marker.cancel()
+	finishMarker := true
+	defer func() {
+		if finishMarker {
+			marker.finish()
+			marker.cancel()
+		}
+	}()
 	if playDone != nil {
 		select {
 		case <-playDone:
 			a.clearVODMarker(p, marker)
-			writeError(w, http.StatusNotFound, "NOT_FOUND", "Playback no encontrado")
+			writeError(w, http.StatusNotFound, "NOT_FOUND", "Reproducción no encontrada")
 			return
 		default:
 		}
 	}
 	if !a.waitPlaybackMediaDrain(p, 3*time.Second) {
+		finishMarker = false
 		go a.finishVODTransitionAfterDrain(p, marker, nil)
 		writeError(w, http.StatusConflict, "MEDIA_CLOSING", "La lectura anterior todavía se está cerrando")
 		return
@@ -119,13 +127,16 @@ func (a *API) inspectVODTracks(w http.ResponseWriter, r *http.Request) {
 	a.private.mu.Lock()
 	stillCurrent := a.private.playbacks[id] == p && !p.Closing && p.VOD == marker
 	if stillCurrent && probeErr == nil {
-		p.Tracks = &vodTrackInventory{revision: output.revision, tracks: output.tracks, asset: p.RootAsset, assetVersion: output.assetVersion, partial: output.partial}
+		p.Tracks = &vodTrackInventory{revision: output.revision, tracks: output.tracks, asset: p.RootAsset, assetVersion: output.assetVersion, partial: output.partial, duration: output.duration}
 		p.RootValidator = output.assetVersion
+		if output.duration > 0 {
+			p.MediaDuration = output.duration
+		}
 	}
 	a.private.mu.Unlock()
 	a.clearVODMarker(p, marker)
 	if !stillCurrent {
-		writeError(w, http.StatusNotFound, "NOT_FOUND", "Playback no encontrado")
+		writeError(w, http.StatusNotFound, "NOT_FOUND", "Reproducción no encontrada")
 		return
 	}
 	if probeErr != nil {
@@ -160,6 +171,9 @@ type ffprobeResult struct {
 		CodecName string            `json:"codec_name"`
 		Tags      map[string]string `json:"tags"`
 	} `json:"streams"`
+	Format struct {
+		Duration string `json:"duration"`
+	} `json:"format"`
 }
 
 type probeOutput struct {
@@ -167,6 +181,7 @@ type probeOutput struct {
 	tracks       []vodTrack
 	assetVersion string
 	partial      bool
+	duration     float64
 }
 
 type vodCue struct {
@@ -262,13 +277,21 @@ func (a *API) storeVODCueBlock(job *vodJob, text string) {
 	if cueText == "" {
 		return
 	}
-	cue := vodCue{Start: job.offset + start, End: job.offset + end, Text: cueText}
+	// The subtitle output uses -copyts, so cue timestamps are already absolute
+	// positions in the movie. Drop cues that finished before this transcode
+	// offset and clamp a cue that overlaps the start window.
+	if end <= job.offset {
+		return
+	}
+	if start < job.offset {
+		start = job.offset
+	}
+	cue := vodCue{Start: start, End: end, Text: cueText}
 	job.cueMu.Lock()
 	defer job.cueMu.Unlock()
 	job.cues = append(job.cues, cue)
 	job.cueBytes += len(cue.Text)
-	cutoff := cue.Start - 48
-	for len(job.cues) > 0 && (len(job.cues) > 512 || job.cueBytes > 2<<20 || job.cues[0].End < cutoff) {
+	for len(job.cues) > 0 && (len(job.cues) > 8192 || job.cueBytes > 8<<20) {
 		job.cueBytes -= len(job.cues[0].Text)
 		job.cues = job.cues[1:]
 	}
@@ -327,7 +350,7 @@ func (a *API) serveVODSubtitles(w http.ResponseWriter, r *http.Request) {
 	a.private.mu.Lock()
 	p := a.private.playbacks[id]
 	job := (*vodJob)(nil)
-	if p != nil && p.UserID == sess.User.ID && !p.Closing && p.Format == "file" && p.VOD != nil && p.VOD.generation == generation && p.VOD.subtitleStream >= 0 {
+	if p != nil && p.UserID == sess.User.ID && !p.Closing && !time.Now().After(p.ExpiresAt) && p.Format == "file" && p.VOD != nil && !p.VOD.pending && p.VOD.dir != "" && !p.VOD.failed.Load() && p.VOD.generation == generation && generation != "pending" && generation != "probe" && p.VOD.subtitleStream >= 0 {
 		job = p.VOD
 	}
 	a.private.mu.Unlock()
@@ -338,7 +361,7 @@ func (a *API) serveVODSubtitles(w http.ResponseWriter, r *http.Request) {
 	at := job.offset
 	if value := r.URL.Query().Get("at"); value != "" {
 		parsed, err := strconv.ParseFloat(value, 64)
-		if err != nil || parsed < 0 || parsed > 24*60*60 {
+		if err != nil || math.IsNaN(parsed) || math.IsInf(parsed, 0) || parsed < 0 || parsed > 24*60*60 {
 			writeError(w, 400, "INVALID_INPUT", "Posición de subtítulos no válida")
 			return
 		}
@@ -354,7 +377,7 @@ func (a *API) serveVODSubtitles(w http.ResponseWriter, r *http.Request) {
 	}
 	job.cueMu.Unlock()
 	a.private.mu.Lock()
-	stillCurrent := a.private.playbacks[id] == p && p.UserID == sess.User.ID && !p.Closing && p.VOD == job && job.generation == generation
+	stillCurrent := a.private.playbacks[id] == p && p.UserID == sess.User.ID && !p.Closing && !time.Now().After(p.ExpiresAt) && p.VOD == job && job.generation == generation
 	a.private.mu.Unlock()
 	if !stillCurrent {
 		writeError(w, http.StatusNotFound, "NOT_FOUND", "Subtítulos no encontrados")
@@ -395,9 +418,9 @@ func (a *API) runVODProbe(parent context.Context, p *playback, marker *vodJob) (
 		return probeOutput{}, err
 	}
 	defer listener.Close()
-	var total atomic.Int64
+	var remaining atomic.Int64
+	remaining.Store(vodProbeMaxBytes)
 	var requests atomic.Int32
-	var active atomic.Bool
 	var partial atomic.Bool
 	var validatorMu sync.Mutex
 	assetVersion := ""
@@ -411,25 +434,20 @@ func (a *API) runVODProbe(parent context.Context, p *playback, marker *vodJob) (
 		}
 		if requests.Add(1) > vodProbeMaxRequests {
 			partial.Store(true)
-			http.Error(w, "request limit", http.StatusTooManyRequests)
+			http.Error(w, "Límite de solicitudes alcanzado", http.StatusTooManyRequests)
 			return
 		}
-		if !active.CompareAndSwap(false, true) {
-			http.Error(w, "busy", http.StatusTooManyRequests)
-			return
-		}
-		defer active.Store(false)
 		a.private.mu.Lock()
 		current := a.private.playbacks[p.ID] == p && p.VOD == marker && !p.Closing
 		upstream := p.Assets[p.RootAsset]
 		a.private.mu.Unlock()
 		if !current {
-			http.Error(w, "gone", http.StatusGone)
+			http.Error(w, "La reproducción ha finalizado", http.StatusGone)
 			return
 		}
 		u, parseErr := url.Parse(upstream)
 		if parseErr != nil || !validMediaURL(u) {
-			http.Error(w, "unavailable", http.StatusBadGateway)
+			http.Error(w, "Contenido no disponible", http.StatusBadGateway)
 			return
 		}
 		ctx, cancel := context.WithCancel(r.Context())
@@ -437,20 +455,20 @@ func (a *API) runVODProbe(parent context.Context, p *playback, marker *vodJob) (
 		defer func() { stop(); cancel() }()
 		req, reqErr := http.NewRequestWithContext(ctx, r.Method, u.String(), nil)
 		if reqErr != nil {
-			http.Error(w, "unavailable", http.StatusBadGateway)
+			http.Error(w, "Contenido no disponible", http.StatusBadGateway)
 			return
 		}
 		if value := r.Header.Get("Range"); value != "" {
 			req.Header.Set("Range", value)
 		}
-		resp, doErr := a.private.media.Do(req)
+		resp, doErr := requestMediaWithRetry(a.private.media, req)
 		if doErr != nil {
-			http.Error(w, "unavailable", http.StatusBadGateway)
+			http.Error(w, "Contenido no disponible", http.StatusBadGateway)
 			return
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
-			http.Error(w, "unavailable", http.StatusBadGateway)
+			http.Error(w, "Contenido no disponible", http.StatusBadGateway)
 			return
 		}
 		observedVersion := mediaResourceVersion(resp.Header)
@@ -473,12 +491,11 @@ func (a *API) runVODProbe(parent context.Context, p *playback, marker *vodJob) (
 		if r.Method == http.MethodHead {
 			return
 		}
-		remaining := vodProbeMaxBytes - total.Load()
-		if remaining <= 0 {
+		if remaining.Load() <= 0 {
 			partial.Store(true)
 			return
 		}
-		limited := &atomicLimitReader{r: resp.Body, remaining: remaining, total: &total, partial: &partial}
+		limited := &atomicLimitReader{r: resp.Body, remaining: &remaining, partial: &partial}
 		_, _ = io.Copy(w, limited)
 	})
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: time.Second, IdleTimeout: 2 * time.Second}
@@ -490,7 +507,7 @@ func (a *API) runVODProbe(parent context.Context, p *playback, marker *vodJob) (
 	}()
 	ctx, cancel := context.WithTimeout(parent, vodProbeTimeout)
 	defer cancel()
-	args := []string{"-v", "error", "-protocol_whitelist", "http,tcp", "-probesize", strconv.FormatInt(vodProbeMaxBytes, 10), "-analyzeduration", "10000000", "-f", probeDemuxer(p.RootExtension()), "-show_entries", "stream=index,codec_type,codec_name:stream_tags=language,title", "-of", "json", inputURL}
+	args := []string{"-v", "error", "-protocol_whitelist", "http,tcp", "-probesize", strconv.FormatInt(vodProbeMaxBytes, 10), "-analyzeduration", "10000000", "-f", probeDemuxer(p.RootExtension()), "-show_entries", "stream=index,codec_type,codec_name:stream_tags=language,title:format=duration", "-of", "json", inputURL}
 	cmd := exec.CommandContext(ctx, "ffprobe", args...)
 	cmd.WaitDelay = 3 * time.Second
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/tmp", "LANG=C"}
@@ -513,6 +530,10 @@ func (a *API) runVODProbe(parent context.Context, p *playback, marker *vodJob) (
 	}
 	if waitErr != nil {
 		partial.Store(true)
+	}
+	duration := 0.0
+	if parsed, parseErr := strconv.ParseFloat(strings.TrimSpace(result.Format.Duration), 64); parseErr == nil && parsed > 0 && parsed <= 7*24*3600 {
+		duration = parsed
 	}
 	revision, err := randomToken(18)
 	if err != nil {
@@ -553,7 +574,7 @@ func (a *API) runVODProbe(parent context.Context, p *playback, marker *vodJob) (
 		partial.Store(true)
 		version = ""
 	}
-	return probeOutput{revision: revision, tracks: tracks, assetVersion: version, partial: partial.Load()}, nil
+	return probeOutput{revision: revision, tracks: tracks, assetVersion: version, partial: partial.Load(), duration: duration}, nil
 }
 
 func mediaResourceVersion(headers http.Header) string {
@@ -567,24 +588,24 @@ func mediaResourceVersion(headers http.Header) string {
 
 type atomicLimitReader struct {
 	r         io.Reader
-	remaining int64
-	total     *atomic.Int64
+	remaining *atomic.Int64
 	partial   *atomic.Bool
 }
 
 func (r *atomicLimitReader) Read(p []byte) (int, error) {
-	if r.remaining <= 0 {
+	remaining := r.remaining.Load()
+	if remaining <= 0 {
 		r.partial.Store(true)
 		return 0, io.EOF
 	}
-	if int64(len(p)) > r.remaining {
-		p = p[:r.remaining]
+	if int64(len(p)) > remaining {
+		p = p[:remaining]
 	}
 	n, err := r.r.Read(p)
-	r.remaining -= int64(n)
-	r.total.Add(int64(n))
-	if r.remaining == 0 {
-		r.partial.Store(true)
+	if n > 0 {
+		if left := r.remaining.Add(-int64(n)); left <= 0 {
+			r.partial.Store(true)
+		}
 	}
 	return n, err
 }

@@ -1,0 +1,88 @@
+<section class="content-page settings-page">
+  <header class="page-heading settings-heading">
+    <div><h1>Ajustes</h1><p class="settings-lead">Personaliza tu catálogo y decide dónde guardar tu progreso.</p></div>
+  </header>
+
+  <div class="settings-grid">
+    <article class="integration-card language-preference-card">
+      <div class="integration-heading">
+        <span class="language-mark" aria-hidden="true"><svg><use href="/icons.svg#globe"/></svg></span>
+        <div><h2>Idioma</h2><p>Idioma preferido para catálogo y metadatos.</p></div>
+      </div>
+      <div class="settings-field">
+        <label class="language-preference-label" for="account-language">Idioma de la cuenta</label>
+        <select id="account-language" class="language-preference-select" [ngModel]="host.languageDraft()" (ngModelChange)="host.chooseAccountLanguage($event)" [disabled]="host.languageLoading() || host.languageSaving()">
+          @for (language of host.accountLanguages(); track language.code) { <option [value]="language.code">{{ language.name }}</option> }
+        </select>
+      </div>
+      @if (host.languageError()) { <p class="inline-error" role="alert">{{ host.languageError() }}</p> }
+      @if (host.languageNotice()) { <p class="language-save-status" role="status">{{ host.languageNotice() }}</p> }
+      <button class="lime-button settings-action" [disabled]="host.languageLoading() || host.languageSaving() || host.languageDraft() === host.accountLanguage()" (click)="host.saveAccountLanguage()">{{ host.languageSaving() ? 'Guardando…' : 'Guardar idioma' }} <svg aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg></button>
+    </article>
+
+    <article class="integration-card trakt-card">
+      <div class="integration-heading">
+        <span class="integration-mark" aria-hidden="true">T</span>
+        <div><h2>Trakt</h2><p>Vincula tu cuenta para sincronizar películas y episodios.</p></div>
+      </div>
+
+      <fieldset class="progress-source-choice" [disabled]="host.languageLoading() || host.progressSourceSaving()">
+        <legend>Progreso</legend>
+        <label>
+          <input type="radio" name="progress-source" value="local" [ngModel]="host.progressPreferenceDraft()" (ngModelChange)="host.chooseProgressSource($event)">
+          <span>WalacTV</span>
+          <small>Guardar el progreso en esta cuenta</small>
+        </label>
+        <label [class.is-unavailable]="!host.traktStatus()?.connected">
+          <input type="radio" name="progress-source" value="trakt" [ngModel]="host.progressPreferenceDraft()" (ngModelChange)="host.chooseProgressSource($event)" [disabled]="!host.traktStatus()?.configured">
+          <span>Trakt</span>
+          <small>{{ host.traktStatus()?.connected ? 'Sincronizar películas y episodios' : 'Vincula Trakt para usarlo' }}</small>
+        </label>
+      </fieldset>
+
+      @if (host.progressSourceError()) { <p class="inline-error" role="alert">{{ host.progressSourceError() }}</p> }
+      @if (host.progressSourceNotice()) { <p class="language-save-status" role="status">{{ host.progressSourceNotice() }}</p> }
+
+      @if (host.traktStatusUnavailable()) {
+        <div class="trakt-status-note is-error">
+          <strong>Estado no disponible</strong>
+          <p role="alert">No se pudo comprobar Trakt.</p>
+          <button class="outline-button settings-action" [disabled]="host.traktStatusLoading()" (click)="host.loadTraktStatus(true)">{{ host.traktStatusLoading() ? 'Comprobando…' : 'Reintentar' }}</button>
+        </div>
+      } @else if (host.traktStatus(); as status) {
+        <div class="trakt-status-note" [class.is-warning]="status.state === 'degraded' || status.state === 'sync_pending' || status.state === 'reauthorization_required'">
+          <strong>{{ host.traktStateLabel(status) }}</strong>
+          <p>{{ host.traktHealthDescription(status) }}</p>
+          <button class="text-action trakt-refresh" [disabled]="host.traktStatusLoading()" (click)="host.loadTraktStatus(true)">{{ host.traktStatusLoading() ? 'Comprobando…' : 'Comprobar Trakt' }}</button>
+        </div>
+      }
+
+      @if (host.traktDevice()) {
+        <div class="trakt-device">
+          <p class="settings-copy">Introduce este código en Trakt antes de que caduque:</p>
+          <strong class="trakt-code">{{ host.traktDevice()?.userCode }}</strong>
+          <div class="settings-actions-row">
+            <a class="lime-button trakt-verify" [href]="host.traktDevice()?.verificationUrl" target="_blank" rel="noopener noreferrer">Abrir Trakt <svg aria-hidden="true"><use href="/icons.svg#external"/></svg></a>
+            <button class="outline-button settings-action" type="button" [disabled]="host.traktChecking() || host.traktBusy()" (click)="host.checkTraktNow()">{{ host.traktChecking() ? 'Comprobando…' : 'Ya lo autoricé' }}</button>
+            <button class="text-action settings-cancel" [disabled]="host.traktBusy() || host.traktChecking()" (click)="host.cancelTraktConnect()">Cancelar autorización</button>
+          </div>
+          <p class="settings-copy" role="status">La conexión se comprueba automáticamente; pulsa «Ya lo autoricé» para verificar al instante.</p>
+        </div>
+      } @else if (host.traktStatusUnavailable()) {
+        <p class="settings-copy">Actualiza el estado antes de cambiar la vinculación.</p>
+      } @else if (host.traktStatus(); as status) {
+        <div class="settings-actions-row">
+          @if (status.state === 'reauthorization_required') {
+            <button class="lime-button settings-action" [disabled]="host.traktBusy()" (click)="host.connectTrakt()">{{ host.traktBusy() ? 'Abriendo autorización…' : 'Volver a vincular Trakt' }} <svg aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg></button>
+            <button class="text-action settings-cancel" [disabled]="host.traktBusy()" (click)="host.disconnectTrakt()">Desconectar Trakt</button>
+          } @else if (status.connected) {
+            <button class="outline-button settings-action" [disabled]="host.traktBusy()" (click)="host.disconnectTrakt()">{{ host.traktBusy() ? 'Desconectando…' : 'Desconectar Trakt' }}</button>
+          } @else if (status.state !== 'not_configured' && status.state !== 'configuration_required') {
+            <button class="lime-button settings-action" [disabled]="host.traktBusy()" (click)="host.connectTrakt()">{{ host.traktBusy() ? 'Conectando…' : 'Conectar Trakt' }} <svg aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg></button>
+          }
+        </div>
+      }
+      @if (host.traktError()) { <p class="inline-error" role="alert">{{ host.traktError() }}</p> }
+    </article>
+  </div>
+</section>

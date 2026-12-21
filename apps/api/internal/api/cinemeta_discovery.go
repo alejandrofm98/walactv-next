@@ -3,6 +3,7 @@ package api
 import (
 	"container/list"
 	"context"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,7 +22,7 @@ const (
 	cinemetaBaseURL     = "https://v3-cinemeta.strem.io"
 	cinemetaTimeout     = 5 * time.Second
 	cinemetaMaxBody     = 2 << 20
-	cinemetaPageSize    = 100
+	cinemetaPageSize    = 50
 	cinemetaPageLimit   = 3
 	cinemetaResultLimit = 40
 	cinemetaContextTTL  = 10 * time.Minute
@@ -47,9 +49,10 @@ type cinemetaMeta struct {
 }
 
 type cinemetaBatch struct {
-	items   []cinemetaMeta
-	expires time.Time
-	size    int
+	items    []cinemetaMeta
+	nonempty bool
+	expires  time.Time
+	size     int
 }
 type discoveryOutput struct {
 	Items      []discoveryItem `json:"items"`
@@ -63,10 +66,16 @@ type discoveryOutput struct {
 type discoveryItem struct {
 	CatalogItem
 	ExternalID string `json:"externalId"`
+	ordinal    int    `json:"-"`
 }
 type discoveryPage struct {
 	output  discoveryOutput
 	expires time.Time
+}
+type discoveryPending struct {
+	year    int
+	ordinal int
+	afterID string
 }
 type discoveryContext struct {
 	userID, sessionHash, sourceID, kind, genre, search, categoryID, language string
@@ -75,6 +84,7 @@ type discoveryContext struct {
 	externalHasMore                                                          bool
 	seen                                                                     map[string]bool
 	buffer                                                                   []discoveryItem
+	pending                                                                  map[string]discoveryPending
 	emitted                                                                  int
 	created                                                                  time.Time
 	mu                                                                       sync.Mutex
@@ -138,7 +148,7 @@ func parseCinemetaYear(value any) (int, bool) {
 	return 0, false
 }
 
-func (s *cinemetaService) catalog(ctx context.Context, kind, genre, search string, skip int) ([]cinemetaMeta, error) {
+func (s *cinemetaService) catalog(ctx context.Context, kind, genre, search string, skip int) ([]cinemetaMeta, bool, error) {
 	key := strings.Join([]string{kind, genre, strings.ToLower(strings.TrimSpace(search)), strconv.Itoa(skip)}, "\x00")
 	now := time.Now()
 	s.mu.Lock()
@@ -146,22 +156,22 @@ func (s *cinemetaService) catalog(ctx context.Context, kind, genre, search strin
 		s.cacheLRU.MoveToFront(s.cacheLRUElement(key))
 		out := append([]cinemetaMeta(nil), batch.items...)
 		s.mu.Unlock()
-		return out, nil
+		return out, batch.nonempty, nil
 	}
 	if f := s.flights[key]; f != nil {
 		s.mu.Unlock()
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, false, ctx.Err()
 		case <-f:
 		}
 		s.mu.Lock()
 		batch, ok := s.cache[key]
 		s.mu.Unlock()
 		if ok && time.Now().Before(batch.expires) {
-			return append([]cinemetaMeta(nil), batch.items...), nil
+			return append([]cinemetaMeta(nil), batch.items...), batch.nonempty, nil
 		}
-		return nil, errCatalogNetwork
+		return nil, false, errCatalogNetwork
 	}
 	f := make(chan struct{})
 	s.flights[key] = f
@@ -169,7 +179,7 @@ func (s *cinemetaService) catalog(ctx context.Context, kind, genre, search strin
 		delete(s.flights, key)
 		close(f)
 		s.mu.Unlock()
-		return nil, errCatalogHTTP
+		return nil, false, errCatalogHTTP
 	}
 	s.mu.Unlock()
 	defer func() {
@@ -184,20 +194,20 @@ func (s *cinemetaService) catalog(ctx context.Context, kind, genre, search strin
 	case s.queue <- struct{}{}:
 		defer func() { <-s.queue }()
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, false, ctx.Err()
 	default:
-		return nil, errCatalogHTTP
+		return nil, false, errCatalogHTTP
 	}
 	select {
 	case s.active <- struct{}{}:
 		defer func() { <-s.active }()
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, false, ctx.Err()
 	}
 	select {
 	case s.rateGate <- struct{}{}:
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, false, ctx.Err()
 	}
 	rateHeld := true
 	defer func() {
@@ -213,7 +223,7 @@ func (s *cinemetaService) catalog(ctx context.Context, kind, genre, search strin
 		defer timer.Stop()
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, false, ctx.Err()
 		case <-timer.C:
 		}
 	}
@@ -241,22 +251,22 @@ func (s *cinemetaService) catalog(ctx context.Context, kind, genre, search strin
 	defer requestCancel()
 	req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, u, nil)
 	if err != nil {
-		return nil, errCatalogNetwork
+		return nil, false, errCatalogNetwork
 	}
 	s.mu.Lock()
 	stillCooling := time.Now().Before(s.cooldown)
 	s.mu.Unlock()
 	if stillCooling {
-		return nil, errCatalogHTTP
+		return nil, false, errCatalogHTTP
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
 		s.extendCooldown(time.Now().Add(30 * time.Second))
-		return nil, errCatalogNetwork
+		return nil, false, errCatalogNetwork
 	}
 	defer resp.Body.Close()
 	if resp.Request != nil && resp.Request.URL.Hostname() != "v3-cinemeta.strem.io" && resp.Request.URL.Hostname() != "cinemeta-catalogs.strem.io" {
-		return nil, errCatalogHTTP
+		return nil, false, errCatalogHTTP
 	}
 	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
 		cool := time.Minute
@@ -274,20 +284,20 @@ func (s *cinemetaService) catalog(ctx context.Context, kind, genre, search strin
 			}
 		}
 		s.extendCooldown(time.Now().Add(cool))
-		return nil, errCatalogHTTP
+		return nil, false, errCatalogHTTP
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, errCatalogHTTP
+		return nil, false, errCatalogHTTP
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, cinemetaMaxBody+1))
 	if err != nil || len(body) > cinemetaMaxBody {
-		return nil, errCatalogMalformed
+		return nil, false, errCatalogMalformed
 	}
 	var payload struct {
 		Metas []cinemetaMeta `json:"metas"`
 	}
 	if json.Unmarshal(body, &payload) != nil || payload.Metas == nil {
-		return nil, errCatalogMalformed
+		return nil, false, errCatalogMalformed
 	}
 	out := make([]cinemetaMeta, 0, len(payload.Metas))
 	for _, m := range payload.Metas {
@@ -318,12 +328,12 @@ func (s *cinemetaService) catalog(ctx context.Context, kind, genre, search strin
 		s.cacheLRU.Remove(el)
 	}
 	if entryBytes <= 16<<20 {
-		s.cache[key] = cinemetaBatch{items: append([]cinemetaMeta(nil), out...), expires: time.Now().Add(15 * time.Minute), size: entryBytes}
+		s.cache[key] = cinemetaBatch{items: append([]cinemetaMeta(nil), out...), nonempty: len(payload.Metas) > 0, expires: time.Now().Add(15 * time.Minute), size: entryBytes}
 		s.cacheBytes += entryBytes
 		s.cacheLRU.PushFront(key)
 	}
 	s.mu.Unlock()
-	return out, nil
+	return out, len(payload.Metas) > 0, nil
 }
 
 func escapeCinemetaExtraValue(value string) string {
@@ -501,12 +511,12 @@ func (a *API) getCinemetaDiscovery(w http.ResponseWriter, r *http.Request) {
 	allowed := map[string]bool{"type": true, "genre": true, "search": true, "categoryId": true, "language": true, "cursor": true}
 	for key, values := range q {
 		if !allowed[key] || len(values) != 1 {
-			writeError(w, 400, "INVALID_INPUT", "Invalid discovery query")
+			writeError(w, 400, "INVALID_INPUT", "Consulta de descubrimiento no válida.")
 			return
 		}
 	}
-	if (kind != "movie" && kind != "series") || (genre != "" && cinemetaGenres[genre] == "") || (cinemetaSeriesOnlyGenres[genre] && kind != "series") || len([]rune(search)) > 150 || !numericID(categoryID) || !validCatalogLanguage(language) || len(cursor) > 128 {
-		writeError(w, 400, "INVALID_INPUT", "Invalid discovery query")
+	if (kind != "movie" && kind != "series") || (genre != "" && cinemetaGenres[genre] == "") || (cinemetaSeriesOnlyGenres[genre] && kind != "series") || len([]rune(search)) > 150 || (categoryID != "" && !numericID(categoryID)) || !validCatalogLanguage(language) || len(cursor) > 128 {
+		writeError(w, 400, "INVALID_INPUT", "Consulta de descubrimiento no válida.")
 		return
 	}
 	src, ok := a.catalogSource(w, r)
@@ -598,6 +608,10 @@ func (a *API) getCinemetaDiscovery(w http.ResponseWriter, r *http.Request) {
 	originalSkip := state.skip
 	originalExternalHasMore := state.externalHasMore
 	originalBuffer := append([]discoveryItem(nil), state.buffer...)
+	originalPending := make(map[string]discoveryPending, len(state.pending))
+	for imdb, pending := range state.pending {
+		originalPending[imdb] = pending
+	}
 	originalSeen := make(map[string]bool, len(state.seen))
 	for k, v := range state.seen {
 		originalSeen[k] = v
@@ -607,6 +621,7 @@ func (a *API) getCinemetaDiscovery(w http.ResponseWriter, r *http.Request) {
 		state.skip = originalSkip
 		state.externalHasMore = originalExternalHasMore
 		state.buffer = originalBuffer
+		state.pending = originalPending
 		state.seen = originalSeen
 		state.emitted = originalEmitted
 		state.bytes = originalBytes
@@ -614,72 +629,134 @@ func (a *API) getCinemetaDiscovery(w http.ResponseWriter, r *http.Request) {
 		state.usedCursors[cursor] = false
 	}
 	out := discoveryOutput{Items: []discoveryItem{}, Status: "ready", Coverage: "imdb-only"}
-	externalPages := 0
-	for len(out.Items) < cinemetaResultLimit && externalPages < cinemetaPageLimit {
-		if len(state.buffer) == 0 {
-			metas, e := a.discovery.catalog(ctx, kind, genre, search, state.skip)
-			if e != nil {
-				restore()
-				writeJSON(w, 503, discoveryOutput{Items: []discoveryItem{}, Cursor: cursor, Status: "unavailable", Coverage: "imdb-only"})
+	buffered := make(map[string]bool, len(state.buffer))
+	for _, item := range state.buffer {
+		buffered[item.Kind+":"+item.ExternalID] = true
+	}
+	appendMatches := func(matches []discoveryItem) {
+		for _, match := range matches {
+			key := match.Kind + ":" + match.ExternalID
+			if state.seen[key] || buffered[key] {
+				continue
+			}
+			size := len(match.ID) + len(match.Title) + len(match.CategoryID) + len(match.Language) + len(match.ExternalID) + 320
+			if state.bytes+size > 1<<20 {
+				state.limited = true
 				return
 			}
-			state.skip += cinemetaPageSize
-			externalPages++
-			if len(metas) == 0 {
-				state.skip = -1
-				state.externalHasMore = false
-				break
+			state.buffer = append(state.buffer, match)
+			state.bytes += size
+			buffered[key] = true
+		}
+	}
+	externalPages := 0
+	for externalPages < cinemetaPageLimit {
+		if len(state.pending) > 0 {
+			ids := make([]string, 0, len(state.pending))
+			for imdb := range state.pending {
+				ids = append(ids, imdb)
 			}
-			state.externalHasMore = len(metas) == cinemetaPageSize
-			ids := make([]string, 0, len(metas))
-			years := map[string]int{}
-			for _, m := range metas {
-				ids = append(ids, m.ID)
-				if y, ok := parseCinemetaYear(m.Year); ok {
-					years[m.ID] = y
-				}
+			sort.Strings(ids)
+			years, afterIDs, ordinals := make(map[string]int, len(ids)), make(map[string]string, len(ids)), make(map[string]int, len(ids))
+			for _, imdb := range ids {
+				pending := state.pending[imdb]
+				years[imdb], afterIDs[imdb], ordinals[imdb] = pending.year, pending.afterID, pending.ordinal
 			}
-			matches, truncated, e := a.queryDiscoveryBatch(ctx, src.ID, generation, kind, ids, years, categoryID, language)
+			matches, pending, e := a.queryDiscoveryBatch(ctx, sess.User.ID, src.ID, generation, kind, ids, years, afterIDs, ordinals, categoryID, language, state.created)
 			if e != nil {
 				restore()
 				writeError(w, 503, "SOURCE_STORE_UNAVAILABLE", "No se pudo consultar el catálogo IPTV.")
 				return
 			}
-			for _, match := range matches {
-				size := len(match.ID) + len(match.Title) + len(match.CategoryID) + len(match.Language) + len(match.ExternalID) + 320
-				if state.bytes+size > 1<<20 {
-					state.limited = true
-					break
-				}
-				state.buffer = append(state.buffer, match)
-				state.bytes += size
+			state.pending = pending
+			appendMatches(matches)
+			if len(state.pending) > 0 || state.limited {
+				break
 			}
-			if truncated {
-				state.limited = true
+			if len(state.buffer) >= cinemetaResultLimit || state.skip < 0 {
+				break
 			}
-			if len(metas) < cinemetaPageSize {
-				state.skip = -1
-				state.externalHasMore = false
-			}
+			continue
 		}
-		for len(state.buffer) > 0 && len(out.Items) < cinemetaResultLimit {
-			item := state.buffer[0]
-			state.buffer = state.buffer[1:]
-			key := item.Kind + ":" + item.ID
-			if state.seen[key] {
+		if len(state.buffer) >= cinemetaResultLimit || state.limited {
+			break
+		}
+		metas, pageNonempty, e := a.discovery.catalog(ctx, kind, genre, search, state.skip)
+		if e != nil {
+			restore()
+			writeJSON(w, 503, discoveryOutput{Items: []discoveryItem{}, Cursor: cursor, Status: "unavailable", Coverage: "imdb-only"})
+			return
+		}
+		pageOrdinal := state.skip
+		state.skip += cinemetaPageSize
+		externalPages++
+		if !pageNonempty {
+			state.skip = -1
+			state.externalHasMore = false
+			break
+		}
+		// Cinemeta's catalog advances in steps of 50, but it can return
+		// fewer than 50 valid entries before the catalog is exhausted.
+		// Only an empty page proves that there is nothing further to scan.
+		state.externalHasMore = true
+		ids := make([]string, 0, len(metas))
+		years, afterIDs, ordinals := map[string]int{}, map[string]string{}, map[string]int{}
+		seenIMDb := map[string]bool{}
+		for _, m := range metas {
+			if seenIMDb[m.ID] { // Keep the first Cinemeta occurrence and its stable order.
 				continue
 			}
-			state.seen[key] = true
-			state.emitted++
-			out.Items = append(out.Items, item)
+			seenIMDb[m.ID] = true
+			ids = append(ids, m.ID)
+			afterIDs[m.ID] = ""
+			ordinals[m.ID] = pageOrdinal + len(ids) - 1
+			if y, ok := parseCinemetaYear(m.Year); ok {
+				years[m.ID] = y
+			}
+		}
+		matches, pending, e := a.queryDiscoveryBatch(ctx, sess.User.ID, src.ID, generation, kind, ids, years, afterIDs, ordinals, categoryID, language, state.created)
+		if e != nil {
+			restore()
+			writeError(w, 503, "SOURCE_STORE_UNAVAILABLE", "No se pudo consultar el catálogo IPTV.")
+			return
+		}
+		appendMatches(matches)
+		state.pending = pending
+		if len(state.pending) > 0 || state.limited {
+			break
+		}
+		if len(state.buffer) >= cinemetaResultLimit {
+			break
 		}
 		if state.skip < 0 {
 			break
 		}
 	}
+	sort.SliceStable(state.buffer, func(i, j int) bool { return state.buffer[i].ordinal < state.buffer[j].ordinal })
+	minPendingOrdinal := int(^uint(0) >> 1)
+	for _, pending := range state.pending {
+		if pending.ordinal < minPendingOrdinal {
+			minPendingOrdinal = pending.ordinal
+		}
+	}
+	remaining := make([]discoveryItem, 0, len(state.buffer))
+	for _, item := range state.buffer {
+		if len(out.Items) >= cinemetaResultLimit || item.ordinal >= minPendingOrdinal {
+			remaining = append(remaining, item)
+			continue
+		}
+		key := item.Kind + ":" + item.ExternalID
+		if state.seen[key] {
+			continue
+		}
+		state.seen[key] = true
+		state.emitted++
+		out.Items = append(out.Items, item)
+	}
+	state.buffer = remaining
 	out.Cursor = cursor
-	out.Partial = len(out.Items) == 0 && state.skip >= 0
-	out.HasMore = len(state.buffer) > 0 || (state.skip >= 0 && (externalPages == cinemetaPageLimit || state.externalHasMore))
+	out.Partial = len(out.Items) == 0 && (state.skip >= 0 || len(state.pending) > 0)
+	out.HasMore = len(state.buffer) > 0 || len(state.pending) > 0 || (state.skip >= 0 && (externalPages == cinemetaPageLimit || state.externalHasMore))
 	if out.HasMore {
 		next, e := randomToken(24)
 		if e != nil {
@@ -726,45 +803,118 @@ func (a *API) getCinemetaDiscovery(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, out)
 }
 
-func (a *API) queryDiscoveryBatch(ctx context.Context, sourceID string, generation int64, kind string, ids []string, years map[string]int, categoryID, language string) ([]discoveryItem, bool, error) {
+func (a *API) queryDiscoveryBatch(ctx context.Context, userID, sourceID string, generation int64, kind string, ids []string, years map[string]int, afterIDs map[string]string, ordinals map[string]int, categoryID, language string, cutAt time.Time) ([]discoveryItem, map[string]discoveryPending, error) {
 	if len(ids) == 0 {
-		return []discoveryItem{}, false, nil
+		return []discoveryItem{}, map[string]discoveryPending{}, nil
 	}
-	rows, err := a.cfg.DB.Query(ctx, `SELECT e.id,e.title,e.category_id,e.language,e.extension,e.content_key,(e.image_ciphertext IS NOT NULL),e.imdb_id,e.release_year FROM source_catalog_state s JOIN source_catalog_entries e ON e.source_id=s.source_id AND e.generation=s.active_generation WHERE s.source_id=$1 AND s.active_generation=$2 AND e.kind=$3 AND e.imdb_id=ANY($4::text[]) AND ($5='' OR e.category_id=$5) AND ($6='' OR e.language=$6) ORDER BY array_position($4::text[],e.imdb_id),e.id LIMIT $7`, sourceID, generation, kind, ids, categoryID, language, 2501)
+	rows, err := a.cfg.DB.Query(ctx, `WITH wanted AS (
+  SELECT imdb_id,after_id,ordinality FROM unnest($4::text[],$9::text[]) WITH ORDINALITY AS w(imdb_id,after_id,ordinality)
+)
+SELECT w.imdb_id,c.id,c.title,c.category_id,c.language,c.extension,c.content_key,c.has_image,c.release_year,c.tmdb_id,c.provider_imdb,c.resolution_fingerprint,c.resolution_imdb,c.canonical_year,c.resolution_expires,c.resolved
+FROM wanted w
+CROSS JOIN LATERAL (
+  SELECT * FROM (
+    SELECT e.id,e.title,e.category_id,e.language,e.extension,e.content_key,(e.image_ciphertext IS NOT NULL) AS has_image,
+           e.release_year,e.tmdb_id,e.imdb_id AS provider_imdb,NULL::text AS resolution_fingerprint,
+           NULL::text AS resolution_imdb,NULL::integer AS canonical_year,NULL::timestamptz AS resolution_expires,false AS resolved
+    FROM source_catalog_entries e
+    WHERE e.source_id=$1 AND e.generation=$2 AND e.kind=$3 AND e.imdb_id=w.imdb_id AND e.id>w.after_id
+      AND ($5='' OR e.category_id=$5) AND ($6='' OR e.language=$6)
+    UNION ALL
+    SELECT e.id,e.title,e.category_id,e.language,e.extension,e.content_key,(e.image_ciphertext IS NOT NULL) AS has_image,
+           e.release_year,e.tmdb_id,NULL::text AS provider_imdb,r.fingerprint AS resolution_fingerprint,
+           r.imdb_id AS resolution_imdb,r.canonical_year,r.expires_at AS resolution_expires,true AS resolved
+    FROM tmdb_item_resolutions r
+    JOIN source_catalog_entries e ON e.source_id=r.source_id AND e.generation=$2 AND e.kind=r.kind AND e.id=r.item_id
+    WHERE r.user_id=$7 AND r.source_id=$1 AND r.kind=$3 AND r.imdb_id=w.imdb_id
+      AND r.status='resolved' AND r.external_ids_checked=true AND r.checked_at<=$8 AND r.expires_at>now()
+      AND e.imdb_id IS NULL AND e.id>w.after_id AND ($5='' OR e.category_id=$5) AND ($6='' OR e.language=$6)
+  ) candidates
+  ORDER BY id
+  LIMIT 51
+) c
+ORDER BY w.ordinality,c.id`, sourceID, generation, kind, ids, categoryID, language, userID, cutAt, func() []string {
+		values := make([]string, len(ids))
+		for i, imdb := range ids {
+			values[i] = afterIDs[imdb]
+		}
+		return values
+	}())
 	if err != nil {
-		return nil, false, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 	out := []discoveryItem{}
-	truncated := false
+	matched := map[string]bool{}
+	candidateCount := map[string]int{}
+	lastCandidate := map[string]string{}
 	for rows.Next() {
 		var item discoveryItem
 		var hasImage bool
-		var imdb *string
+		var targetIMDb string
+		var providerIMDb, resolvedIMDb *string
 		var year *int
-		if rows.Scan(&item.ID, &item.Title, &item.CategoryID, &item.Language, &item.ContainerExtension, &item.ContentKey, &hasImage, &imdb, &year) != nil {
-			return nil, false, errSourceStore
+		var tmdbID *int64
+		var resolutionFingerprint sql.NullString
+		var canonicalYear *int
+		var resolutionExpires *time.Time
+		var resolved bool
+		if rows.Scan(&targetIMDb, &item.ID, &item.Title, &item.CategoryID, &item.Language, &item.ContainerExtension, &item.ContentKey, &hasImage, &year, &tmdbID, &providerIMDb, &resolutionFingerprint, &resolvedIMDb, &canonicalYear, &resolutionExpires, &resolved) != nil {
+			return nil, nil, errSourceStore
 		}
-		if len(out) >= 2500 {
-			truncated = true
-			break
+		candidateCount[targetIMDb]++
+		lastCandidate[targetIMDb] = item.ID
+		if matched[targetIMDb] {
+			continue
 		}
-		if imdb == nil || !imdbIDPattern.MatchString(*imdb) {
+		imdb := providerIMDb
+		if resolved {
+			if resolutionFingerprint.Valid && resolvedIMDb != nil && resolutionExpires != nil && time.Now().Before(*resolutionExpires) && resolutionFingerprint.String == metadataFingerprint(item.Title, year, tmdbID, nil) {
+				imdb = resolvedIMDb
+			} else {
+				continue
+			}
+		}
+		if imdb == nil || *imdb != targetIMDb || !imdbIDPattern.MatchString(*imdb) {
 			continue
 		}
 		externalYear := years[*imdb]
-		if externalYear > 0 && year != nil && externalYear != *year {
+		candidateYear := year
+		if canonicalYear != nil {
+			if candidateYear != nil && *candidateYear != *canonicalYear {
+				continue
+			}
+			candidateYear = canonicalYear
+		}
+		if externalYear > 0 && candidateYear != nil && externalYear != *candidateYear {
 			continue
 		}
 		item.Kind = kind
 		item.ExternalID = *imdb
+		item.ordinal = ordinals[*imdb]
 		if hasImage {
 			item.ImageURL = fmt.Sprintf("/api/v1/sources/%s/images/%s/%s", url.PathEscape(sourceID), kind, url.PathEscape(item.ID))
 		}
 		out = append(out, item)
+		matched[targetIMDb] = true
 	}
 	if rows.Err() != nil {
-		return nil, false, rows.Err()
+		return nil, nil, rows.Err()
 	}
-	return out, truncated, nil
+	rows.Close()
+	items := make([]CatalogItem, len(out))
+	for i := range out {
+		items[i] = out[i].CatalogItem
+	}
+	a.applyCachedPosters(ctx, userID, sourceID, kind, items)
+	for i := range out {
+		out[i].CatalogItem = items[i]
+	}
+	pending := map[string]discoveryPending{}
+	for imdb, count := range candidateCount {
+		if count > 50 && !matched[imdb] {
+			pending[imdb] = discoveryPending{year: years[imdb], ordinal: ordinals[imdb], afterID: lastCandidate[imdb]}
+		}
+	}
+	return out, pending, nil
 }

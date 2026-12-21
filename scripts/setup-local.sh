@@ -4,15 +4,59 @@ set -eu
 repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 env_file="$repo_root/.env"
 
+env_value() {
+    awk -v key="$1" 'BEGIN { FS="=" } $1 == key { sub(/^[^=]*=/, ""); print; exit }' "$env_file"
+}
+
+env_has_key() {
+    awk -v key="$1" 'BEGIN { FS="=" } $1 == key { found=1 } END { exit !found }' "$env_file"
+}
+
+ensure_env_key() {
+    key=$1
+    default_value=$2
+    if ! env_has_key "$key"; then
+        printf '\n%s=%s\n' "$key" "$default_value" >> "$env_file"
+    fi
+}
+
+valid_encryption_key() {
+    [ "$(printf '%s' "$1" | openssl base64 -d -A 2>/dev/null | wc -c | tr -d ' ')" = "32" ]
+}
+
 if [ -e "$env_file" ]; then
     chmod 600 "$env_file"
-    if ! awk -F= '$1 == "IPTV_ENCRYPTION_KEY" && length($2) > 0 { found=1 } END { exit !found }' "$env_file"; then
+    iptv_key=$(env_value IPTV_ENCRYPTION_KEY)
+    if [ -z "$iptv_key" ]; then
         printf '%s\n' 'Falta IPTV_ENCRYPTION_KEY. Recupera la clave original de una copia privada si ya hay fuentes guardadas.' >&2
         printf '%s\n' 'No se genera otra clave automáticamente: una clave distinta no puede descifrar las fuentes existentes.' >&2
         exit 1
     fi
-    printf '%s\n' 'El archivo .env ya existe; se conserva sin cambios (permisos ajustados a 600).'
-    printf '%s\n' 'Comprueba localmente BOOTSTRAP_ADMIN_USERNAME/PASSWORD e IPTV_ALLOWED_HOSTS antes de iniciar.'
+    if ! valid_encryption_key "$iptv_key"; then
+        printf '%s\n' 'IPTV_ENCRYPTION_KEY no es base64 válido de exactamente 32 bytes. Conserva la clave original.' >&2
+        exit 1
+    fi
+    trakt_key=$(env_value TRAKT_ENCRYPTION_KEY)
+    if [ -n "$trakt_key" ] && ! valid_encryption_key "$trakt_key"; then
+        printf '%s\n' 'TRAKT_ENCRYPTION_KEY existe pero no es base64 válido de exactamente 32 bytes.' >&2
+        exit 1
+    fi
+    ensure_env_key IPTV_ALLOWED_HOSTS ""
+    ensure_env_key IPTV_PROVIDER_URL ""
+    ensure_env_key TMDB_API_TOKEN ""
+    ensure_env_key VOD_TRANSCODING_ENABLED "false"
+    ensure_env_key TRAKT_CLIENT_ID ""
+    if [ -z "$trakt_key" ]; then
+        trakt_encryption_key=$(openssl rand -base64 32)
+        if env_has_key TRAKT_ENCRYPTION_KEY; then
+            sed -i "s|^TRAKT_ENCRYPTION_KEY=$|TRAKT_ENCRYPTION_KEY=$trakt_encryption_key|" "$env_file"
+        else
+            printf '\nTRAKT_ENCRYPTION_KEY=%s\n' "$trakt_encryption_key" >> "$env_file"
+        fi
+    fi
+    chmod 600 "$env_file"
+    printf '%s\n' 'La configuración de .env existente se conserva (permisos ajustados a 600).'
+    printf '%s\n' 'Comprueba localmente BOOTSTRAP_ADMIN_USERNAME/PASSWORD, IPTV_PROVIDER_URL (necesario para conectar desde la interfaz) y TRAKT_CLIENT_ID antes de iniciar.'
     exit 0
 fi
 
@@ -24,6 +68,7 @@ local_db_password=$(random_hex 24)
 session_secret=$(random_hex 48)
 identity_key=$(random_hex 48)
 iptv_encryption_key=$(openssl rand -base64 32)
+trakt_encryption_key=$(openssl rand -base64 32)
 bootstrap_password=$(random_hex 18)
 
 umask 077
@@ -36,7 +81,13 @@ APP_ORIGIN=http://127.0.0.1:8081
 SESSION_SECRET=$session_secret
 PROVIDER_IDENTITY_KEY=$identity_key
 IPTV_ENCRYPTION_KEY=$iptv_encryption_key
+TRAKT_CLIENT_ID=
+TRAKT_ENCRYPTION_KEY=$trakt_encryption_key
 IPTV_ALLOWED_HOSTS=
+# Origen HTTP(S) del proveedor, sin ruta ni credenciales; necesario para conectar desde la interfaz.
+IPTV_PROVIDER_URL=
+TMDB_API_TOKEN=
+VOD_TRANSCODING_ENABLED=false
 API_REPLICAS=1
 BOOTSTRAP_ADMIN_USERNAME=admin
 BOOTSTRAP_ADMIN_PASSWORD=$bootstrap_password
@@ -45,4 +96,5 @@ chmod 600 "$env_file"
 
 printf '%s\n' 'Entorno local creado con permisos 600 en .env.'
 printf '%s\n' 'Usuario inicial: admin. La contraseña se encuentra en .env; no se muestra aquí.'
-printf '%s\n' 'IPTV_ALLOWED_HOSTS queda vacío: añade el host del proveedor manualmente en .env antes de conectar la lista.'
+printf '%s\n' 'IPTV_ALLOWED_HOSTS vacío permite proveedores públicos; puedes restringirlo en .env.'
+printf '%s\n' 'Configura IPTV_PROVIDER_URL en .env (origen del proveedor, sin credenciales) antes de conectar desde la interfaz.'

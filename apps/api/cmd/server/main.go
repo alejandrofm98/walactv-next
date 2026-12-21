@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -46,22 +47,27 @@ func run(command string) error {
 	if dsn == "" {
 		return errors.New("DATABASE_URL is required")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	pool, err := pgxpool.New(ctx, dsn)
+	pool, err := pgxpool.New(context.Background(), dsn)
 	if err != nil {
 		return errors.New("could not initialize PostgreSQL pool")
 	}
 	defer pool.Close()
-	if err := pool.Ping(ctx); err != nil {
+	startupCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	if err := pool.Ping(startupCtx); err != nil {
+		cancel()
 		return errors.New("could not connect to PostgreSQL")
 	}
 	switch command {
 	case "migrate":
-		return migrate(ctx, pool)
+		cancel()
+		migrateCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		return migrate(migrateCtx, pool)
 	case "bootstrap":
-		return bootstrap(ctx, pool)
+		defer cancel()
+		return bootstrap(startupCtx, pool)
 	default:
+		cancel()
 		return serve(pool)
 	}
 }
@@ -81,7 +87,17 @@ func migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	)`); err != nil {
 		return err
 	}
-	entries, err := os.ReadDir("migrations")
+	migrationsDir := strings.TrimSpace(os.Getenv("MIGRATIONS_DIR"))
+	if migrationsDir == "" {
+		migrationsDir = "migrations"
+		if executable, exeErr := os.Executable(); exeErr == nil {
+			candidate := filepath.Join(filepath.Dir(executable), "migrations")
+			if info, statErr := os.Stat(candidate); statErr == nil && info.IsDir() {
+				migrationsDir = candidate
+			}
+		}
+	}
+	entries, err := os.ReadDir(migrationsDir)
 	if err != nil {
 		return fmt.Errorf("read migrations: %w", err)
 	}
@@ -111,7 +127,7 @@ func migrate(ctx context.Context, pool *pgxpool.Pool) error {
 		if exists {
 			continue
 		}
-		schema, err := os.ReadFile("migrations/" + filenames[version])
+		schema, err := os.ReadFile(filepath.Join(migrationsDir, filenames[version]))
 		if err != nil {
 			return fmt.Errorf("read migration %d: %w", version, err)
 		}
@@ -191,11 +207,21 @@ func serve(pool *pgxpool.Pool) error {
 	if err != nil {
 		return errors.New("IPTV_ENCRYPTION_KEY must be base64 encoding of 32 bytes")
 	}
+	var traktEncryptionKey []byte
+	if raw := strings.TrimSpace(os.Getenv("TRAKT_ENCRYPTION_KEY")); raw != "" {
+		traktEncryptionKey, err = decodeEncryptionKey(raw)
+		if err != nil {
+			return errors.New("TRAKT_ENCRYPTION_KEY must be base64 encoding of 32 bytes")
+		}
+	}
 	app := api.New(api.Config{
 		DB: pool, Origin: appOrigin, SessionSecret: []byte(os.Getenv("SESSION_SECRET")),
 		IdentityKey: []byte(os.Getenv("PROVIDER_IDENTITY_KEY")), EncryptionKey: encryptionKey,
 		AllowedHosts:          strings.Split(os.Getenv("IPTV_ALLOWED_HOSTS"), ","),
+		ProviderURL:           strings.TrimSpace(os.Getenv("IPTV_PROVIDER_URL")),
 		TMDBToken:             os.Getenv("TMDB_API_TOKEN"),
+		TraktClientID:         strings.TrimSpace(os.Getenv("TRAKT_CLIENT_ID")),
+		TraktEncryptionKey:    traktEncryptionKey,
 		VODTranscodingEnabled: strings.EqualFold(strings.TrimSpace(os.Getenv("VOD_TRANSCODING_ENABLED")), "true"),
 	})
 	addr := os.Getenv("API_ADDR")

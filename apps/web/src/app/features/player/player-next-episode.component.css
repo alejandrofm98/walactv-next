@@ -1,0 +1,48 @@
+:host { display: block; }
+.eyebrow { margin: 0; color: var(--color-text-muted); font-size: 0.75rem; font-weight: 550; }
+.next-episode-offer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  margin: 18px 0 0;
+  padding: 20px 22px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-surface);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+.next-episode-copy { min-width: 0; }
+.next-episode-copy h2 {
+  margin: 6px 0 4px;
+  color: var(--color-text);
+  font-size: clamp(1.15rem, 2.2vw, 1.4rem);
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+.next-episode-copy small { display: block; color: var(--color-text-soft); font-size: 0.8125rem; line-height: 1.5; }
+.next-episode-title { margin: 0; color: var(--color-accent); font-size: 0.875rem; line-height: 1.5; }
+.next-episode-actions { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.next-episode-actions button {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background-color 0.18s var(--ease-out), border-color 0.18s var(--ease-out), color 0.18s var(--ease-out);
+}
+.next-episode-actions button:disabled { opacity: 0.55; cursor: wait; }
+.next-episode-primary { background: var(--color-accent); color: var(--color-accent-ink); font-weight: 650; }
+.next-episode-primary:hover:not(:disabled) { background: var(--color-accent-strong); }
+.next-episode-secondary { border-color: var(--color-line); background: var(--color-raised); color: var(--color-text); }
+.next-episode-secondary:hover:not(:disabled) { border-color: var(--color-accent); color: var(--color-accent); }
+.next-episode-dismiss { background: transparent; color: var(--color-text-muted); }
+.next-episode-dismiss:hover:not(:disabled) { color: var(--color-accent); }
+@media (max-width: 700px) {
+  .next-episode-offer { align-items: stretch; flex-direction: column; gap: 16px; padding: 17px; }
+  .next-episode-actions { justify-content: flex-start; }
+  .next-episode-actions button { flex: 1 1 auto; }
+}

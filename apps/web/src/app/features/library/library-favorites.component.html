@@ -1,0 +1,106 @@
+<section class="content-page favorites-page">
+  <header class="page-heading favorites-heading">
+    <h1>Mi lista</h1>
+    <span class="page-count">{{ host.favorites().length + host.seriesFollows().length }} {{ host.favorites().length + host.seriesFollows().length === 1 ? 'elemento' : 'elementos' }}</span>
+  </header>
+
+  @if (host.favoritesError()) {
+    <div class="inline-error" role="alert">{{ host.favoritesError() }} <button type="button" (click)="host.loadFavorites()" [disabled]="host.favoritesLoading()">{{ host.favoritesLoading() ? 'Cargando…' : 'Reintentar' }}</button></div>
+  }
+  @if (host.seriesFollowsError()) {
+    <div class="inline-error" role="alert">{{ host.seriesFollowsError() }} <button type="button" (click)="host.loadSeriesFollows(true)" [disabled]="host.seriesFollowsLoading()">{{ host.seriesFollowsLoading() ? 'Cargando…' : 'Reintentar series' }}</button></div>
+  }
+  @if (host.favoriteActionError()) {
+    <div class="inline-error" role="alert">{{ host.favoriteActionError() }}</div>
+  }
+
+  @if ((host.favoritesLoading() && !host.favorites().length) || (host.seriesFollowsLoading() && !host.seriesFollows().length)) {
+    <div class="source-recovery" role="status"><span class="loader"></span><strong>Cargando Mi lista…</strong></div>
+  }
+
+  @if (host.favorites().length) {
+    <div class="media-grid favorites-grid">
+      @for (favorite of host.favorites(); track favorite.id; let i = $index) {
+        <article class="media-card favorite-card">
+          <div class="poster saved-poster saved-tone-{{ i % 5 }}" [class.is-live]="favorite.kind === 'live'">
+            <span class="poster-tag">{{ host.kindName(favorite.kind) }}</span>
+            @if (host.favoriteImage(favorite)) {
+              <img class="poster-art" [src]="host.favoriteImage(favorite)" [alt]="'Imagen de ' + host.displayTitle(favorite.title, favorite.kind)" loading="lazy" decoding="async" (error)="host.showPosterFallback($event, host.favoriteFallbackImage(favorite))">
+            } @else {
+              <span class="poster-art-fallback" aria-hidden="true"><svg><use [attr.href]="favorite.kind === 'episode' ? '/icons.svg#series' : favorite.kind === 'live' ? '/icons.svg#live' : '/icons.svg#movie'"></use></svg></span>
+            }
+            @if (favorite.kind === 'live') { <span class="poster-title">{{ host.displayTitle(favorite.title, favorite.kind) }}</span> }
+            <button class="favorite active saved-favorite" aria-label="Quitar de mi lista" [disabled]="host.favoriteBusy(favorite.contentKey)" [attr.aria-busy]="host.favoriteBusy(favorite.contentKey) ? 'true' : null" (click)="host.removeFavorite(favorite)"><svg aria-hidden="true"><use href="/icons.svg#heart-fill"/></svg></button>
+          </div>
+          <div class="media-meta">
+            <strong [title]="host.displayTitle(favorite.title, favorite.kind)">{{ host.displayTitle(favorite.title, favorite.kind) }}</strong>
+          </div>
+          <div class="favorite-actions">
+            @if (host.favoriteHasDestination(favorite)) {
+              <button type="button" class="outline-button" (click)="host.openFavorite(favorite)" [disabled]="host.favoriteOpening() === favorite.id">{{ host.favoriteOpening() === favorite.id ? 'Abriendo…' : 'Abrir contenido' }}</button>
+            } @else {
+              <button type="button" class="outline-button" (click)="host.searchFavorite(favorite)">Buscar en catálogo</button>
+            }
+          </div>
+        </article>
+      }
+    </div>
+  }
+
+  @if (host.seriesFollows().length) {
+    <section class="followed-series-section" aria-labelledby="followed-series-title">
+      <header class="followed-series-heading"><h2 id="followed-series-title">Series que sigues</h2></header>
+      <div class="followed-series-list">
+        @for (follow of host.seriesFollows(); track follow.id) {
+          <article class="followed-series-card">
+            <span class="followed-series-art" aria-hidden="true">
+              @if (follow.posterUrl || follow.backdropUrl || follow.imageUrl) {
+                <img [src]="follow.posterUrl || follow.backdropUrl || follow.imageUrl" alt="" loading="lazy" decoding="async" (error)="host.hideBrokenImage($event)">
+              }
+              <svg><use href="/icons.svg#series"/></svg>
+            </span>
+            <div class="followed-series-copy">
+              <h3>{{ follow.title }}</h3>
+              <p>{{ follow.sourceLabel }} · {{ host.seriesFollowAvailabilityLabel(follow) }}</p>
+              @if (host.seriesContinuationFor(follow.id); as continuation) {
+                @if (continuation.status === 'ready' && continuation.episode) {
+                  <p class="followed-series-continuation">T{{ continuation.episode.season }} · E{{ continuation.episode.episode }} — {{ continuation.episode.title }}</p>
+                } @else {
+                  <p class="followed-series-continuation" [class.is-warning]="continuation.status !== 'finished'">{{ host.seriesContinuationLabel(continuation) }}</p>
+                }
+              }
+              @if (host.seriesContinuationError(follow.id); as message) { <p class="library-state-error" role="alert">{{ message }}</p> }
+              @if (host.seriesFollowActionError(follow); as message) { <p class="library-state-error" role="alert">{{ message }}</p> }
+            </div>
+            <div class="followed-series-actions">
+              @if (follow.availability === 'available') {
+                <button type="button" class="outline-button" (click)="host.openFollowedSeries(follow)" [disabled]="host.followOpening(follow) || host.seriesFollowBusy(follow) || !host.sourceForFollow(follow)">{{ host.followOpening(follow) ? 'Abriendo…' : 'Abrir ficha' }}</button>
+                @if (host.seriesContinuationFor(follow.id)?.status === 'ready') {
+                  <button type="button" class="lime-button" (click)="host.continueFollowedSeries(follow)" [disabled]="host.followOpening(follow) || host.seriesFollowBusy(follow) || !host.sourceForFollow(follow)">{{ host.followOpening(follow) ? 'Abriendo…' : 'Continuar' }}</button>
+                } @else {
+                  <button type="button" class="outline-button" (click)="host.loadSeriesContinuation(follow, true)" [disabled]="host.seriesContinuationLoading(follow.id)">{{ host.seriesContinuationLoading(follow.id) ? 'Buscando…' : host.seriesContinuationFor(follow.id) ? 'Reintentar continuación' : 'Buscar continuación' }}</button>
+                }
+              } @else {
+                <button type="button" class="outline-button" (click)="host.searchFollowedSeries(follow)" [disabled]="!host.sourceForFollow(follow)">Buscar en catálogo</button>
+                <button type="button" class="outline-button" (click)="host.loadSeriesFollows(true)" [disabled]="host.seriesFollowsLoading()">{{ host.seriesFollowsLoading() ? 'Comprobando…' : 'Reintentar disponibilidad' }}</button>
+              }
+              <button type="button" class="followed-series-remove" (click)="host.unfollowSeries(follow)" [disabled]="!host.runtimeSupports('series-follows') || host.seriesFollowBusy(follow)">{{ host.seriesFollowBusy(follow) ? 'Guardando…' : 'Dejar de seguir' }}</button>
+            </div>
+          </article>
+        }
+      </div>
+    </section>
+  }
+
+  @if (!host.favorites().length && !host.seriesFollows().length && !host.favoritesLoading() && !host.seriesFollowsLoading() && !host.favoritesError() && !host.seriesFollowsError()) {
+    <div class="empty-state favorites-empty">
+      <span class="empty-icon" aria-hidden="true"><svg><use href="/icons.svg#heart"/></svg></span>
+      <strong>Tu lista está vacía</strong>
+      <small>Guarda películas, series y canales para encontrarlos aquí.</small>
+      <div class="empty-actions">
+        <button class="lime-button" (click)="host.selectSection('live')">Ver canales <svg aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg></button>
+        <button class="outline-button" (click)="host.selectSection('movie')">Explorar películas</button>
+      </div>
+    </div>
+  }
+</section>

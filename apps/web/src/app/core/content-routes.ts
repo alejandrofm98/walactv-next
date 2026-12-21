@@ -1,14 +1,121 @@
 import { Injectable } from '@angular/core';
-import { CatalogKind, CatalogItem, Episode, Source } from '../models';
+import { CatalogKind, CatalogItem, Episode, LibrarySection, Source } from '../models';
 
 export interface ParsedContentRef { slug: string; id: string; }
 export interface ParsedEpisodeRef extends ParsedContentRef { season: number; episode: number; }
+export interface CatalogRouteState {
+  section: LibrarySection;
+  origin: string | null;
+  search: string;
+  languageId: string;
+  categoryId: string;
+  page: number;
+  otherContent: boolean;
+  discoveryMode: boolean;
+  discoveryGenre: string;
+  discoverySearch: string;
+  liveView: 'all' | 'favorites' | 'recent';
+  invalidParameters: boolean;
+  invalidOrigin: boolean;
+}
 
 @Injectable({ providedIn: 'root' })
 export class ContentRoutes {
   private static readonly slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
   private static readonly originPattern = /^[A-Za-z0-9_-]{16}$/;
   private static readonly idPattern = /^[0-9]{1,32}$/;
+  private static readonly sectionPaths: Record<LibrarySection, string> = {
+    home: '/', live: '/directo', movie: '/peliculas', series: '/series',
+    favorites: '/mi-lista', settings: '/cuenta',
+  };
+  private static readonly catalogSections = new Set<LibrarySection>(['live', 'movie', 'series']);
+  private static readonly discoveryGenres = new Set([
+    'Action', 'Adventure', 'Animation', 'Comedy', 'Crime', 'Documentary', 'Drama', 'Family',
+    'Fantasy', 'History', 'Horror', 'Mystery', 'Romance', 'Sci-Fi', 'Thriller', 'War', 'Western',
+    'Reality-TV', 'Talk-Show',
+  ]);
+
+  sectionPath(section: LibrarySection): string { return ContentRoutes.sectionPaths[section]; }
+
+  catalogUrl(state: Omit<CatalogRouteState, 'invalidParameters' | 'invalidOrigin' | 'origin'>, origin?: string | null): string {
+    const params = new URLSearchParams();
+    if (origin && this.validOrigin(origin)) params.set('o', origin);
+    if (ContentRoutes.catalogSections.has(state.section)) {
+      if (state.search) params.set('buscar', state.search.slice(0, 150));
+      if (state.languageId) params.set('idioma', state.languageId.slice(0, 128));
+      if (state.categoryId) params.set('categoria', state.categoryId.slice(0, 128));
+      if (state.page > 1) params.set('pagina', String(Math.min(100000, Math.floor(state.page))));
+      if (state.otherContent) params.set('modo', 'otros');
+      else if (state.discoveryMode) params.set('modo', 'descubrimiento');
+      if (state.section === 'live' && state.liveView !== 'all') params.set('vista', state.liveView);
+      if (state.discoveryGenre && ContentRoutes.discoveryGenres.has(state.discoveryGenre)) params.set('genero', state.discoveryGenre);
+      if (state.discoverySearch) params.set('busquedaDescubrimiento', state.discoverySearch.slice(0, 150));
+    }
+    const query = params.toString();
+    return `${this.sectionPath(state.section)}${query ? `?${query}` : ''}`;
+  }
+
+  parseCatalogRoute(value: string): CatalogRouteState | null {
+    if (!value.startsWith('/') || value.startsWith('//') || value.includes('#') || value.includes('\\')) return null;
+    const [path, query = ''] = value.split('?');
+    const section = (Object.entries(ContentRoutes.sectionPaths).find(([, routePath]) => routePath === path)?.[0] || null) as LibrarySection | null;
+    if (!section) return null;
+    const params = new URLSearchParams(query);
+    const keys: string[] = [];
+    params.forEach((_entry, key) => keys.push(key));
+    let invalidParameters = new Set(keys).size !== keys.length;
+    const single = (key: string): string | null => {
+      const values = params.getAll(key);
+      if (values.length > 1) { invalidParameters = true; return null; }
+      return values[0] ?? null;
+    };
+    const allowed = new Set(['o', 'buscar', 'idioma', 'categoria', 'pagina', 'modo', 'genero', 'busquedaDescubrimiento', 'vista']);
+    if (keys.some(key => !allowed.has(key))) invalidParameters = true;
+    const rawOrigin = single('o');
+    const invalidOrigin = rawOrigin !== null && !this.validOrigin(rawOrigin) || params.getAll('o').length > 1;
+    const supportsCatalogFilters = ContentRoutes.catalogSections.has(section);
+    const readText = (key: string, max: number): string => {
+      const value = single(key);
+      if (value === null || value === '') return '';
+      if (value.length > max || /[\u0000-\u001f\u007f]/.test(value)) { invalidParameters = true; return ''; }
+      return value;
+    };
+    const search = supportsCatalogFilters ? readText('buscar', 150) : '';
+    const languageId = supportsCatalogFilters ? readText('idioma', 128) : '';
+    const categoryId = supportsCatalogFilters ? readText('categoria', 128) : '';
+    if ((languageId && !/^[A-Za-z0-9._:-]+$/.test(languageId)) || (categoryId && !/^[A-Za-z0-9._:-]+$/.test(categoryId))) invalidParameters = true;
+    const rawPage = supportsCatalogFilters ? single('pagina') : null;
+    let page = 1;
+    if (rawPage !== null) {
+      if (!/^[1-9][0-9]{0,5}$/.test(rawPage) || Number(rawPage) > 100000) invalidParameters = true;
+      else page = Number(rawPage);
+    }
+    const mode = supportsCatalogFilters ? single('modo') : null;
+    if (mode !== null && mode !== 'otros' && mode !== 'descubrimiento') invalidParameters = true;
+    const rawGenre = supportsCatalogFilters ? readText('genero', 32) : '';
+    const discoveryGenre = ContentRoutes.discoveryGenres.has(rawGenre) ? rawGenre : '';
+    if (rawGenre && !discoveryGenre) invalidParameters = true;
+    const discoverySearch = supportsCatalogFilters ? readText('busquedaDescubrimiento', 150) : '';
+    const rawLiveView = supportsCatalogFilters && section === 'live' ? single('vista') : null;
+    if (rawLiveView !== null && rawLiveView !== 'favorites' && rawLiveView !== 'recent') invalidParameters = true;
+    if (search && (mode === 'descubrimiento' || discoverySearch)) invalidParameters = true;
+    if (!supportsCatalogFilters && keys.length > 0) invalidParameters = true;
+    return {
+      section,
+      origin: invalidOrigin ? null : rawOrigin,
+      search,
+      languageId,
+      categoryId,
+      page,
+      otherContent: mode === 'otros',
+      discoveryMode: mode === 'descubrimiento',
+      discoveryGenre,
+      discoverySearch,
+      liveView: rawLiveView === 'favorites' || rawLiveView === 'recent' ? rawLiveView : 'all',
+      invalidParameters,
+      invalidOrigin,
+    };
+  }
 
   slug(title: string, kind: CatalogKind | 'episode'): string {
     const visible = kind === 'live' ? title.replace(/#{2,}/g, ' ') : title;
@@ -45,9 +152,28 @@ export class ContentRoutes {
   }
 
   async origin(sourceId: string): Promise<string> {
-    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(sourceId)));
+    const encoded = new TextEncoder().encode(sourceId);
+    let bytes: Uint8Array | undefined;
+    try {
+      if (globalThis.crypto?.subtle?.digest) bytes = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', encoded)).slice(0, 12);
+    } catch { /* fall through to the standalone deterministic token */ }
+    if (!bytes) {
+      // Content links are opaque routing tokens, not an authentication secret.
+      // Keep them usable on plain-HTTP LAN origins where Web Crypto is absent.
+      const mixed = new Uint8Array(12);
+      const seeds = [0x811c9dc5, 0x9e3779b9, 0x85ebca6b];
+      seeds.forEach((seed, index) => {
+        let hash = seed;
+        for (const byte of encoded) {
+          hash ^= byte;
+          hash = Math.imul(hash, 0x01000193) >>> 0;
+        }
+        for (let offset = 0; offset < 4; offset++) mixed[index * 4 + offset] = (hash >>> (offset * 8)) & 0xff;
+      });
+      bytes = mixed;
+    }
     let binary = '';
-    for (const byte of digest.slice(0, 12)) binary += String.fromCharCode(byte);
+    for (const byte of bytes) binary += String.fromCharCode(byte);
     return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
   }
 
@@ -98,7 +224,8 @@ export class ContentRoutes {
     const parts = rawParts.map(part => this.decodeSegment(part));
     if (parts.some(part => !part)) return '/';
     const decodedParts = parts as string[];
-    let ok = false;
+    const catalogRoute = this.parseCatalogRoute(value);
+    let ok = !!catalogRoute;
     if (decodedParts[0] === 'directo' && decodedParts.length === 2) ok = !!this.parseRef(decodedParts[1]);
     if (decodedParts[0] === 'peliculas' && (decodedParts.length === 2 || decodedParts.length === 3 && decodedParts[2] === 'ver')) ok = !!this.parseRef(decodedParts[1]);
     if (decodedParts[0] === 'series' && (decodedParts.length === 2 || decodedParts.length === 4 && decodedParts[2] === 'episodios')) ok = !!this.parseRef(decodedParts[1]) && (decodedParts.length === 2 || !!this.parseEpisodeRef(decodedParts[3]));
@@ -116,7 +243,14 @@ export class ContentRoutes {
     const params = new URLSearchParams(query);
     const keys: string[] = [];
     params.forEach((_value, key) => keys.push(key));
-    if (new Set(keys).size !== keys.length || keys.some(key => !['o', 'temporada', 'season'].includes(key))) return '/';
+    if (new Set(keys).size !== keys.length) return '/';
+    if (catalogRoute) {
+      const allowedCatalogKeys = new Set(['o', 'buscar', 'idioma', 'categoria', 'pagina', 'modo', 'genero', 'busquedaDescubrimiento', 'vista']);
+      if (keys.some(key => !allowedCatalogKeys.has(key))) return '/';
+      if (catalogRoute.invalidParameters || catalogRoute.invalidOrigin) return '/';
+      return this.catalogUrl(catalogRoute, catalogRoute.origin);
+    }
+    if (keys.some(key => !['o', 'temporada', 'season'].includes(key))) return '/';
     const legacy = decodedParts[0] === 'sources';
     if (legacy && keys.some(key => key !== 'season')) return '/';
     if (!legacy && keys.includes('season')) return '/';

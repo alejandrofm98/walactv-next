@@ -12,3 +12,4 @@ apps/web/.angular/
 apps/web/dist/
 .playwright/
 artifacts/
+.openidea/

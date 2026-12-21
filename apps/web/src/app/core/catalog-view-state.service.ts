@@ -3,7 +3,7 @@ import { CatalogItem, Category, LibrarySection } from '../models';
 
 @Injectable({ providedIn: 'root' })
 export class CatalogViewStateService {
-  readonly section = signal<LibrarySection>('live');
+  readonly section = signal<LibrarySection>('home');
   readonly sourceId = signal<string | null>(null);
   readonly categories = signal<Category[]>([]);
   readonly categoryId = signal('');
@@ -12,6 +12,7 @@ export class CatalogViewStateService {
   readonly total = signal(0);
   readonly page = signal(1);
   readonly search = signal('');
+  readonly otherContent = signal(false);
   readonly discoveryMode = signal(false);
   readonly discoveryGenre = signal('');
   readonly discoverySearchDraft = signal('');
@@ -23,18 +24,19 @@ export class CatalogViewStateService {
   readonly discoveryStatus = signal<'ready'|'unavailable'|'restart_required'>('ready');
   captureContext(userId: string, focusKey?: string): CatalogNavigationContext | null {
     const section = this.section();
-    if (section !== 'live' && section !== 'movie' && section !== 'series' && section !== 'favorites') return null;
-    return { userId, sourceId: this.sourceId(), section, categoryId: this.categoryId(), languageId: this.languageId(), page: this.page(), search: this.search(), discoveryMode: this.discoveryMode(), discoveryGenre: this.discoveryGenre(), discoverySearch: this.discoverySearch(), discoverySearchDraft: this.discoverySearchDraft(), discoveryCursors: this.discoveryCursors(), discoveryNextCursor: this.discoveryNextCursor(), discoveryHasMore: this.discoveryHasMore(), discoveryPartial: this.discoveryPartial(), focusKey };
+    if (section !== 'home' && section !== 'live' && section !== 'movie' && section !== 'series' && section !== 'favorites') return null;
+    return { userId, sourceId: this.sourceId(), section, categoryId: this.categoryId(), languageId: this.languageId(), page: this.page(), search: this.search(), otherContent: this.otherContent(), discoveryMode: this.discoveryMode(), discoveryGenre: this.discoveryGenre(), discoverySearch: this.discoverySearch(), discoverySearchDraft: this.discoverySearchDraft(), discoveryCursors: this.discoveryCursors(), discoveryNextCursor: this.discoveryNextCursor(), discoveryHasMore: this.discoveryHasMore(), discoveryPartial: this.discoveryPartial(), focusKey };
   }
 
   restoreContext(context: unknown, userId: string, sourceId: string): boolean {
     if (!context || typeof context !== 'object') return false;
     const value = context as Partial<CatalogNavigationContext>;
-    if (value.userId !== userId || value.sourceId !== sourceId || !['live', 'movie', 'series', 'favorites'].includes(value.section || '') || typeof value.categoryId !== 'string' || typeof value.languageId !== 'string' || typeof value.search !== 'string' || !Number.isInteger(value.page) || (value.page || 0) < 1) return false;
+    if (value.userId !== userId || value.sourceId !== sourceId || !['home', 'live', 'movie', 'series', 'favorites'].includes(value.section || '') || typeof value.categoryId !== 'string' || typeof value.languageId !== 'string' || typeof value.search !== 'string' || !Number.isInteger(value.page) || (value.page || 0) < 1) return false;
     this.section.set(value.section!);
     this.categoryId.set(value.categoryId);
     this.languageId.set(value.languageId);
     this.search.set(value.search.slice(0, 150));
+    this.otherContent.set(value.otherContent === true && (value.section === 'movie' || value.section === 'series'));
     this.page.set(value.page!);
     this.discoveryMode.set(value.discoveryMode === true && (value.section === 'movie' || value.section === 'series'));
     this.discoveryGenre.set(typeof value.discoveryGenre === 'string' ? value.discoveryGenre : '');
@@ -61,6 +63,7 @@ export class CatalogViewStateService {
     this.languageId.set('');
     this.page.set(1);
     this.search.set('');
+    this.otherContent.set(false);
     this.discoveryMode.set(false);
     this.discoveryGenre.set('');
     this.discoverySearchDraft.set('');
@@ -86,6 +89,7 @@ export interface CatalogNavigationContext {
   languageId: string;
   page: number;
   search: string;
+  otherContent?: boolean;
   discoveryMode?: boolean;
   discoveryGenre?: string;
   discoverySearchDraft?: string;
@@ -94,5 +98,6 @@ export interface CatalogNavigationContext {
   discoveryNextCursor?: string;
   discoveryHasMore?: boolean;
   discoveryPartial?: boolean;
+  liveView?: 'all' | 'favorites' | 'recent';
   focusKey?: string;
 }

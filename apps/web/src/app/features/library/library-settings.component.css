@@ -1,0 +1,158 @@
+:host { display: block; }
+
+.content-page.settings-page { max-width: 1160px; }
+.settings-heading { margin-bottom: 26px; }
+.settings-lead { margin: 8px 0 0; color: var(--color-text-soft); font-size: 0.9375rem; line-height: 1.55; }
+
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  align-items: start;
+}
+.integration-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  padding: 28px;
+  border: 1px solid oklch(100% 0 0 / 0.07);
+  border-radius: 24px;
+  background: linear-gradient(160deg, oklch(17% 0.013 72 / 0.92), oklch(12.5% 0.01 70 / 0.94));
+  box-shadow: var(--shadow-card);
+}
+.integration-heading {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid oklch(100% 0 0 / 0.065);
+}
+.integration-heading > div { min-width: 0; }
+.integration-heading h2 { margin: 0; color: var(--color-text); font-family: var(--font-display); font-size: 1.2rem; font-weight: 650; letter-spacing: -0.03em; }
+.integration-heading p { margin: 3px 0 0; color: var(--color-text-muted); font-size: 0.8125rem; line-height: 1.45; }
+.language-mark,
+.integration-mark {
+  display: grid;
+  place-items: center;
+  flex: 0 0 46px;
+  width: 46px;
+  height: 46px;
+  border: 1px solid color-mix(in oklab, var(--color-accent) 28%, var(--color-line));
+  border-radius: 14px;
+  background: linear-gradient(145deg, color-mix(in oklab, var(--color-accent) 16%, var(--color-surface)), oklch(13% 0.01 70));
+  color: var(--color-accent);
+  box-shadow: inset 0 1px 0 oklch(100% 0 0 / 0.06);
+}
+.language-mark svg { width: 21px; height: 21px; }
+.integration-mark { font-family: var(--font-display); font-size: 1.2rem; font-weight: 700; line-height: 1; }
+
+.settings-field { display: grid; gap: 8px; }
+.language-preference-label { color: var(--color-text-soft); font-size: 0.8125rem; font-weight: 600; }
+.language-preference-select {
+  width: 100%;
+  min-height: 50px;
+  padding: 0 38px 0 14px;
+  border: 1px solid oklch(100% 0 0 / 0.08);
+  border-radius: var(--radius-control);
+  background-color: oklch(9% 0.008 70 / 0.74);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23b9ad9e' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 13px center;
+  background-size: 14px;
+  color: var(--color-text);
+  font-size: 0.9375rem;
+  appearance: none;
+  outline: none;
+  transition: border-color 0.18s var(--ease-out), box-shadow 0.18s var(--ease-out);
+}
+.language-preference-select:hover:not(:disabled) { border-color: var(--color-line-strong); }
+.language-preference-select:focus-visible { border-color: var(--color-accent); box-shadow: var(--focus-ring); }
+.language-preference-select:disabled { opacity: 0.6; cursor: wait; }
+
+.settings-action { align-self: flex-start; min-height: 46px; padding: 0 18px; font-size: 0.875rem; }
+.settings-action svg { width: 16px; height: 16px; }
+.language-save-status { margin: 0; color: var(--color-accent); font-size: 0.8125rem; line-height: 1.45; }
+
+.progress-source-choice { display: grid; gap: 9px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.progress-source-choice legend { margin-bottom: 4px; padding: 0; color: var(--color-text-soft); font-size: 0.8125rem; font-weight: 600; }
+.progress-source-choice label {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 11px;
+  min-height: 62px;
+  padding: 10px 14px;
+  border: 1px solid oklch(100% 0 0 / 0.07);
+  border-radius: var(--radius-control);
+  background: oklch(100% 0 0 / 0.025);
+  cursor: pointer;
+  transition: border-color 0.18s var(--ease-out), background-color 0.18s var(--ease-out);
+}
+.progress-source-choice label:hover { border-color: var(--color-line-strong); background: oklch(100% 0 0 / 0.04); }
+.progress-source-choice label:has(input:checked) {
+  border-color: color-mix(in oklab, var(--color-accent) 46%, var(--color-line));
+  background: linear-gradient(120deg, color-mix(in oklab, var(--color-accent) 12%, transparent), oklch(100% 0 0 / 0.025));
+}
+.progress-source-choice label.is-unavailable { opacity: 0.66; }
+.progress-source-choice fieldset:disabled label,
+.progress-source-choice:disabled label { cursor: default; }
+.progress-source-choice input { grid-column: 1; grid-row: 1 / 3; width: 18px; height: 18px; margin: 0; accent-color: var(--color-accent); }
+.progress-source-choice label > span { grid-column: 2; color: var(--color-text); font-size: 0.9375rem; font-weight: 650; line-height: 1.3; }
+.progress-source-choice label > small { grid-column: 2; color: var(--color-text-muted); font-size: 0.8125rem; line-height: 1.4; }
+.progress-source-choice label:focus-within { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+
+.trakt-status-note {
+  padding: 14px 15px;
+  border: 1px solid oklch(100% 0 0 / 0.07);
+  border-radius: var(--radius-control);
+  background: oklch(100% 0 0 / 0.025);
+  color: var(--color-text-soft);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+.trakt-status-note strong { display: block; color: var(--color-text); font-size: 0.875rem; font-weight: 650; }
+.trakt-status-note p { margin: 3px 0 0; }
+.trakt-status-note.is-warning { border-color: color-mix(in oklab, var(--color-accent) 38%, var(--color-line)); background: color-mix(in oklab, var(--color-accent) 5%, transparent); }
+.trakt-status-note.is-error { border-color: color-mix(in oklab, var(--color-danger) 42%, var(--color-line)); background: color-mix(in oklab, var(--color-danger) 6%, transparent); }
+.trakt-refresh { min-height: 40px; margin: 5px 0 -6px -8px; padding: 0 8px; }
+.trakt-status-note .settings-action { margin-top: 8px; }
+
+.settings-copy { margin: 0; color: var(--color-text-soft); font-size: 0.8125rem; line-height: 1.55; }
+.trakt-device {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid color-mix(in oklab, var(--color-accent) 24%, var(--color-line));
+  border-radius: 16px;
+  background: oklch(100% 0 0 / 0.025);
+}
+.trakt-code {
+  display: block;
+  margin: 2px 0;
+  padding: 15px;
+  border: 1px dashed color-mix(in oklab, var(--color-accent) 48%, var(--color-line));
+  border-radius: var(--radius-control);
+  background: oklch(9% 0.008 70 / 0.66);
+  color: var(--color-accent);
+  font-family: var(--font-display);
+  font-size: 1.65rem;
+  font-weight: 700;
+  letter-spacing: 0.26em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.settings-actions-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.trakt-verify { min-height: 46px; text-decoration: none; }
+.trakt-verify svg { width: 15px; height: 15px; }
+.settings-cancel { min-height: 44px; padding-inline: 8px; }
+
+@media (max-width: 880px) {
+  .settings-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 760px) {
+  .integration-card { padding: 20px 18px; border-radius: 20px; }
+  .trakt-code { font-size: 1.35rem; letter-spacing: 0.2em; }
+}

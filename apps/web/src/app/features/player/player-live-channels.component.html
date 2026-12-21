@@ -1,0 +1,33 @@
+@if (host.playbackState.kind() === 'live') {
+  <section class="live-tune" [class.controls-hidden]="!host.controlsVisible()" aria-label="Canales en directo" (keydown.escape)="host.onLiveChannelEscape($event)">
+    <div class="live-tune-dock">
+      <div class="live-tune-controls" role="group" aria-label="Cambiar de canal">
+        <button type="button" class="live-zap" [attr.aria-label]="host.liveZapLabel('previous')" [title]="host.liveZapLabel('previous')" [disabled]="!host.canZapLiveChannel('previous')" (click)="host.zapLiveChannel('previous')"><svg aria-hidden="true"><use href="/icons.svg#chevron-left"/></svg></button>
+        <button #liveChannelToggle class="live-tune-toggle" type="button" [attr.aria-expanded]="host.liveChannelListOpen()" aria-controls="live-channel-panel" (click)="host.toggleLiveChannelList()">
+          <svg aria-hidden="true"><use href="/icons.svg#list"/></svg><span>{{ host.liveChannelListOpen() ? 'Cerrar canales' : 'Canales' }}</span>
+        </button>
+        <button type="button" class="live-zap" [attr.aria-label]="host.liveZapLabel('next')" [title]="host.liveZapLabel('next')" [disabled]="!host.canZapLiveChannel('next')" (click)="host.zapLiveChannel('next')"><svg aria-hidden="true"><use href="/icons.svg#chevron-right"/></svg></button>
+      </div>
+      @if (host.liveChannelNavigationError()) { <p class="live-tune-nav-error" role="status">{{ host.liveChannelNavigationError() }}</p> }
+    </div>
+    @if (host.liveChannelListOpen()) {
+      <div #liveChannelPanel id="live-channel-panel" class="live-tune-panel" role="region" aria-label="Lista de canales">
+        <header class="live-tune-header">
+          <h2>Canales</h2>
+          <button type="button" class="live-tune-close" aria-label="Cerrar lista de canales" (click)="host.closeLiveChannelList(true)"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button>
+        </header>
+        <label class="live-tune-search">
+          <span class="visually-hidden">Buscar canal</span>
+          <input #liveChannelSearchInput type="search" maxlength="100" placeholder="Buscar canal" [value]="host.liveChannelSearch()" (input)="host.setLiveChannelSearch($event)">
+        </label>
+        @if (host.liveChannelListLoading()) { <p class="live-tune-message" role="status">Cargando canales…</p> }
+        @if (host.liveChannelListError()) { <p class="live-tune-error" role="alert">{{ host.liveChannelListError() }} <button type="button" (click)="host.loadLiveChannelList()">Reintentar</button></p> }
+        @if (!host.liveChannelListError() && host.liveChannelOptions().length) {
+          <ul class="live-tune-list">@for (channel of host.liveChannelOptions(); track channel.id) { <li><button type="button" [attr.aria-current]="channel.id === host.currentLiveItemId() ? 'true' : null" [disabled]="channel.id === host.currentLiveItemId() || host.liveChannelSelectionPending()" (click)="host.switchLiveChannel(channel)"><span class="live-channel-row-main">@if (host.liveChannelNumberFor(channel); as number) { <span class="live-channel-number" aria-hidden="true">{{ number }}</span> }<span class="live-channel-name">{{ host.displayPlaybackTitle(channel.title, 'live') }}</span></span>@if (channel.id === host.currentLiveItemId()) { <small>En emisión</small> }</button></li> }</ul>
+        }
+        @if (host.liveChannelListHasMore() && !host.liveChannelListError()) { <button class="live-tune-more" type="button" [disabled]="host.liveChannelListLoading()" (click)="host.loadMoreLiveChannels()">{{ host.liveChannelListLoading() ? 'Cargando…' : 'Cargar más canales' }}</button> }
+        @if (!host.liveChannelListLoading() && !host.liveChannelListError() && !host.liveChannelOptions().length) { <p class="live-tune-message">No se encontraron canales.</p> }
+      </div>
+    }
+  </section>
+}

@@ -1,4 +1,5 @@
 import { Injectable, inject, signal } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { ApiService } from './api.service';
 import { PlaybackStateService } from './playback-state.service';
@@ -18,10 +19,17 @@ export class AuthService {
       this.user.set(session.user);
       this.api.setCsrf(session.csrfToken);
       return true;
-    }).catch(() => {
-      this.user.set(null);
-      this.api.clearCsrf();
-      this.catalogView.clearSession();
+    }).catch((error: unknown) => {
+      if (error instanceof HttpErrorResponse && error.status === 401) {
+        this.user.set(null);
+        this.api.clearCsrf();
+        this.playback.clear();
+        this.catalogView.clearSession();
+        return false;
+      }
+      // A transient network/5xx failure must not be cached as a permanent
+      // anonymous session; the next guard call can retry /auth/me.
+      this.initialized = undefined;
       return false;
     });
     return this.initialized;

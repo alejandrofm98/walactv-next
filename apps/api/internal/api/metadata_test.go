@@ -28,6 +28,10 @@ func TestMetadataIdentityNormalization(t *testing.T) {
 	if got := normalizeMetadataTitle("The Matrix Reloaded"); got != "the matrix reloaded" {
 		t.Fatalf("normalization removed significant words: %q", got)
 	}
+	releaseYear, _, _ := providerVODIdentity(map[string]any{"releaseDate": "2026-03-14"}, "Nueva serie")
+	if releaseYear == nil || *releaseYear != 2026 {
+		t.Fatalf("releaseDate did not provide the structured year: %v", releaseYear)
+	}
 }
 
 func TestMetadataFingerprintUsesStableValues(t *testing.T) {
@@ -158,8 +162,8 @@ func TestMetadataResolutionRequiresUniqueExactYear(t *testing.T) {
 	if err != nil || status != "resolved" || id != 1 {
 		t.Fatalf("resolution=(%d,%q,%v), want exact 1999 candidate", id, status, err)
 	}
-	if _, status, err = m.resolve(context.Background(), metadataIdentity{kind: "movie", title: "Matrix"}); err != nil || status != "unresolved" {
-		t.Fatalf("yearless resolution=(%q,%v), want unresolved", status, err)
+	if _, status, err = m.resolve(context.Background(), metadataIdentity{kind: "movie", title: "Matrix"}); err != nil || status != "ambiguous" {
+		t.Fatalf("yearless resolution=(%q,%v), want ambiguous", status, err)
 	}
 }
 

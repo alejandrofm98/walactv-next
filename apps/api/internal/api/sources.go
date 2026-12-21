@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 type source struct {
@@ -30,6 +32,7 @@ type source struct {
 	Activity                                   time.Time
 	VerifiedAt                                 time.Time
 	Saved                                      bool
+	workContext                                context.Context
 }
 
 type SourceView struct {
@@ -41,16 +44,21 @@ type SourceView struct {
 }
 
 type CatalogItem struct {
-	ID                 string `json:"id"`
-	Title              string `json:"title"`
-	Kind               string `json:"kind"`
-	ContainerExtension string `json:"containerExtension,omitempty"`
-	CategoryID         string `json:"categoryId"`
-	Language           string `json:"language"`
-	ImageURL           string `json:"imageUrl,omitempty"`
-	SeriesID           string `json:"-"`
-	URL                string `json:"-"`
-	ContentKey         string `json:"contentKey,omitempty"`
+	ID                 string   `json:"id"`
+	Title              string   `json:"title"`
+	Kind               string   `json:"kind"`
+	ContainerExtension string   `json:"containerExtension,omitempty"`
+	CategoryID         string   `json:"categoryId"`
+	CategoryName       string   `json:"categoryName,omitempty"`
+	Language           string   `json:"language"`
+	ImageURL           string   `json:"imageUrl,omitempty"`
+	FallbackImageURL   string   `json:"fallbackImageUrl,omitempty"`
+	Rating             *float64 `json:"rating,omitempty"`
+	Genres             []string `json:"genres,omitempty"`
+	SeriesID           string   `json:"-"`
+	URL                string   `json:"-"`
+	ContentKey         string   `json:"contentKey,omitempty"`
+	VariantCount       int      `json:"variantCount,omitempty"`
 }
 
 type Episode struct {
@@ -61,6 +69,7 @@ type Episode struct {
 	ContainerExtension string `json:"containerExtension"`
 	URL                string `json:"-"`
 	ContentKey         string `json:"contentKey,omitempty"`
+	ExternalID         string `json:"externalId,omitempty"`
 }
 
 type category struct {
@@ -74,8 +83,11 @@ type playback struct {
 	SourceID             string
 	Fingerprint          string
 	ExpiresAt            time.Time
+	StartedAt            time.Time
 	Title                string
+	Kind                 string
 	ContentKey           string
+	TraktIdentity        *traktMediaIdentity
 	Format               string
 	RootAsset            string
 	Assets               map[string]string
@@ -87,19 +99,32 @@ type playback struct {
 	Active               int
 	Closing              bool
 	Diagnostic           PlaybackDiagnostic
+	LastFailure          *PlaybackMediaFailure
 	DiagnosticGeneration uint64
 	VOD                  *vodJob
 	MediaCtx             context.Context
 	MediaCancel          context.CancelFunc
 	Tracks               *vodTrackInventory
 	RootValidator        string
+	MediaDuration        float64
 }
 
 // PlaybackDiagnostic contains only a coarse, safe-to-return transport cause.
 // It is read and written while privateState.mu is held.
 type PlaybackDiagnostic struct {
-	Cause          string `json:"cause"`
-	UpstreamStatus int    `json:"upstreamStatus,omitempty"`
+	Cause          string                `json:"cause"`
+	UpstreamStatus int                   `json:"upstreamStatus,omitempty"`
+	LastFailure    *PlaybackMediaFailure `json:"lastFailure,omitempty"`
+}
+
+// PlaybackMediaFailure contains only a bounded summary of the last failed
+// request. It must never include an upstream URL, header, body, or message.
+type PlaybackMediaFailure struct {
+	Cause          string    `json:"cause"`
+	UpstreamStatus int       `json:"upstreamStatus,omitempty"`
+	ResourceType   string    `json:"resourceType,omitempty"`
+	OccurredAt     time.Time `json:"occurredAt"`
+	FailureCount   uint16    `json:"failureCount"`
 }
 
 type privateState struct {
@@ -118,6 +143,7 @@ type privateState struct {
 	media           *http.Client
 	images          *http.Client
 	catalogSync     map[string]*catalogSyncJob
+	sourceWork      map[string]sourceWorkLease
 	catalogAccounts map[string]chan struct{}
 	catalogSlots    chan struct{}
 	imageMu         sync.Mutex
@@ -129,6 +155,9 @@ type privateState struct {
 	imageFetchSlots chan struct{}
 	vodSlots        chan struct{}
 	authorized      map[string]map[string]CatalogItem
+	guide           *programGuideService
+	janitorCancel   context.CancelFunc
+	janitorDone     chan struct{}
 }
 
 type catalogData struct {
@@ -144,7 +173,7 @@ type catalogFlight struct {
 }
 
 func newPrivateState(cfg Config) *privateState {
-	s := &privateState{cfg: cfg, sources: map[string]*source{}, catalogs: map[string]catalogData{}, flights: map[string]*catalogFlight{}, playbacks: map[string]*playback{}, leases: map[string]map[string]struct{}{}, authorized: map[string]map[string]CatalogItem{}, generation: map[string]uint64{}, catalogSync: map[string]*catalogSyncJob{}, catalogAccounts: map[string]chan struct{}{}, catalogSlots: make(chan struct{}, 2), imageCache: map[string]*cachedImage{}, imageCacheLRU: list.New(), imageFlights: map[string]*imageFlight{}, imageEpoch: map[string]uint64{}, imageFetchSlots: make(chan struct{}, 4), vodSlots: make(chan struct{}, 1)}
+	s := &privateState{cfg: cfg, sources: map[string]*source{}, catalogs: map[string]catalogData{}, flights: map[string]*catalogFlight{}, playbacks: map[string]*playback{}, leases: map[string]map[string]struct{}{}, authorized: map[string]map[string]CatalogItem{}, generation: map[string]uint64{}, catalogSync: map[string]*catalogSyncJob{}, sourceWork: map[string]sourceWorkLease{}, catalogAccounts: map[string]chan struct{}{}, catalogSlots: make(chan struct{}, 2), imageCache: map[string]*cachedImage{}, imageCacheLRU: list.New(), imageFlights: map[string]*imageFlight{}, imageEpoch: map[string]uint64{}, imageFetchSlots: make(chan struct{}, 4), vodSlots: make(chan struct{}, 1), guide: newProgramGuideService()}
 	if cfg.HTTPClient != nil {
 		s.control, s.providerCatalog, s.media, s.images = cfg.HTTPClient, cfg.HTTPClient, cfg.HTTPClient, cfg.HTTPClient
 	} else {
@@ -154,11 +183,31 @@ func newPrivateState(cfg Config) *privateState {
 		s.media = s.newMediaClient()
 		s.images = s.newImageClient()
 	}
-	go s.janitor()
-	if cfg.DB != nil {
+	if !cfg.DisableBackgroundWorkers {
+		janitorCtx, janitorCancel := context.WithCancel(context.Background())
+		s.janitorCancel = janitorCancel
+		s.janitorDone = make(chan struct{})
+		go s.janitor(janitorCtx)
+	}
+	if cfg.DB != nil && !cfg.DisableBackgroundWorkers {
 		s.recoverInterruptedCatalogSyncs()
 	}
 	return s
+}
+
+func (s *privateState) stopJanitor(ctx context.Context) error {
+	if s.janitorCancel != nil {
+		s.janitorCancel()
+	}
+	if s.janitorDone == nil {
+		return nil
+	}
+	select {
+	case <-s.janitorDone:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (a *API) listSources(w http.ResponseWriter, r *http.Request) {
@@ -169,9 +218,9 @@ func (a *API) listSources(w http.ResponseWriter, r *http.Request) {
 	defer a.private.storeMu.Unlock()
 	if err := a.private.checkSourceSession(ctx, sess); err != nil {
 		if errors.Is(err, errSourceSessionRevoked) {
-			writeError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Authentication required")
+			writeError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Se requiere iniciar sesión.")
 		} else {
-			writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "Could not load saved sources")
+			writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "No se pudieron cargar las fuentes guardadas.")
 		}
 		return
 	}
@@ -189,7 +238,7 @@ func (a *API) listSources(w http.ResponseWriter, r *http.Request) {
 		loaded, err = a.private.loadSources(ctx, sess.User.ID, sess.Absolute)
 	}
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "Could not load saved sources")
+		writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "No se pudieron cargar las fuentes guardadas.")
 		return
 	}
 	a.private.mu.Lock()
@@ -218,12 +267,18 @@ func (a *API) listSources(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	activeForSync := make([]*source, 0, len(loaded))
+	for _, restored := range loaded {
+		if current := a.private.sources[restored.ID]; current != nil {
+			activeForSync = append(activeForSync, current)
+		}
+	}
 	a.private.mu.Unlock()
 	if a.cfg.DB != nil {
-		for _, restored := range loaded {
-			status, statusErr := a.private.catalogStatus(r.Context(), restored.ID)
+		for _, current := range activeForSync {
+			status, statusErr := a.private.catalogStatus(r.Context(), current.ID)
 			if statusErr == nil && status.Status == "empty" {
-				a.private.startCatalogSync(restored)
+				a.private.startCatalogSync(current)
 			}
 		}
 	}
@@ -233,21 +288,35 @@ func (a *API) listSources(w http.ResponseWriter, r *http.Request) {
 func (a *API) createSource(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		PlaylistURL string `json:"playlistUrl"`
+		Username    string `json:"username"`
+		Password    string `json:"password"`
 	}
 	if err := decodeJSON(w, r, &input); err != nil {
-		writeError(w, 400, "INVALID_INPUT", "Invalid source request")
+		writeError(w, 400, "INVALID_INPUT", "Solicitud de fuente no válida.")
 		return
+	}
+	if input.Username != "" || input.Password != "" {
+		if input.PlaylistURL != "" || input.Username == "" || input.Password == "" || len(input.Username) > 256 || len(input.Password) > 512 {
+			writeError(w, 400, "INVALID_INPUT", "Solicitud de fuente no válida.")
+			return
+		}
+		var err error
+		input.PlaylistURL, err = configuredProviderPlaylist(a.cfg.ProviderURL, input.Username, input.Password)
+		if err != nil {
+			writeError(w, 503, "PROVIDER_NOT_CONFIGURED", "El proveedor IPTV no está configurado.")
+			return
+		}
 	}
 	base, username, password, host, err := parsePlaylistURL(input.PlaylistURL)
 	if err != nil || !a.private.allowedHost(host) {
-		writeError(w, 400, "INVALID_SOURCE", "Playlist URL is not allowed")
+		writeError(w, 400, "INVALID_SOURCE", "La URL de la lista no está permitida.")
 		return
 	}
 	ctx, cancel := requestContext(r, 15*time.Second)
 	defer cancel()
 	info, err := a.private.providerCall(ctx, base, username, password, "", nil)
 	if err != nil || !accountActive(info) {
-		writeError(w, 502, "SOURCE_REJECTED", "The provider did not accept this account")
+		writeError(w, 502, "SOURCE_REJECTED", "El proveedor no aceptó esta cuenta.")
 		return
 	}
 	userInfo, _ := info["user_info"].(map[string]any)
@@ -260,7 +329,7 @@ func (a *API) createSource(w http.ResponseWriter, r *http.Request) {
 	fingerprint := a.private.fingerprint(base, username)
 	id, err := randomToken(18)
 	if err != nil {
-		writeError(w, 500, "INTERNAL", "Could not create source")
+		writeError(w, 500, "INTERNAL", "No se pudo crear la fuente.")
 		return
 	}
 	now := time.Now().UTC()
@@ -275,22 +344,34 @@ func (a *API) createSource(w http.ResponseWriter, r *http.Request) {
 	if err := a.private.checkSourceSession(storeCtx, user); err != nil {
 		a.private.storeMu.Unlock()
 		if errors.Is(err, errSourceSessionRevoked) {
-			writeError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Authentication required")
+			writeError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Se requiere iniciar sesión.")
 		} else {
-			writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "Could not save source")
+			writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "No se pudo guardar la fuente.")
 		}
 		return
+	}
+	var previousID string
+	if a.cfg.DB != nil {
+		if err := a.cfg.DB.QueryRow(storeCtx, `SELECT id FROM sources WHERE user_id=$1`, user.User.ID).Scan(&previousID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			a.private.storeMu.Unlock()
+			writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "No se pudo guardar la fuente.")
+			return
+		}
 	}
 	if err := a.private.saveSource(storeCtx, created, hashToken(user.Token)); err != nil {
 		a.private.storeMu.Unlock()
 		if errors.Is(err, errSourceSessionRevoked) {
-			writeError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Authentication required")
+			writeError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Se requiere iniciar sesión.")
 			return
 		}
-		writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "Could not save source")
+		writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "No se pudo guardar la fuente.")
 		return
 	}
+	if previousID != "" {
+		a.cancelAutomaticSource(previousID)
+	}
 	a.private.mu.Lock()
+	created.workContext = a.private.sourceWorkContextLocked(id)
 	for oldID, old := range a.private.sources {
 		if old.UserID == user.User.ID {
 			a.private.dropPlaybackForSourceLocked(oldID)
@@ -316,26 +397,45 @@ func (a *API) deleteSource(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	if err := a.private.checkSourceSession(ctx, s); err != nil {
 		if errors.Is(err, errSourceSessionRevoked) {
-			writeError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Authentication required")
+			writeError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Se requiere iniciar sesión.")
 		} else {
-			writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "Could not delete source")
+			writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "No se pudo eliminar la fuente.")
 		}
 		return
 	}
 	deleted, err := a.private.deleteSavedSource(ctx, s.User.ID, id)
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "Could not delete source")
+		writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "No se pudo eliminar la fuente.")
 		return
 	}
 	if !deleted {
-		writeError(w, 404, "NOT_FOUND", "Source not found")
+		writeError(w, 404, "NOT_FOUND", "No se encontró la fuente.")
 		return
 	}
+	a.cancelAutomaticSource(id)
+	a.identityMu.Lock()
+	for key, worker := range a.identityCancel {
+		if strings.HasPrefix(key, id+"/") || strings.HasPrefix(key, "episode/"+id+"/") {
+			worker.cancel()
+			delete(a.identityCancel, key)
+		}
+	}
+	for key := range a.identitySessions {
+		if strings.HasPrefix(key, id+"/") {
+			delete(a.identitySessions, key)
+		}
+	}
+	a.identityMu.Unlock()
 	a.private.mu.Lock()
 	src := a.private.sources[id]
+	// A background sync may hold a persisted source without a web session.
+	// Its work must still be cancelled when the owner deletes the source.
+	if a.cfg.DB != nil && src == nil {
+		a.private.forgetSourceLocked(id)
+	}
 	if (src == nil || src.UserID != s.User.ID) && a.cfg.DB == nil {
 		a.private.mu.Unlock()
-		writeError(w, 404, "NOT_FOUND", "Source not found")
+		writeError(w, 404, "NOT_FOUND", "No se encontró la fuente.")
 		return
 	}
 	if src != nil && src.UserID == s.User.ID {
@@ -345,6 +445,7 @@ func (a *API) deleteSource(w http.ResponseWriter, r *http.Request) {
 	}
 	a.private.mu.Unlock()
 	a.discovery.invalidateSource(id)
+	a.versions.invalidateSource(id)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -357,12 +458,12 @@ func (a *API) getCategories(w http.ResponseWriter, r *http.Request) {
 		typ := r.URL.Query().Get("type")
 		language := r.URL.Query().Get("language")
 		if !validCatalogType(typ) || !validCatalogLanguage(language) {
-			writeError(w, 400, "INVALID_INPUT", "Invalid catalog type")
+			writeError(w, 400, "INVALID_INPUT", "Tipo de catálogo no válido.")
 			return
 		}
 		rows, err := a.private.dbCategories(r.Context(), src.ID, typ, language)
 		if err != nil {
-			writeError(w, 503, "SOURCE_STORE_UNAVAILABLE", "Could not load catalog categories")
+			writeError(w, 503, "SOURCE_STORE_UNAVAILABLE", "No se pudieron cargar las categorías del catálogo.")
 			return
 		}
 		writeJSON(w, 200, map[string]any{"categories": rows})
@@ -373,19 +474,19 @@ func (a *API) getCategories(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		if err != nil {
 			if errors.Is(err, errSourceSessionRevoked) {
-				writeError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Authentication required")
+				writeError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Se requiere iniciar sesión.")
 				return
 			}
-			writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "Could not load source")
+			writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "No se pudo cargar la fuente.")
 			return
 		}
-		writeError(w, 404, "NOT_FOUND", "Source not found")
+		writeError(w, 404, "NOT_FOUND", "No se encontró la fuente.")
 		return
 	}
 	typ := r.URL.Query().Get("type")
 	language := r.URL.Query().Get("language")
 	if !validCatalogType(typ) || !validCatalogLanguage(language) {
-		writeError(w, 400, "INVALID_INPUT", "Invalid catalog type")
+		writeError(w, 400, "INVALID_INPUT", "Tipo de catálogo no válido.")
 		return
 	}
 	data, err := a.private.catalog(r.Context(), src, typ, "")
@@ -402,16 +503,36 @@ func (a *API) getItems(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		kind, cat, lang, page, pageSize, err := parseCatalogPage(r.URL.Query())
+		kind, cat, lang, year, page, pageSize, err := parseCatalogPage(r.URL.Query())
 		if err != nil {
-			writeError(w, 400, "INVALID_INPUT", "Invalid catalog query")
+			writeError(w, 400, "INVALID_INPUT", "Consulta de catálogo no válida.")
 			return
 		}
-		items, total, err := a.queryCatalogItems(r.Context(), src.ID, kind, cat, lang, strings.TrimSpace(r.URL.Query().Get("search")), page, pageSize)
+		var items []CatalogItem
+		var total int
+		var hasMore bool
+		if r.URL.Query().Get("unified") == "1" && (kind == "movie" || kind == "series") {
+			genre, valid := unifiedGenreID(kind, r.URL.Query().Get("genre"))
+			other := r.URL.Query().Get("unidentified")
+			if !valid || (other != "" && other != "1") {
+				writeError(w, 400, "INVALID_INPUT", "Filtro de catálogo no válido.")
+				return
+			}
+			search := strings.TrimSpace(r.URL.Query().Get("search"))
+			if other == "1" && search == "" && genre == 0 {
+				items, hasMore, err = a.queryUnidentifiedPage(r.Context(), requestSession(r).User.ID, src.ID, kind, cat, lang, year, page, pageSize)
+				total = -1
+			} else {
+				items, total, err = a.queryUnifiedCatalog(r.Context(), requestSession(r).User.ID, src.ID, kind, cat, lang, search, genre, other == "1", year, page, pageSize)
+			}
+		} else {
+			items, total, err = a.queryCatalogItems(r.Context(), src.ID, kind, cat, lang, strings.TrimSpace(r.URL.Query().Get("search")), year, page, pageSize)
+		}
 		if err != nil {
-			writeError(w, 503, "SOURCE_STORE_UNAVAILABLE", "Could not load catalog items")
+			writeError(w, 503, "SOURCE_STORE_UNAVAILABLE", "No se pudieron cargar los elementos del catálogo.")
 			return
 		}
+		a.applyCachedPosters(r.Context(), requestSession(r).User.ID, src.ID, kind, items)
 		a.private.mu.Lock()
 		if a.private.authorized[src.ID] == nil {
 			a.private.authorized[src.ID] = map[string]CatalogItem{}
@@ -420,7 +541,7 @@ func (a *API) getItems(w http.ResponseWriter, r *http.Request) {
 			a.private.authorized[src.ID][item.ContentKey] = item
 		}
 		a.private.mu.Unlock()
-		writeJSON(w, 200, map[string]any{"items": items, "total": total, "page": page, "pageSize": pageSize})
+		writeJSON(w, 200, map[string]any{"items": items, "total": total, "page": page, "pageSize": pageSize, "hasMore": hasMore})
 		return
 	}
 	sess := requestSession(r)
@@ -428,19 +549,19 @@ func (a *API) getItems(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		if err != nil {
 			if errors.Is(err, errSourceSessionRevoked) {
-				writeError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Authentication required")
+				writeError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Se requiere iniciar sesión.")
 				return
 			}
-			writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "Could not load source")
+			writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "No se pudo cargar la fuente.")
 			return
 		}
-		writeError(w, 404, "NOT_FOUND", "Source not found")
+		writeError(w, 404, "NOT_FOUND", "No se encontró la fuente.")
 		return
 	}
 	q := r.URL.Query()
 	typ, cat := q.Get("type"), q.Get("categoryId")
 	if !validCatalogType(typ) || !numericID(cat) {
-		writeError(w, 400, "INVALID_INPUT", "Invalid catalog query")
+		writeError(w, 400, "INVALID_INPUT", "Consulta de catálogo no válida.")
 		return
 	}
 	page := positiveInt(q.Get("page"), 1)
@@ -481,33 +602,33 @@ func (a *API) getCatalogItem(w http.ResponseWriter, r *http.Request) {
 	}
 	kind, itemID := r.PathValue("kind"), r.PathValue("itemId")
 	if !validCatalogType(kind) || !numericID(itemID) {
-		writeError(w, http.StatusBadRequest, "INVALID_INPUT", "Invalid catalog item")
+		writeError(w, http.StatusBadRequest, "INVALID_INPUT", "Elemento de catálogo no válido.")
 		return
 	}
 	if a.cfg.DB != nil {
 		generation, err := a.private.activeGeneration(r.Context(), src.ID)
 		if err != nil {
-			writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "Could not load catalog item")
+			writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "No se pudo cargar el elemento del catálogo.")
 			return
 		}
 		if generation == 0 {
-			writeError(w, http.StatusServiceUnavailable, "CATALOG_NOT_READY", "Catalog is being prepared")
+			writeError(w, http.StatusServiceUnavailable, "CATALOG_NOT_READY", "El catálogo se está preparando.")
 			return
 		}
 		item, found, err := a.private.dbCatalogItem(r.Context(), src, kind, itemID)
 		if err != nil {
-			writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "Could not load catalog item")
+			writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "No se pudo cargar el elemento del catálogo.")
 			return
 		}
 		if !found {
-			writeError(w, http.StatusNotFound, "NOT_FOUND", "Catalog item not found")
+			writeError(w, http.StatusNotFound, "NOT_FOUND", "No se encontró el elemento del catálogo.")
 			return
 		}
 		writeJSON(w, http.StatusOK, item)
 		return
 	}
 
-	writeError(w, http.StatusServiceUnavailable, "CATALOG_LOOKUP_UNAVAILABLE", "Catalog item lookup requires the source store")
+	writeError(w, http.StatusServiceUnavailable, "CATALOG_LOOKUP_UNAVAILABLE", "El catálogo no está disponible.")
 }
 
 func (a *API) getEpisodes(w http.ResponseWriter, r *http.Request) {
@@ -516,18 +637,18 @@ func (a *API) getEpisodes(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		if err != nil {
 			if errors.Is(err, errSourceSessionRevoked) {
-				writeError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Authentication required")
+				writeError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Se requiere iniciar sesión.")
 				return
 			}
-			writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "Could not load source")
+			writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "No se pudo cargar la fuente.")
 			return
 		}
-		writeError(w, 404, "NOT_FOUND", "Source not found")
+		writeError(w, 404, "NOT_FOUND", "No se encontró la fuente.")
 		return
 	}
 	seriesID := r.PathValue("seriesId")
 	if !numericID(seriesID) {
-		writeError(w, 400, "INVALID_INPUT", "Invalid series id")
+		writeError(w, 400, "INVALID_INPUT", "ID de serie no válido.")
 		return
 	}
 	data, err := a.private.episodes(r.Context(), src, seriesID)
@@ -542,11 +663,11 @@ func (a *API) getEpisodes(w http.ResponseWriter, r *http.Request) {
 		}
 		return eps[i].Season < eps[j].Season
 	})
+	// The background worker resolves episodes; opening a list only reads results.
+	if a.cfg.DB != nil {
+		a.attachAutomaticEpisodeIdentities(r.Context(), sess.User.ID, src.ID, seriesID, eps)
+	}
 	writeJSON(w, 200, map[string]any{"episodes": eps})
-}
-
-func (a *API) acestreamChannels(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"channels": []map[string]any{{"id": "sample-sport", "name": "Canal de ejemplo", "contentId": "574e7432eb6b80e541fd42759850dd8bc7b7fa28", "qualities": []map[string]string{{"label": "HD", "id": "574e7432eb6b80e541fd42759850dd8bc7b7fa28"}}}}})
 }
 
 func (s *source) view() SourceView {
@@ -580,6 +701,9 @@ func (s *privateState) sourceFor(ctx context.Context, sess session, id string) (
 		return nil, false, nil
 	}
 	if src != nil {
+		if src.workContext == nil {
+			src.workContext = s.sourceWorkContextLocked(id)
+		}
 		if !absolute.IsZero() {
 			src.AbsoluteExpiresAt = absolute
 		}
@@ -602,7 +726,7 @@ func (s *privateState) sourceFor(ctx context.Context, sess session, id string) (
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.generation[userID] != generation {
-		return nil, false, nil
+		return nil, false, errSourceSessionRevoked
 	}
 	if current := s.sources[id]; current != nil {
 		if current.UserID != userID {
@@ -610,6 +734,7 @@ func (s *privateState) sourceFor(ctx context.Context, sess session, id string) (
 		}
 		return current, true, nil
 	}
+	restored.workContext = s.sourceWorkContextLocked(id)
 	s.sources[id] = restored
 	return restored, true, nil
 }
@@ -626,7 +751,7 @@ func (s *privateState) ensureSourceActive(ctx context.Context, src *source) erro
 		return nil
 	}
 	s.mu.Unlock()
-	info, err := s.providerCall(ctx, src.Base, src.Username, src.Password, "", nil)
+	info, err := s.sourceProviderCall(ctx, src, "", nil)
 	if err != nil {
 		return err
 	}
@@ -688,6 +813,11 @@ func (s *privateState) forgetSourceLocked(sourceID string) {
 		job.cancel()
 	}
 	delete(s.authorized, sourceID)
+	if work, ok := s.sourceWork[sourceID]; ok {
+		work.cancel()
+		delete(s.sourceWork, sourceID)
+	}
+	s.guide.invalidateSource(sourceID)
 	for key := range s.catalogs {
 		if strings.HasPrefix(key, sourceID+":") {
 			delete(s.catalogs, key)
@@ -801,7 +931,7 @@ func (s *privateState) catalog(ctx context.Context, src *source, typ, id string)
 	delete(s.flights, key)
 	close(flight.done)
 	s.mu.Unlock()
-	return data, err
+	return data, flight.err
 }
 
 func (s *privateState) fetchCatalog(ctx context.Context, src *source, typ, id string) (catalogData, error) {
@@ -814,14 +944,14 @@ func (s *privateState) fetchCatalog(ctx context.Context, src *source, typ, id st
 	case "series":
 		catAction, streamAction, idField = "get_series_categories", "get_series", "series_id"
 	}
-	raw, err := s.providerCall(ctx, src.Base, src.Username, src.Password, catAction, nil)
+	raw, err := s.sourceProviderCall(ctx, src, catAction, nil)
 	if err != nil {
 		return data, err
 	}
 	data.categories[typ] = parseCategories(raw)
 	if id != "" {
 		values := url.Values{"category_id": {id}}
-		streams, err := s.providerCall(ctx, src.Base, src.Username, src.Password, streamAction, values)
+		streams, err := s.sourceProviderCall(ctx, src, streamAction, values)
 		if err != nil {
 			return data, err
 		}
@@ -858,7 +988,7 @@ func (s *privateState) episodes(ctx context.Context, src *source, seriesID strin
 	data, loaded, err := s.loadCatalog(ctx, src, storeKey)
 	if err == nil && !loaded {
 		data = catalogData{categories: map[string][]category{}, items: map[string][]CatalogItem{}, episodes: map[string][]Episode{}}
-		raw, providerErr := s.providerCall(ctx, src.Base, src.Username, src.Password, "get_series_info", url.Values{"series_id": {seriesID}})
+		raw, providerErr := s.sourceProviderCall(ctx, src, "get_series_info", url.Values{"series_id": {seriesID}})
 		err = providerErr
 		if err == nil {
 			episodes := parseEpisodes(raw, src.AccountKey, s.cfg.IdentityKey)
@@ -905,6 +1035,10 @@ func (s *privateState) rememberCatalogLocked(sourceID string, data catalogData) 
 }
 
 func (s *privateState) providerCall(ctx context.Context, base, username, password, action string, extra url.Values) (map[string]any, error) {
+	return s.providerCallLimited(ctx, base, username, password, action, extra, 5<<20)
+}
+
+func (s *privateState) providerCallLimited(ctx context.Context, base, username, password, action string, extra url.Values, maxBody int64) (map[string]any, error) {
 	u, err := url.Parse(base + "/player_api.php")
 	if err != nil {
 		return nil, err
@@ -934,11 +1068,14 @@ func (s *privateState) providerCall(ctx context.Context, base, username, passwor
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, errProvider
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 5<<20+1))
+	if maxBody < 1 {
+		return nil, errTooLarge
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(body) > 5<<20 {
+	if int64(len(body)) > maxBody {
 		return nil, errTooLarge
 	}
 	var out map[string]any
@@ -1138,6 +1275,20 @@ func (s *privateState) fingerprint(base, username string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
+func configuredProviderPlaylist(raw, username, password string) (string, error) {
+	provider, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || provider == nil || provider.Host == "" || (provider.Scheme != "http" && provider.Scheme != "https") || provider.User != nil || provider.RawQuery != "" || provider.Fragment != "" || (provider.Path != "" && provider.Path != "/") {
+		return "", errInvalidSource
+	}
+	provider.Path = "/get.php"
+	provider.RawQuery = url.Values{"username": {username}, "password": {password}}.Encode()
+	playlist := provider.String()
+	if _, _, _, _, err := parsePlaylistURL(playlist); err != nil {
+		return "", errInvalidSource
+	}
+	return playlist, nil
+}
+
 func parsePlaylistURL(raw string) (base, username, password, host string, err error) {
 	u, e := url.Parse(strings.TrimSpace(raw))
 	if e != nil || u == nil {
@@ -1330,33 +1481,43 @@ func stableContentKey(key []byte, account, kind, id string) string {
 func providerError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, errSourceStore):
-		writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "Could not load saved catalog")
+		writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "No se pudo cargar el catálogo guardado.")
 	case errors.Is(err, context.DeadlineExceeded):
-		writeError(w, 504, "UPSTREAM_TIMEOUT", "Provider request timed out")
+		writeError(w, 504, "UPSTREAM_TIMEOUT", "La solicitud al proveedor agotó el tiempo de espera.")
 	case errors.Is(err, errTooLarge):
-		writeError(w, 413, "CATALOG_TOO_LARGE", "Provider catalog is too large")
+		writeError(w, 413, "CATALOG_TOO_LARGE", "El catálogo del proveedor es demasiado grande.")
 	default:
-		writeError(w, 502, "UPSTREAM_ERROR", "Provider request failed")
+		writeError(w, 502, "UPSTREAM_ERROR", "La solicitud al proveedor ha fallado.")
 	}
 }
-func (s *privateState) janitor() {
+func (s *privateState) janitor(ctx context.Context) {
+	defer close(s.janitorDone)
 	ticker := time.NewTicker(time.Second)
-	for range ticker.C {
-		now := time.Now()
-		s.mu.Lock()
-		for id, src := range s.sources {
-			if now.After(src.ExpiresAt) || !src.AbsoluteExpiresAt.IsZero() && now.After(src.AbsoluteExpiresAt) {
-				s.dropPlaybackForSourceLocked(id)
-				delete(s.sources, id)
-				s.forgetSourceLocked(id)
+	defer ticker.Stop()
+	sweep := time.NewTicker(30 * time.Second)
+	defer sweep.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			s.mu.Lock()
+			for id, src := range s.sources {
+				if now.After(src.ExpiresAt) || !src.AbsoluteExpiresAt.IsZero() && now.After(src.AbsoluteExpiresAt) {
+					s.dropPlaybackForSourceLocked(id)
+					delete(s.sources, id)
+					s.forgetSourceLocked(id)
+				}
 			}
-		}
-		for id, p := range s.playbacks {
-			if now.After(p.ExpiresAt) {
-				s.releasePlaybackLocked(id)
+			for id, p := range s.playbacks {
+				if now.After(p.ExpiresAt) {
+					s.releasePlaybackLocked(id)
+				}
 			}
+			s.mu.Unlock()
+		case <-sweep.C:
+			s.sweepStaleCatalogGenerations(ctx)
 		}
-		s.mu.Unlock()
 	}
 }
 

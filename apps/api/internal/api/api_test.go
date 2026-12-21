@@ -60,6 +60,32 @@ func jsonResponse(status int, body string) *http.Response {
 	return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}
 }
 
+func TestVersionEndpointExposesOnlyContractAndCapabilities(t *testing.T) {
+	a := testAPI(nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/version", nil)
+	response := httptest.NewRecorder()
+	a.Handler().ServeHTTP(response, req)
+	if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("version endpoint status/cache: %d %q", response.Code, response.Header().Get("Cache-Control"))
+	}
+	var body struct {
+		ContractVersion int      `json:"contractVersion"`
+		Capabilities    []string `json:"capabilities"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode version response: %v", err)
+	}
+	if body.ContractVersion != apiContractVersion || len(body.Capabilities) == 0 {
+		t.Fatalf("missing contract or capabilities: %#v", body)
+	}
+	serialized := response.Body.String()
+	for _, private := range []string{"password", "token", "secret", "providerURL", "DATABASE_URL"} {
+		if strings.Contains(strings.ToLower(serialized), strings.ToLower(private)) {
+			t.Fatalf("version endpoint exposed private configuration key %q: %s", private, serialized)
+		}
+	}
+}
+
 func TestParsePlaylistURLRejectsUnsafeAndNonXtreamURLs(t *testing.T) {
 	valid := "https://provider.example/get.php?username=alice&password=a%2Fb%3Fsecret"
 	base, user, pass, host, err := parsePlaylistURL(valid)
@@ -649,7 +675,11 @@ func TestCatalogParsersValidateExtensionsAndSortEpisodes(t *testing.T) {
 
 func TestDiscoveryCatalogLanguageInferenceAndLiteralSearchEscaping(t *testing.T) {
 	for _, tc := range []struct{ title, category, want string }{
-		{"Película [ES]", "", "es"}, {"ES| Canal", "", "es"}, {"Movie", "English Movies", "en"}, {"Film", "Cinéma Français", "fr"}, {"The Office", "Series", "und"},
+		{"Película [ES]", "", "es-es"}, {"ES| Canal", "", "es-es"}, {"Movie", "English Movies", "en"}, {"Film", "Cinéma Français", "fr"}, {"The Office", "Series", "und"},
+		{"LAT| Película", "Spain [ES]", "es-419"}, {"Película [LATINO]", "", "es-419"}, {"Película", "LATAM Movies", "es-419"},
+		{"Película [ES]", "SPAIN [ES]", "es-es"}, {"Película [Castellano]", "", "es-es"}, {"Film [EN]", "LAT Movies", "en"},
+		{"Película", "Spanish Movies", "es"},
+		{"Frases-especiales", "Drama", "und"}, {"Pelicula [es-419]", "", "es-419"}, {"Pelicula [es-es]", "", "es-es"},
 		{"Vivir en la ciudad", "Drama", "und"}, {"It", "Drama", "und"}, {"French Connection", "Drama", "und"}, {"No sé de dónde", "Drama", "und"},
 	} {
 		if got := inferCatalogLanguage(tc.title, tc.category); got != tc.want {
@@ -659,14 +689,27 @@ func TestDiscoveryCatalogLanguageInferenceAndLiteralSearchEscaping(t *testing.T)
 	if got := escapeLike(`100%_\film`); got != `100\%\_\\film` {
 		t.Fatalf("escapeLike did not escape literal LIKE characters: %q", got)
 	}
-	q := url.Values{"type": {"movie"}, "search": {"100%_"}, "page": {"2"}, "pageSize": {"30"}}
-	kind, categoryID, language, page, pageSize, err := parseCatalogPage(q)
-	if err != nil || kind != "movie" || categoryID != "" || language != "" || page != 2 || pageSize != 30 {
-		t.Fatalf("unexpected parsed catalog filters: %q %q %q %d %d %v", kind, categoryID, language, page, pageSize, err)
+	for _, lang := range []string{"es", "es-es", "es-419", "und"} {
+		if !validCatalogLanguage(lang) {
+			t.Errorf("expected valid catalog language %q", lang)
+		}
+		if _, _, _, _, _, _, err := parseCatalogPage(url.Values{"type": {"movie"}, "language": {lang}}); err != nil {
+			t.Errorf("filter rejected %q: %v", lang, err)
+		}
+	}
+	q := url.Values{"type": {"movie"}, "search": {"100%_"}, "year": {"2026"}, "page": {"2"}, "pageSize": {"30"}}
+	kind, categoryID, language, year, page, pageSize, err := parseCatalogPage(q)
+	if err != nil || kind != "movie" || categoryID != "" || language != "" || year != 2026 || page != 2 || pageSize != 30 {
+		t.Fatalf("unexpected parsed catalog filters: %q %q %q %d %d %d %v", kind, categoryID, language, year, page, pageSize, err)
 	}
 	q.Set("pageSize", "101")
-	if _, _, _, _, _, err := parseCatalogPage(q); err == nil {
+	if _, _, _, _, _, _, err := parseCatalogPage(q); err == nil {
 		t.Fatal("accepted page size over the documented cap")
+	}
+	q.Set("pageSize", "30")
+	q.Set("year", "1800")
+	if _, _, _, _, _, _, err := parseCatalogPage(q); err == nil {
+		t.Fatal("accepted release year outside the catalog range")
 	}
 }
 
@@ -1339,7 +1382,8 @@ func TestNinthMediaRedirectClosesReturnedResponseBody(t *testing.T) {
 	diagnosticRequest.SetPathValue("id", p.ID)
 	diagnostic := httptest.NewRecorder()
 	a.playbackDiagnostic(diagnostic, diagnosticRequest)
-	if diagnostic.Code != http.StatusOK || diagnostic.Body.String() != `{"cause":"redirect_limit"}`+"\n" {
+	var redirectDiagnostic PlaybackDiagnostic
+	if diagnostic.Code != http.StatusOK || json.Unmarshal(diagnostic.Body.Bytes(), &redirectDiagnostic) != nil || redirectDiagnostic.Cause != diagnosticRedirectLimit || redirectDiagnostic.LastFailure == nil || redirectDiagnostic.LastFailure.Cause != diagnosticRedirectLimit || redirectDiagnostic.LastFailure.ResourceType != "file" {
 		t.Fatalf("ninth redirect diagnostic was not precise and sanitized: %d %s", diagnostic.Code, diagnostic.Body.String())
 	}
 	for i, body := range bodies {
@@ -1448,7 +1492,7 @@ func TestMediaPortsAreBoundedAndAppliedToDial(t *testing.T) {
 	}
 }
 
-func TestPlaybackDiagnosticIsPrivateAndClearedByRootRetry(t *testing.T) {
+func TestPlaybackDiagnosticIsPrivateAndRetainsLastFailureAfterRootRetry(t *testing.T) {
 	responses := []int{http.StatusNotFound, http.StatusOK}
 	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		status := responses[0]
@@ -1482,8 +1526,12 @@ func TestPlaybackDiagnosticIsPrivateAndClearedByRootRetry(t *testing.T) {
 		t.Fatalf("upstream failure leaked private response material: status=%d body=%s", first.Code, first.Body.String())
 	}
 	diag := getDiagnostic("owner")
-	if diag.Code != http.StatusOK || diag.Body.String() != `{"cause":"upstream_status","upstreamStatus":404}`+"\n" {
+	var firstDiagnostic PlaybackDiagnostic
+	if diag.Code != http.StatusOK || json.Unmarshal(diag.Body.Bytes(), &firstDiagnostic) != nil {
 		t.Fatalf("wrong sanitized diagnostic: %d %s", diag.Code, diag.Body.String())
+	}
+	if firstDiagnostic.Cause != diagnosticUpstreamStatus || firstDiagnostic.UpstreamStatus != http.StatusNotFound || firstDiagnostic.LastFailure == nil || firstDiagnostic.LastFailure.Cause != diagnosticUpstreamStatus || firstDiagnostic.LastFailure.UpstreamStatus != http.StatusNotFound || firstDiagnostic.LastFailure.ResourceType != "file" || firstDiagnostic.LastFailure.FailureCount != 1 || firstDiagnostic.LastFailure.OccurredAt.IsZero() {
+		t.Fatalf("diagnostic did not retain the bounded failed-request summary: %#v", firstDiagnostic)
 	}
 	for _, secret := range []string{"private-password", "secret.example", "token=private", "video/owner"} {
 		if strings.Contains(diag.Body.String(), secret) {
@@ -1496,8 +1544,12 @@ func TestPlaybackDiagnosticIsPrivateAndClearedByRootRetry(t *testing.T) {
 	if retried := request("owner"); retried.Code != http.StatusOK {
 		t.Fatalf("simulated retry failed: %d %s", retried.Code, retried.Body.String())
 	}
-	if got := getDiagnostic("owner").Body.String(); got != `{"cause":"none"}`+"\n" {
-		t.Fatalf("root retry retained stale diagnostic: %s", got)
+	var afterRetry PlaybackDiagnostic
+	if got := getDiagnostic("owner"); got.Code != http.StatusOK || json.Unmarshal(got.Body.Bytes(), &afterRetry) != nil {
+		t.Fatalf("could not read diagnostic after root retry: %d %s", got.Code, got.Body.String())
+	}
+	if afterRetry.Cause != diagnosticNone || afterRetry.LastFailure == nil || afterRetry.LastFailure.Cause != diagnosticUpstreamStatus || afterRetry.LastFailure.UpstreamStatus != http.StatusNotFound || afterRetry.LastFailure.ResourceType != "file" || afterRetry.LastFailure.FailureCount != 1 {
+		t.Fatalf("successful root retry cleared current status or lost previous failure: %#v", afterRetry)
 	}
 	p.ExpiresAt = time.Now().Add(-time.Second)
 	if expired := getDiagnostic("owner"); expired.Code != http.StatusNotFound {

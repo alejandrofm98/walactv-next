@@ -12,7 +12,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -21,24 +23,74 @@ import (
 )
 
 type Config struct {
-	DB                    *pgxpool.Pool
-	Origin                string
-	SessionSecret         []byte
-	IdentityKey           []byte
-	EncryptionKey         []byte
-	AllowedHosts          []string
-	HTTPClient            *http.Client // supplied only by deterministic tests
-	TMDBToken             string
-	VODTranscodingEnabled bool
-	VODTempDir            string // Internal override used by isolated tests; production defaults to the API-owned tmpfs.
+	DB                       *pgxpool.Pool
+	Origin                   string
+	SessionSecret            []byte
+	IdentityKey              []byte
+	EncryptionKey            []byte
+	AllowedHosts             []string
+	ProviderURL              string
+	HTTPClient               *http.Client // supplied only by deterministic tests
+	TMDBToken                string
+	TraktClientID            string
+	TraktEncryptionKey       []byte
+	VODTranscodingEnabled    bool
+	VODTempDir               string // Internal override used by isolated tests; production defaults to the API-owned tmpfs.
+	DisableBackgroundWorkers bool   // Internal override for tests that exercise handlers without scheduler side effects.
 }
 
 type API struct {
-	cfg       Config
-	mux       *http.ServeMux
-	private   *privateState
-	metadata  *metadataService
-	discovery *cinemetaService
+	cfg              Config
+	mux              *http.ServeMux
+	private          *privateState
+	loginAttempts    loginAttemptLimiter
+	metadata         *metadataService
+	discovery        *cinemetaService
+	versions         *iptvVersionsService
+	identityMu       sync.Mutex
+	identityCancel   map[string]identityWorker
+	identitySessions map[string]identityConsentSession
+	identitySlots    chan struct{}
+	traktClient      *http.Client
+	traktUserLocks   sync.Map
+	traktRateMu      sync.Mutex
+	traktRateNext    map[string]time.Time
+	traktHealth      *traktHealthCache
+	automaticCancel  context.CancelFunc
+	automaticKeysMu  sync.Mutex
+	automaticKeys    map[string]*automaticIdentityKey
+	automaticWorkMu  sync.Mutex
+	automaticWork    map[string]map[string]context.CancelFunc
+	backgroundMu     sync.Mutex
+	backgroundClosed bool
+	backgroundWG     sync.WaitGroup
+}
+
+const (
+	sessionIdleDuration     = 30 * time.Minute
+	sessionAbsoluteDuration = 12 * time.Hour
+)
+
+const apiContractVersion = 1
+
+var apiContractCapabilities = []string{
+	"admin-users",
+	"cinemeta-discovery",
+	"library-item-state",
+	"live-channel-navigation",
+	"live-playback-diagnostics",
+	"series-follows",
+	"unified-vod-catalog",
+}
+
+type identityWorker struct {
+	runID  string
+	cancel context.CancelFunc
+}
+
+type identityConsentSession struct {
+	runID     string
+	tokenHash []byte
 }
 
 type user struct {
@@ -60,20 +112,115 @@ type contextKey string
 const sessionKey contextKey = "session"
 
 func New(cfg Config) *API {
-	a := &API{cfg: cfg, mux: http.NewServeMux(), private: newPrivateState(cfg)}
+	a := &API{cfg: cfg, mux: new(http.ServeMux), private: newPrivateState(cfg), identityCancel: map[string]identityWorker{}, identitySessions: map[string]identityConsentSession{}, identitySlots: make(chan struct{}, 1), traktRateNext: map[string]time.Time{}}
+	// Persisted jobs are never restarted on API startup. Mark interrupted work
+	// paused so the UI reflects reality; a later explicit POST resumes it.
+	if cfg.DB != nil && !cfg.DisableBackgroundWorkers {
+		_, _ = cfg.DB.Exec(context.Background(), `UPDATE source_identity_jobs SET state='paused',reason='server_restarted',updated_at=now() WHERE state IN ('queued','running')`)
+		_, _ = cfg.DB.Exec(context.Background(), `UPDATE tmdb_episode_resolutions SET state='paused',updated_at=now() WHERE state='pending' AND automatic_content_fingerprint=''`)
+		// API_REPLICAS=1: leases belong to the previous process and are safe
+		// to release immediately after a restart.
+		_, _ = cfg.DB.Exec(context.Background(), `UPDATE source_automatic_identity_queue SET state='pending',lease_token=NULL,lease_expires_at=NULL,next_attempt_at=LEAST(next_attempt_at,now()) WHERE state='running'`)
+		_, _ = cfg.DB.Exec(context.Background(), `UPDATE source_automatic_identity_queue SET episode_scan_token=NULL,episode_scan_expires_at=NULL,episode_scan_next_at=LEAST(episode_scan_next_at,now()) WHERE episode_scan_token IS NOT NULL`)
+		_, _ = cfg.DB.Exec(context.Background(), `UPDATE tmdb_episode_resolutions SET automatic_lease_token=NULL,automatic_lease_expires_at=NULL,automatic_next_attempt_at=LEAST(automatic_next_attempt_at,now()) WHERE automatic_lease_token IS NOT NULL`)
+	}
 	a.metadata = newMetadataService(cfg)
+	a.traktClient = cfg.HTTPClient
+	a.traktHealth = newTraktHealthCache()
+	if a.traktClient == nil {
+		a.traktClient = &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	}
+	a.metadata.identityResolved = a.activatePendingEpisodeQueuesForIdentity
 	a.discovery = newCinemetaService(cfg)
+	a.versions = newIPTVVersionsService()
 	a.routes()
+	if cfg.DB != nil && !cfg.DisableBackgroundWorkers {
+		ctx, cancel := context.WithCancel(context.Background())
+		a.automaticCancel = cancel
+		a.startBackground(func() { a.runAutomaticScheduler(ctx) })
+		a.startBackground(func() { a.runTraktOutbox(ctx) })
+		a.startBackground(func() { a.runTraktLibraryOutbox(ctx) })
+		a.startBackground(func() { a.runAutomaticSeriesScanner(ctx) })
+		for i := 0; i < 4; i++ {
+			a.startBackground(func() { a.runAutomaticMetadataWorker(ctx) })
+		}
+		for i := 0; i < 8; i++ {
+			kind := "movie"
+			if i%2 == 1 {
+				kind = "series"
+			}
+			a.startBackground(func() { a.runAutomaticIdentityWorker(ctx, kind) })
+			a.startBackground(func() { a.runAutomaticEpisodeWorker(ctx) })
+		}
+	}
 	return a
+}
+
+// startBackground tracks long-running background work so Shutdown can reject
+// new work and wait boundedly for goroutines to finish. Timer/ticker cleanup
+// remains the responsibility of each worker.
+func (a *API) startBackground(fn func()) bool {
+	a.backgroundMu.Lock()
+	if a.backgroundClosed {
+		a.backgroundMu.Unlock()
+		return false
+	}
+	a.backgroundWG.Add(1)
+	a.backgroundMu.Unlock()
+	go func() {
+		defer a.backgroundWG.Done()
+		fn()
+	}()
+	return true
+}
+
+func (a *API) closeBackground() {
+	a.backgroundMu.Lock()
+	a.backgroundClosed = true
+	a.backgroundMu.Unlock()
+}
+
+func (a *API) waitBackground(ctx context.Context) error {
+	done := make(chan struct{})
+	go func() {
+		a.backgroundWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (a *API) Handler() http.Handler { return a.mux }
 
 // Shutdown revokes in-memory media work before the HTTP server stops accepting
-// requests, then waits for each playback's upstream and FFmpeg process to end.
+// requests, causes background workers to stop, and waits boundedly by ctx.
 func (a *API) Shutdown(ctx context.Context) error {
+	a.closeBackground()
+	if a.metadata != nil {
+		a.metadata.close()
+	}
+	if a.automaticCancel != nil {
+		a.automaticCancel()
+	}
+	a.identityMu.Lock()
+	for _, worker := range a.identityCancel {
+		worker.cancel()
+	}
+	a.identityCancel = map[string]identityWorker{}
+	a.identitySessions = map[string]identityConsentSession{}
+	a.identityMu.Unlock()
+	a.versions.invalidateAll()
 	a.private.mu.Lock()
 	a.private.shuttingDown = true
+	jobs := make([]<-chan struct{}, 0, len(a.private.catalogSync))
+	for _, job := range a.private.catalogSync {
+		job.cancel()
+		jobs = append(jobs, job.done)
+	}
 	done := make([]<-chan struct{}, 0, len(a.private.playbacks))
 	for id, p := range a.private.playbacks {
 		a.private.releasePlaybackLocked(id)
@@ -82,7 +229,21 @@ func (a *API) Shutdown(ctx context.Context) error {
 		}
 	}
 	a.private.mu.Unlock()
-	for _, ch := range done {
+	if err := a.private.stopJanitor(ctx); err != nil {
+		return err
+	}
+	if err := a.waitBackground(ctx); err != nil {
+		return err
+	}
+	if a.metadata != nil {
+		if err := a.metadata.wait(ctx); err != nil {
+			return err
+		}
+	}
+	for _, ch := range append(done, jobs...) {
+		if ch == nil {
+			continue
+		}
 		select {
 		case <-ch:
 		case <-ctx.Done():
@@ -93,11 +254,12 @@ func (a *API) Shutdown(ctx context.Context) error {
 }
 
 func (a *API) routes() {
+	a.mux.HandleFunc("GET /api/v1/version", a.version)
 	a.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := requestContext(r, 2*time.Second)
 		defer cancel()
 		if err := a.cfg.DB.Ping(ctx); err != nil {
-			writeError(w, http.StatusServiceUnavailable, "UNHEALTHY", "Service unavailable")
+			writeError(w, http.StatusServiceUnavailable, "UNHEALTHY", "Servicio no disponible.")
 			return
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -107,7 +269,7 @@ func (a *API) routes() {
 		ctx, cancel := requestContext(r, 2*time.Second)
 		defer cancel()
 		if err := a.cfg.DB.Ping(ctx); err != nil {
-			writeError(w, http.StatusServiceUnavailable, "UNHEALTHY", "Service unavailable")
+			writeError(w, http.StatusServiceUnavailable, "UNHEALTHY", "Servicio no disponible.")
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -115,13 +277,28 @@ func (a *API) routes() {
 	a.mux.HandleFunc("POST /api/v1/auth/login", a.login)
 	a.mux.Handle("GET /api/v1/auth/me", a.auth(http.HandlerFunc(a.me)))
 	a.mux.Handle("POST /api/v1/auth/logout", a.auth(a.csrf(http.HandlerFunc(a.logout))))
+	a.mux.Handle("GET /api/v1/account/preferences", a.auth(http.HandlerFunc(a.getAccountPreferences)))
+	a.mux.Handle("PUT /api/v1/account/preferences", a.auth(a.csrf(http.HandlerFunc(a.putAccountPreferences))))
+	a.mux.Handle("GET /api/v1/admin/users", a.auth(http.HandlerFunc(a.listAdminUsers)))
+	a.mux.Handle("PUT /api/v1/admin/users/{userId}/password", a.auth(a.csrf(http.HandlerFunc(a.resetAdminUserPassword))))
 	a.mux.Handle("GET /api/v1/favorites", a.auth(http.HandlerFunc(a.listFavorites)))
 	a.mux.Handle("POST /api/v1/favorites", a.auth(a.csrf(http.HandlerFunc(a.createFavorite))))
 	a.mux.Handle("DELETE /api/v1/favorites/{id}", a.auth(a.csrf(http.HandlerFunc(a.deleteFavorite))))
+	a.mux.Handle("GET /api/v1/series-follows", a.auth(http.HandlerFunc(a.listSeriesFollows)))
+	a.mux.Handle("POST /api/v1/series-follows", a.auth(a.csrf(http.HandlerFunc(a.createSeriesFollow))))
+	a.mux.Handle("DELETE /api/v1/series-follows/{id}", a.auth(a.csrf(http.HandlerFunc(a.deleteSeriesFollow))))
 	a.mux.Handle("GET /api/v1/progress", a.auth(http.HandlerFunc(a.listProgress)))
 	a.mux.Handle("PUT /api/v1/progress", a.auth(a.csrf(http.HandlerFunc(a.putProgress))))
+	a.mux.Handle("PUT /api/v1/library/items/{contentKey}/state", a.auth(a.csrf(http.HandlerFunc(a.putLibraryItemState))))
+	a.mux.Handle("GET /api/v1/library/items/{contentKey}/state", a.auth(http.HandlerFunc(a.getLibraryItemState)))
+	a.mux.Handle("GET /api/v1/integrations/trakt", a.auth(http.HandlerFunc(a.traktStatus)))
+	a.mux.Handle("POST /api/v1/integrations/trakt/device", a.auth(a.csrf(http.HandlerFunc(a.startTraktDeviceAuthorization))))
+	a.mux.Handle("POST /api/v1/integrations/trakt/device/poll", a.auth(a.csrf(http.HandlerFunc(a.pollTraktDeviceAuthorization))))
+	a.mux.Handle("DELETE /api/v1/integrations/trakt/device", a.auth(a.csrf(http.HandlerFunc(a.cancelTraktDeviceAuthorization))))
+	a.mux.Handle("DELETE /api/v1/integrations/trakt", a.auth(a.csrf(http.HandlerFunc(a.disconnectTrakt))))
 	a.mux.Handle("GET /api/v1/sources", a.auth(http.HandlerFunc(a.listSources)))
 	a.mux.Handle("POST /api/v1/sources", a.auth(a.csrf(http.HandlerFunc(a.createSource))))
+	a.mux.Handle("PUT /api/v1/sources/{id}/credentials", a.auth(a.csrf(http.HandlerFunc(a.updateSourceCredentials))))
 	a.mux.Handle("DELETE /api/v1/sources/{id}", a.auth(a.csrf(http.HandlerFunc(a.deleteSource))))
 	a.mux.Handle("GET /api/v1/sources/{id}/categories", a.auth(http.HandlerFunc(a.getCategories)))
 	a.mux.Handle("GET /api/v1/sources/{id}/languages", a.auth(http.HandlerFunc(a.getLanguages)))
@@ -134,13 +311,21 @@ func (a *API) routes() {
 	a.mux.Handle("GET /api/v1/sources/{id}/images/{kind}/{itemId}", a.auth(http.HandlerFunc(a.getCatalogImage)))
 	a.mux.Handle("GET /api/v1/sources/{id}/items", a.auth(http.HandlerFunc(a.getItems)))
 	a.mux.Handle("GET /api/v1/sources/{id}/items/{kind}/{itemId}", a.auth(http.HandlerFunc(a.getCatalogItem)))
+	a.mux.Handle("GET /api/v1/sources/{id}/live/{itemId}/guide", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "private, no-store")
+		a.auth(http.HandlerFunc(a.getLiveGuide)).ServeHTTP(w, r)
+	}))
+	a.mux.Handle("GET /api/v1/sources/{id}/live/{itemId}/neighbors", a.auth(http.HandlerFunc(a.getLiveChannelNavigation)))
+	a.mux.Handle("GET /api/v1/sources/{id}/items/{kind}/{itemId}/versions", a.auth(http.HandlerFunc(a.getItemVersions)))
 	a.mux.Handle("GET /api/v1/sources/{id}/series/{seriesId}/episodes", a.auth(http.HandlerFunc(a.getEpisodes)))
+	a.mux.Handle("GET /api/v1/sources/{id}/series/{seriesId}/continuation", a.auth(http.HandlerFunc(a.getSeriesContinuation)))
 	a.mux.Handle("GET /api/v1/sources/{id}/items/{kind}/{itemId}/metadata", a.auth(http.HandlerFunc(a.getOnDemandMetadata)))
+	a.mux.Handle("GET /api/v1/sources/{id}/items/{kind}/{itemId}/metadata/recommendation", a.auth(http.HandlerFunc(a.getOnDemandRecommendationMetadata)))
 	a.mux.Handle("GET /api/v1/sources/{id}/items/series/{itemId}/seasons/{season}/metadata", a.auth(http.HandlerFunc(a.getOnDemandSeasonMetadata)))
-	a.mux.Handle("GET /api/v1/acestream/channels", a.auth(http.HandlerFunc(a.acestreamChannels)))
 	a.mux.Handle("POST /api/v1/playbacks", a.auth(a.csrf(http.HandlerFunc(a.createPlayback))))
 	a.mux.Handle("GET /api/v1/playbacks/{id}/diagnostic", a.auth(http.HandlerFunc(a.playbackDiagnostic)))
 	a.mux.Handle("POST /api/v1/playbacks/{id}/heartbeat", a.auth(a.csrf(http.HandlerFunc(a.heartbeatPlayback))))
+	a.mux.Handle("POST /api/v1/playbacks/{id}/scrobble", a.auth(a.csrf(http.HandlerFunc(a.traktScrobble))))
 	a.mux.Handle("DELETE /api/v1/playbacks/{id}", a.auth(a.csrf(http.HandlerFunc(a.deletePlayback))))
 	a.mux.Handle("POST /api/v1/playbacks/{id}/transcode", a.auth(a.csrf(http.HandlerFunc(a.startVODTranscode))))
 	a.mux.Handle("POST /api/v1/playbacks/{id}/tracks", a.auth(a.csrf(http.HandlerFunc(a.inspectVODTracks))))
@@ -151,9 +336,17 @@ func (a *API) routes() {
 	a.mux.Handle("HEAD /api/v1/media/{playback}/{asset}", a.auth(http.HandlerFunc(a.proxyMedia)))
 }
 
+func (a *API) version(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"contractVersion": apiContractVersion,
+		"capabilities":    append([]string(nil), apiContractCapabilities...),
+	})
+}
+
 func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	if !a.validOrigin(r) {
-		writeError(w, http.StatusForbidden, "ORIGIN", "Request origin is not allowed")
+		writeError(w, http.StatusForbidden, "ORIGIN", "El origen de la solicitud no está permitido.")
 		return
 	}
 	var input struct {
@@ -161,7 +354,16 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		Password string `json:"password"`
 	}
 	if err := decodeJSON(w, r, &input); err != nil || strings.TrimSpace(input.Username) == "" || input.Password == "" {
-		writeError(w, http.StatusBadRequest, "INVALID_INPUT", "Invalid login request")
+		writeError(w, http.StatusBadRequest, "INVALID_INPUT", "Solicitud de inicio de sesión no válida.")
+		return
+	}
+	input.Username = strings.TrimSpace(input.Username)
+	limitKey := a.loginAttempts.key(a.cfg.SessionSecret, loginClientID(r), input.Username)
+	if retryAfter, limited := a.loginAttempts.begin(limitKey, time.Now()); limited {
+		seconds := max(1, int((retryAfter+time.Second-1)/time.Second))
+		w.Header().Set("Retry-After", strconv.Itoa(seconds))
+		w.Header().Set("Cache-Control", "no-store")
+		writeError(w, http.StatusTooManyRequests, "LOGIN_RATE_LIMITED", "Demasiados intentos. Espera antes de volver a intentarlo.")
 		return
 	}
 	ctx, cancel := requestContext(r, 5*time.Second)
@@ -170,26 +372,35 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	var passwordHash string
 	err := a.cfg.DB.QueryRow(ctx, "SELECT id,username,role,password_hash FROM users WHERE username=$1", input.Username).Scan(&u.ID, &u.Username, &u.Role, &passwordHash)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		writeError(w, http.StatusServiceUnavailable, "UNAVAILABLE", "Service unavailable")
+		writeError(w, http.StatusServiceUnavailable, "UNAVAILABLE", "Servicio no disponible.")
 		return
 	}
-	if errors.Is(err, pgx.ErrNoRows) || bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(input.Password)) != nil {
-		writeError(w, http.StatusUnauthorized, "INVALID_CREDENTIALS", "Username or password is incorrect")
+	passwordMatches := false
+	if errors.Is(err, pgx.ErrNoRows) {
+		_ = bcrypt.CompareHashAndPassword(dummyLoginPasswordHash, []byte(input.Password))
+	} else if cost, costErr := bcrypt.Cost([]byte(passwordHash)); costErr != nil || cost < bcrypt.MinCost || cost > bcrypt.MaxCost {
+		_ = bcrypt.CompareHashAndPassword(dummyLoginPasswordHash, []byte(input.Password))
+	} else {
+		passwordMatches = bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(input.Password)) == nil
+	}
+	if errors.Is(err, pgx.ErrNoRows) || !passwordMatches {
+		writeError(w, http.StatusUnauthorized, "INVALID_CREDENTIALS", "Usuario o contraseña incorrectos.")
 		return
 	}
 	token, err := randomToken(32)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "INTERNAL", "Could not create session")
+		writeError(w, http.StatusInternalServerError, "INTERNAL", "No se pudo crear la sesión.")
 		return
 	}
 	csrf := csrfToken(a.cfg.SessionSecret, token)
 	now := time.Now().UTC()
 	if _, err := a.cfg.DB.Exec(ctx, `INSERT INTO sessions(token_hash,user_id,idle_expires_at,absolute_expires_at)
-		VALUES($1,$2,$3,$4)`, hashToken(token), u.ID, now.Add(30*time.Minute), now.Add(12*time.Hour)); err != nil {
-		writeError(w, http.StatusInternalServerError, "INTERNAL", "Could not create session")
+		VALUES($1,$2,$3,$4)`, hashToken(token), u.ID, now.Add(sessionIdleDuration), now.Add(sessionAbsoluteDuration)); err != nil {
+		writeError(w, http.StatusInternalServerError, "INTERNAL", "No se pudo crear la sesión")
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: "walactv_session", Value: token, Path: "/", HttpOnly: true, Secure: strings.HasPrefix(a.cfg.Origin, "https://"), SameSite: http.SameSiteStrictMode, Expires: now.Add(12 * time.Hour)})
+	http.SetCookie(w, &http.Cookie{Name: "walactv_session", Value: token, Path: "/", HttpOnly: true, Secure: strings.HasPrefix(a.cfg.Origin, "https://"), SameSite: http.SameSiteStrictMode, Expires: now.Add(sessionAbsoluteDuration)})
+	a.loginAttempts.clear(limitKey)
 	writeJSON(w, http.StatusOK, map[string]any{"user": u, "csrfToken": csrf})
 }
 
@@ -203,15 +414,31 @@ func (a *API) logout(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := requestContext(r, 5*time.Second)
 	defer cancel()
 	if _, err := a.cfg.DB.Exec(ctx, "DELETE FROM sessions WHERE token_hash=$1", hashToken(s.Token)); err != nil {
-		writeError(w, http.StatusServiceUnavailable, "UNAVAILABLE", "Could not end session")
+		writeError(w, http.StatusServiceUnavailable, "UNAVAILABLE", "No se pudo cerrar la sesión.")
 		return
 	}
+	_, _ = a.cfg.DB.Exec(ctx, `UPDATE source_identity_jobs SET state='paused',reason='session_ended',updated_at=now() WHERE user_id=$1 AND state IN ('queued','running')`, s.User.ID)
 	a.private.storeMu.Lock()
 	defer a.private.storeMu.Unlock()
+	a.private.guide.purgeSession(hex.EncodeToString(hashToken(s.Token)))
 	a.private.mu.Lock()
 	a.private.generation[s.User.ID]++
 	for id, src := range a.private.sources {
 		if src.UserID == s.User.ID {
+			a.identityMu.Lock()
+			for key, worker := range a.identityCancel {
+				if strings.HasPrefix(key, id+"/") || strings.HasPrefix(key, "episode/"+id+"/") {
+					worker.cancel()
+					delete(a.identityCancel, key)
+					delete(a.identitySessions, key)
+				}
+			}
+			for key := range a.identitySessions {
+				if strings.HasPrefix(key, id+"/") {
+					delete(a.identitySessions, key)
+				}
+			}
+			a.identityMu.Unlock()
 			a.private.dropPlaybackForSourceLocked(id)
 			delete(a.private.sources, id)
 			a.private.evictSourceSessionLocked(id)
@@ -219,6 +446,7 @@ func (a *API) logout(w http.ResponseWriter, r *http.Request) {
 	}
 	a.private.mu.Unlock()
 	a.discovery.invalidateUser(s.User.ID)
+	a.versions.invalidateUser(s.User.ID)
 	http.SetCookie(w, &http.Cookie{Name: "walactv_session", Value: "", Path: "/", HttpOnly: true, Secure: strings.HasPrefix(a.cfg.Origin, "https://"), SameSite: http.SameSiteStrictMode, MaxAge: -1})
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -227,7 +455,7 @@ func (a *API) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cookie, err := r.Cookie("walactv_session")
 		if err != nil || cookie.Value == "" {
-			writeError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Authentication required")
+			writeError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Se requiere iniciar sesión.")
 			return
 		}
 		ctx, cancel := requestContext(r, 5*time.Second)
@@ -237,29 +465,44 @@ func (a *API) auth(next http.Handler) http.Handler {
 		err = a.cfg.DB.QueryRow(ctx, `SELECT u.id,u.username,u.role,s.idle_expires_at,s.absolute_expires_at
 			FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1`, hashToken(cookie.Value)).Scan(&s.User.ID, &s.User.Username, &s.User.Role, &expires, &absolute)
 		now := time.Now().UTC()
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			writeError(w, http.StatusServiceUnavailable, "UNAVAILABLE", "Service unavailable")
+		if errors.Is(err, pgx.ErrNoRows) {
+			a.private.guide.purgeSession(hex.EncodeToString(hashToken(cookie.Value)))
+			http.SetCookie(w, &http.Cookie{Name: "walactv_session", Value: "", Path: "/", HttpOnly: true, Secure: strings.HasPrefix(a.cfg.Origin, "https://"), SameSite: http.SameSiteStrictMode, MaxAge: -1})
+			writeError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Se requiere iniciar sesión.")
 			return
 		}
-		if errors.Is(err, pgx.ErrNoRows) || now.After(expires) || now.After(absolute) {
-			_, _ = a.cfg.DB.Exec(ctx, "DELETE FROM sessions WHERE token_hash=$1", hashToken(cookie.Value))
-			http.SetCookie(w, &http.Cookie{Name: "walactv_session", Value: "", Path: "/", HttpOnly: true, Secure: strings.HasPrefix(a.cfg.Origin, "https://"), SameSite: http.SameSiteStrictMode, MaxAge: -1})
-			writeError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Authentication required")
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, "UNAVAILABLE", "Servicio no disponible.")
 			return
+		}
+		if now.After(expires) || now.After(absolute) {
+			_, _ = a.cfg.DB.Exec(ctx, "DELETE FROM sessions WHERE token_hash=$1", hashToken(cookie.Value))
+			a.private.guide.purgeSession(hex.EncodeToString(hashToken(cookie.Value)))
+			http.SetCookie(w, &http.Cookie{Name: "walactv_session", Value: "", Path: "/", HttpOnly: true, Secure: strings.HasPrefix(a.cfg.Origin, "https://"), SameSite: http.SameSiteStrictMode, MaxAge: -1})
+			writeError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Se requiere iniciar sesión.")
+			return
+		}
+		// Refresh the sliding inactivity deadline on every authenticated request.
+		// The absolute session cap still bounds the total lifetime.
+		newExpiry := minTime(now.Add(sessionIdleDuration), absolute)
+		// The absolute cap can keep the idle deadline unchanged during the
+		// final minutes of a session; avoid rewriting the same value.
+		if newExpiry.After(expires) {
+			tag, updateErr := a.cfg.DB.Exec(ctx, `UPDATE sessions SET idle_expires_at=$2 WHERE token_hash=$1 AND idle_expires_at>now() AND absolute_expires_at>now()`, hashToken(cookie.Value), newExpiry)
+			if updateErr != nil {
+				writeError(w, http.StatusServiceUnavailable, "UNAVAILABLE", "Servicio no disponible.")
+				return
+			}
+			if tag.RowsAffected() != 1 {
+				a.private.guide.purgeSession(hex.EncodeToString(hashToken(cookie.Value)))
+				http.SetCookie(w, &http.Cookie{Name: "walactv_session", Value: "", Path: "/", HttpOnly: true, Secure: strings.HasPrefix(a.cfg.Origin, "https://"), SameSite: http.SameSiteStrictMode, MaxAge: -1})
+				writeError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Se requiere iniciar sesión.")
+				return
+			}
 		}
 		a.private.mu.Lock()
 		s.Generation = a.private.generation[s.User.ID]
 		a.private.mu.Unlock()
-		tag, err := a.cfg.DB.Exec(ctx, `UPDATE sessions SET idle_expires_at=$2 WHERE token_hash=$1 AND idle_expires_at>now() AND absolute_expires_at>now()`, hashToken(cookie.Value), minTime(now.Add(30*time.Minute), absolute))
-		if err != nil {
-			writeError(w, http.StatusServiceUnavailable, "UNAVAILABLE", "Service unavailable")
-			return
-		}
-		if tag.RowsAffected() != 1 {
-			http.SetCookie(w, &http.Cookie{Name: "walactv_session", Value: "", Path: "/", HttpOnly: true, Secure: strings.HasPrefix(a.cfg.Origin, "https://"), SameSite: http.SameSiteStrictMode, MaxAge: -1})
-			writeError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Authentication required")
-			return
-		}
 		s.CSRF = csrfToken(a.cfg.SessionSecret, cookie.Value)
 		s.Token = cookie.Value
 		s.Absolute = absolute
@@ -271,13 +514,13 @@ func (a *API) auth(next http.Handler) http.Handler {
 func (a *API) csrf(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !a.validOrigin(r) {
-			writeError(w, http.StatusForbidden, "ORIGIN", "Request origin is not allowed")
+			writeError(w, http.StatusForbidden, "ORIGIN", "El origen de la solicitud no está permitido.")
 			return
 		}
 		s := requestSession(r)
 		got := r.Header.Get("X-CSRF-Token")
 		if got == "" || subtle.ConstantTimeCompare([]byte(got), []byte(s.CSRF)) != 1 {
-			writeError(w, http.StatusForbidden, "CSRF", "CSRF token is invalid")
+			writeError(w, http.StatusForbidden, "CSRF", "El token CSRF no es válido.")
 			return
 		}
 		next.ServeHTTP(w, r)

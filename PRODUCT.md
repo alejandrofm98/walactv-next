@@ -18,7 +18,7 @@ La dirección elegida por el usuario es cine en casa e inmersiva. La interfaz de
 
 ## Anti-references
 
-Mantener la identidad y el catálogo de WalacTV, sin reutilizar marcas, recursos gráficos o convenciones reconocibles de Nuvio o Stremio. En el reproductor de películas y episodios se pueden tomar como referencia sus affordances y composición inmersiva; el directo debe sentirse como una televisión IPTV. La dirección propia será cálida, editorial y centrada en la lista del usuario, con navegación y reproducción claras. Tampoco convertirla en un panel técnico ni añadir adornos que quiten espacio a carteles, canales, filtros o reproducción.
+Mantener la identidad, el logotipo y el catálogo propios de WalacTV, sin copiar marcas, recursos gráficos, iconografía, nombres ni motivos reconocibles de Nuvio o Stremio. El usuario pidió expresamente una experiencia más elegante y cómoda con jerarquía de streaming art-led inspirada en Nuvio para películas y series (portada con arte, estanterías, ficha con selector de idioma/versión y reproductor inmersivo) y una composición de televisor IPTV para canales en directo. La dirección propia será cálida, cinematográfica y centrada en el contenido del usuario, con navegación y reproducción claras. No convertirla en un panel técnico ni añadir adornos que quiten espacio a carteles, canales, filtros o reproducción.
 
 ## Design Principles
 

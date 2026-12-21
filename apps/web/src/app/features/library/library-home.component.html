@@ -1,0 +1,207 @@
+          <section class="content-page home-page" [attr.aria-busy]="host.homeLoading()">
+            <header class="home-heading">
+              <div><p class="home-kicker">{{ host.homeText('catalog') }}</p><h1>{{ host.homeText('home') }}</h1></div>
+              <nav class="home-shortcuts" [attr.aria-label]="host.homeText('exploreCatalog')">
+                <button class="home-shortcut" (click)="host.selectSection('movie')"><svg aria-hidden="true"><use href="/icons.svg#movie"/></svg>{{ host.homeText('movies') }}</button>
+                <button class="home-shortcut" (click)="host.selectSection('series')"><svg aria-hidden="true"><use href="/icons.svg#series"/></svg>{{ host.homeText('series') }}</button>
+              </nav>
+            </header>
+
+            @if (host.homeFeatured(); as featured) {
+              <section class="home-featured" aria-labelledby="home-feature-title" [class.home-featured-backdrop-failed]="host.homeFeaturedBackdropFailed()" [class.home-featured-poster-mode]="(!host.homeFeaturedMetadata()?.backdropUrl || host.homeFeaturedBackdropFailed()) && host.hasFeaturedPoster(featured)">
+                @if (host.homeFeaturedMetadata()?.backdropUrl && !host.homeFeaturedBackdropFailed()) {
+                  <img class="home-featured-backdrop" [src]="host.homeFeaturedMetadata()?.backdropUrl" alt="" aria-hidden="true" loading="eager" (error)="host.markHomeBackdropFailed()">
+                }
+                @if (!host.homeFeaturedMetadata()?.backdropUrl || host.homeFeaturedBackdropFailed()) {
+                  @if (host.hasFeaturedPoster(featured)) {
+                    <img class="home-featured-poster-blur" [src]="featured.imageUrl || host.homeFeaturedMetadata()?.posterUrl || featured.fallbackImageUrl" alt="" aria-hidden="true" loading="eager" (error)="host.hideBrokenImage($event)">
+                    <div class="home-featured-poster" aria-hidden="true"><img [src]="featured.imageUrl || host.homeFeaturedMetadata()?.posterUrl || featured.fallbackImageUrl" alt="" loading="eager" (error)="host.showPosterFallback($event, featured.fallbackImageUrl)"></div>
+                  }
+                }
+                <div class="home-featured-content">
+                  <div class="home-featured-heading">
+                    <p class="home-featured-label"><span aria-hidden="true"></span> {{ host.homeText('availableInIptv') }}</p>
+                    <h2 id="home-feature-title">{{ host.homeFeaturedMetadata()?.title || host.displayTitle(featured.title, featured.kind) }}</h2>
+                  </div>
+                  @if (host.homeFeaturedMetadata()?.overview) { <p class="home-featured-overview">{{ host.homeFeaturedMetadata()?.overview }}</p> }
+                  <ul class="home-featured-meta" [attr.aria-label]="host.homeText('titleInformation')">
+                    <li>{{ featured.kind === 'movie' ? host.homeText('movie') : host.homeText('seriesSingular') }}</li>
+                    @if (host.homeFeaturedMetadata()?.year) { <li>{{ host.homeFeaturedMetadata()?.year }}</li> }
+                    @if (host.homeFeaturedMetadata()?.rating) { <li><svg class="meta-star" aria-hidden="true"><use href="/icons.svg#star"/></svg>{{ host.homeFeaturedMetadata()?.rating }}</li> }
+                  </ul>
+                  <div class="home-featured-actions">
+                    <a class="home-featured-primary" [routerLink]="host.itemUrl(featured)" [state]="host.contentNavigationState(featured.kind + ':' + featured.id)" [attr.data-content-key]="featured.kind + ':' + featured.id" (click)="host.rememberCatalogContext($event, featured.kind + ':' + featured.id)"><svg aria-hidden="true"><use href="/icons.svg#play"/></svg>{{ host.homeText('viewOptions') }}</a>
+                    <button class="home-featured-secondary" (click)="host.selectSection(featured.kind)">{{ host.homeText('explore') }} {{ featured.kind === 'movie' ? host.homeText('moviesLower') : host.homeText('seriesLower') }}</button>
+                  </div>
+                </div>
+              </section>
+            }
+
+            @if (host.progressError()) {
+              <div class="home-feedback home-feedback-warning" role="alert"><span>{{ host.progressIntegrationMessage() }}</span><button type="button" (click)="host.retryProgress()">{{ host.homeText('retryProgress') }}</button></div>
+            }
+            @if (!host.progressError() && host.progressPreference() === 'trakt' && host.progressIntegrationMessage()) { <p class="progress-integration-note" role="status">{{ host.progressIntegrationMessage() }} <button type="button" class="text-action" (click)="host.retryProgress()">{{ host.homeText('retryProgress') }}</button></p> }
+
+            @if (host.progressLoading() && !host.progress().length) {
+              <section class="continue-row home-continue home-progress-loading" aria-busy="true" aria-label="Cargando progreso">
+                <div class="home-section-heading"><div><p class="home-section-kicker">{{ host.homeText('resumePlayback') }}</p><h2>{{ host.homeText('continueWatching') }}</h2></div></div>
+                <div class="home-progress-skeleton-row" aria-hidden="true"><span></span><span></span><span></span></div>
+              </section>
+            }
+            @if (host.progress().length) {
+              <section class="continue-row home-continue" aria-labelledby="home-continue-title">
+                <div class="home-section-heading"><div><p class="home-section-kicker">{{ host.progressSource() === 'trakt' ? host.homeText('traktProgress') : host.homeText('resumePlayback') }}</p><h2 id="home-continue-title">{{ host.homeText('continueWatching') }}</h2></div></div>
+                @if (host.progressActionError()) { <p class="inline-error" role="alert">{{ host.progressActionError() }}</p> }
+                @if (actionErrorKey(); as key) { @if (host.libraryActionError(key); as message) { <p class="inline-error" role="alert">{{ message }}</p> } }
+                <div class="progress-list home-progress-list" (scroll)="onProgressScroll()">
+                  @for (entry of host.progress().slice(0,8); track entry.progressId || entry.contentKey || entry.title) {
+                    <article class="home-progress-card" (contextmenu)="openContextMenu($event, entry)">
+                      <button class="progress-item home-progress-item" (click)="host.resume(entry)" [disabled]="!!host.progressOpening()" [attr.aria-busy]="host.progressOpening() === host.progressKey(entry) ? 'true' : null" [attr.data-content-key]="host.progressFocusKey(entry)" [attr.aria-label]="host.progressActionLabel(entry) + ': ' + (entry.catalogTitle || entry.title) + '. ' + host.progressDescription(entry)">
+                        <span class="home-progress-art" aria-hidden="true">
+                          @if (host.progressArtwork(entry); as image) { <img [src]="image" alt="" loading="lazy" decoding="async" (error)="host.showPosterFallback($event, host.progressArtworkFallback(entry))"> }
+                          <span class="home-progress-art-fallback"><svg><use [attr.href]="entry.kind === 'episode' ? '/icons.svg#series' : '/icons.svg#movie'"/></svg></span>
+                          <span class="home-progress-kind">{{ entry.kind === 'episode' ? host.homeText('seriesSingular') : host.homeKindName(entry.kind) }}</span>
+                          @if (entry.durationSeconds > 0 || entry.progressPercent !== undefined) { <span class="home-progress-value">{{ host.progressPercentText(entry) }}</span> }
+                          <span class="home-progress-meter"><i><span [class.has-progress]="host.progressPercent(entry) > 0" [style.width.%]="host.progressPercent(entry)"></span></i></span>
+                        </span>
+                        <span class="home-progress-copy">
+                          <small class="home-progress-context">{{ entry.kind === 'episode' ? host.progressEpisodeContext(entry) : host.progressDescription(entry) }}</small>
+                          <b [title]="host.progressHeading(entry)">{{ host.progressHeading(entry) }}</b>
+                          <span class="home-progress-action"><svg aria-hidden="true"><use [attr.href]="host.progressCanResumeExact(entry) ? '/icons.svg#play' : '/icons.svg#search'"/></svg>{{ host.progressOpening() === host.progressKey(entry) ? host.homeText('openingProgress') : host.progressActionLabel(entry) }}</span>
+                        </span>
+                      </button>
+                      <button type="button" class="home-progress-more" [attr.aria-label]="host.homeText('viewingActions') + ': ' + (entry.catalogTitle || entry.title)" aria-haspopup="dialog" [attr.aria-expanded]="isMenuOpen(entry)" (click)="openActionsMenu($event, entry)">
+                        <svg aria-hidden="true"><use href="/icons.svg#more"/></svg>
+                      </button>
+                    </article>
+                  }
+                </div>
+              </section>
+            }
+
+            @if (host.homeLoading() && !host.homeRecommendations().length) {
+              <div class="home-recommendation-loading" role="status" [attr.aria-label]="host.homeText('loadingRecommendations')">
+                <div class="home-feature-skeleton"></div>
+                <section class="home-skeleton-shelf" aria-hidden="true"><span></span><div><i></i><i></i><i></i><i></i></div></section>
+                <section class="home-skeleton-shelf" aria-hidden="true"><span></span><div><i></i><i></i><i></i><i></i></div></section>
+              </div>
+            }
+            @if (host.homeLoading() && host.homeRecommendations().length) { <p class="home-loading-note" role="status">{{ host.homeText('updatingRecommendations') }}</p> }
+            @if (host.homeLoadWarning()) {
+              <div class="home-feedback home-feedback-warning" role="status"><span>{{ host.homeText('someRecommendationsFailed') }}</span><button type="button" (click)="host.retryHome()" [disabled]="host.homeLoading()">{{ host.homeLoading() ? host.homeText('updating') : host.homeText('retry') }}</button></div>
+            }
+
+            @for (row of host.homeRecommendations(); track row.id) {
+              <section class="recommendation-shelf home-shelf" [attr.aria-label]="host.homeRecommendationTitle(row)">
+                <div class="home-section-heading">
+                  <div><p class="home-section-kicker">{{ host.homeRecommendationKicker(row) }}</p><h2>{{ host.homeRecommendationTitle(row) }}</h2></div>
+                  @if (row.id.startsWith('cinemeta-')) { <button class="home-row-link" [attr.aria-label]="host.homeText('viewCatalog') + ' ' + host.homeText(row.id === 'cinemeta-series' ? 'seriesLower' : 'moviesLower')" (click)="host.selectSection(row.id === 'cinemeta-series' ? 'series' : 'movie')">{{ host.homeText('viewCatalog') }} <svg aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg></button> }
+                </div>
+                <div class="recommendation-track home-recommendation-track" role="region" tabindex="0" [attr.aria-roledescription]="host.homeText('carousel')" [attr.aria-label]="host.homeRecommendationTitle(row) + ', ' + host.homeText('scrollForMore')">
+                  @for (item of row.items; track item.kind + ':' + item.id) {
+                    <a class="recommendation-item home-recommendation-item" [routerLink]="host.itemUrl(item)" [state]="host.contentNavigationState(item.kind + ':' + item.id)" [attr.data-content-key]="item.kind + ':' + item.id" (click)="host.rememberCatalogContext($event, item.kind + ':' + item.id)" [attr.aria-label]="host.homeRecommendationAria(item)">
+                      <span class="recommendation-image home-recommendation-image">
+                        <svg aria-hidden="true"><use [attr.href]="item.kind === 'series' ? '/icons.svg#series' : '/icons.svg#movie'"/></svg>
+                        @if (item.imageUrl) { <img [src]="item.imageUrl" alt="" loading="lazy" decoding="async" (error)="host.showPosterFallback($event, item.fallbackImageUrl)"> }
+                      </span>
+                      <strong [title]="host.displayTitle(item.title, item.kind)">{{ host.displayTitle(item.title, item.kind) }}</strong>
+                      <small class="home-recommendation-meta">
+                        <span class="home-recommendation-category" [title]="host.homeItemCategory(item)">{{ host.homeItemCategory(item) }}</span>
+                        @if (host.homeItemRating(item); as rating) { <span class="home-recommendation-rating"><svg aria-hidden="true"><use href="/icons.svg#star"/></svg>{{ rating }}</span> }
+                      </small>
+                    </a>
+                  }
+                </div>
+              </section>
+            }
+
+            @if (!host.homeLoading() && host.homeLoadError()) {
+              <section class="home-state home-state-error" role="alert"><span class="home-state-icon" aria-hidden="true"><svg><use href="/icons.svg#alert"/></svg></span><div><h2>{{ host.homeText('recommendationsUnavailable') }}</h2><div class="home-state-actions"><button class="home-featured-primary" (click)="host.retryHome()">{{ host.homeText('retry') }}</button><button class="home-featured-secondary" (click)="host.selectSection('movie')">{{ host.homeText('movies') }}</button><button class="home-featured-secondary" (click)="host.selectSection('series')">{{ host.homeText('series') }}</button></div></div></section>
+            } @else if (!host.homeLoading() && !host.homeRecommendations().length && !host.progress().length) {
+              <section class="home-state home-state-empty"><span class="home-state-icon" aria-hidden="true"><svg><use href="/icons.svg#movie"/></svg></span><div><h2>{{ host.homeText('noRecommendations') }}</h2><div class="home-state-actions"><button class="home-featured-primary" (click)="host.selectSection('movie')">{{ host.homeText('movies') }}</button><button class="home-featured-secondary" (click)="host.selectSection('series')">{{ host.homeText('series') }}</button><button class="home-featured-secondary" (click)="host.retryHome()">{{ host.homeText('tryAgain') }}</button></div></div></section>
+            } @else if (!host.homeLoading() && !host.homeRecommendations().length && host.progress().length && !host.homeLoadError()) {
+              <section class="home-state home-state-empty"><span class="home-state-icon" aria-hidden="true"><svg><use href="/icons.svg#movie"/></svg></span><div><h2>{{ host.homeText('noMoreRecommendations') }}</h2><div class="home-state-actions"><button class="home-featured-secondary" (click)="host.selectSection('movie')">{{ host.homeText('movies') }}</button><button class="home-featured-secondary" (click)="host.selectSection('series')">{{ host.homeText('series') }}</button><button class="home-featured-secondary" (click)="host.retryHome()">{{ host.homeText('retry') }}</button></div></div></section>
+            }
+          </section>
+
+          @if (menuEntry(); as entry) {
+            @if (menuMode() === 'sheet') {
+              <div class="progress-menu-backdrop" aria-hidden="true" (click)="$event.stopPropagation(); closeMenu(true)"></div>
+            }
+            <div class="progress-menu"
+                 [class.is-sheet]="menuMode() === 'sheet'"
+                 [class.is-pointer]="menuMode() === 'pointer'"
+                 [style.left.px]="menuMode() === 'pointer' ? menuPosition().x : null"
+                 [style.top.px]="menuMode() === 'pointer' ? menuPosition().y : null"
+                 role="dialog"
+                 [attr.aria-modal]="menuMode() === 'sheet' ? 'true' : null"
+                 [attr.aria-label]="host.homeText('viewingActions') + ': ' + host.progressHeading(entry)"
+                 tabindex="-1"
+                 (click)="$event.stopPropagation()"
+                 (contextmenu)="$event.preventDefault(); $event.stopPropagation()">
+              <header class="progress-menu-head">
+                <div class="progress-menu-title">
+                  <p class="progress-menu-eyebrow">{{ host.homeText('viewingActions') }}</p>
+                  <strong>{{ host.progressHeading(entry) }}</strong>
+                  @if (entry.kind === 'episode') { <small>{{ host.progressEpisodeContext(entry) }}</small> }
+                </div>
+                <button type="button" class="progress-menu-close" aria-label="Cerrar" (click)="closeMenu(true)">
+                  <svg aria-hidden="true"><use href="/icons.svg#close"/></svg>
+                </button>
+              </header>
+              <div class="progress-menu-body">
+                @if (!host.progressCanResumeExact(entry)) {
+                  <button class="progress-menu-item progress-menu-primary" type="button" (click)="triggerResume($event, entry)">
+                    <svg aria-hidden="true"><use href="/icons.svg#search"/></svg><span>{{ host.progressOpening() === host.progressKey(entry) ? host.homeText('openingProgress') : host.progressActionLabel(entry) }}</span>
+                  </button>
+                }
+                @if (entry.contentKey) {
+                  @if (!host.progressCanResumeExact(entry)) { <div class="progress-menu-divider" aria-hidden="true"></div> }
+                  @if (host.libraryStateLoading(entry.contentKey) && !host.libraryStateFor(entry.contentKey)) {
+                    <p class="progress-menu-loading" role="status"><span class="loader" aria-hidden="true"></span><span>{{ host.homeText('loadingLibraryState') }}</span></p>
+                  }
+                  @if (host.libraryStateError(entry.contentKey); as message) {
+                    <p class="library-state-error" role="alert">{{ message }} <button type="button" (click)="retryLibraryState($event, entry)">{{ host.homeText('retryLibraryState') }}</button></p>
+                  }
+                  @if (host.libraryStateFor(entry.contentKey); as state) {
+                    <div class="progress-menu-status">
+                      <span class="progress-menu-status-dot" [class.is-watched]="state.watched" [class.is-hidden]="state.hidden" aria-hidden="true"></span>
+                      <div>
+                        <p class="progress-menu-state-label">{{ host.libraryStateLabel(state) }}</p>
+                        <p class="progress-menu-sync" [class.is-pending]="state.syncStatus === 'pending'" [class.is-failed]="state.syncStatus === 'failed'">{{ host.librarySyncDescription(state) }}</p>
+                      </div>
+                    </div>
+                    <div class="progress-menu-divider" aria-hidden="true"></div>
+                    <div class="progress-menu-actions">
+                      @if (!state.watched) {
+                        <button class="progress-menu-item" type="button" (click)="triggerAction($event, entry, 'watched')" [disabled]="host.libraryActionBusy(entry.contentKey)">
+                          <svg aria-hidden="true"><use href="/icons.svg#check"/></svg><span>{{ host.homeText('markWatched') }}</span>
+                        </button>
+                      } @else {
+                        <button class="progress-menu-item" type="button" (click)="triggerAction($event, entry, 'unwatched')" [disabled]="host.libraryActionBusy(entry.contentKey)">
+                          <svg aria-hidden="true"><use href="/icons.svg#eye-off"/></svg><span>{{ host.homeText('markUnwatched') }}</span>
+                        </button>
+                      }
+                      @if (!state.hidden) {
+                        <button class="progress-menu-item" type="button" (click)="triggerAction($event, entry, 'hidden')" [disabled]="host.libraryActionBusy(entry.contentKey)">
+                          <svg aria-hidden="true"><use href="/icons.svg#close"/></svg><span>{{ host.homeText('hideContinue') }}</span>
+                        </button>
+                      }
+                      <button class="progress-menu-item" type="button" (click)="triggerAction($event, entry, 'restart')" [disabled]="host.libraryActionBusy(entry.contentKey)">
+                        <svg aria-hidden="true"><use href="/icons.svg#refresh"/></svg><span>{{ host.libraryActionBusy(entry.contentKey) ? 'Guardando…' : host.homeText('restartPlayback') }}</span>
+                      </button>
+                    </div>
+                    @if (state.syncStatus === 'pending') {
+                      <button class="progress-menu-item progress-menu-secondary" type="button" (click)="retryLibraryState($event, entry)" [disabled]="host.libraryStateLoading(entry.contentKey)">
+                        <svg aria-hidden="true"><use href="/icons.svg#refresh"/></svg><span>{{ host.homeText('refreshTraktState') }}</span>
+                      </button>
+                    }
+                    @if (host.libraryActionBusy(entry.contentKey)) { <p class="progress-menu-busy" role="status">Guardando la decisión…</p> }
+                  }
+                  @if (host.libraryActionError(entry.contentKey); as message) { <p class="library-state-error" role="alert">{{ message }}</p> }
+                } @else {
+                  <p class="progress-menu-note" role="status">{{ host.progressDescription(entry) }}</p>
+                }
+              </div>
+            </div>
+          }

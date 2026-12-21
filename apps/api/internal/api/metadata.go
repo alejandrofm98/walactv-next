@@ -72,16 +72,26 @@ type metadataEpisode struct {
 }
 
 type metadataService struct {
-	cfg            Config
-	client         *http.Client
-	mu             sync.Mutex
-	flights        map[string]chan struct{}
-	coldCalls      map[string]*metadataCall
-	canonicalCalls map[string]*metadataCall
-	active         chan struct{}
-	queued         chan struct{}
-	perUser        map[string][]time.Time
-	rate           <-chan time.Time
+	cfg              Config
+	client           *http.Client
+	mu               sync.Mutex
+	flights          map[string]chan struct{}
+	coldCalls        map[string]*metadataCall
+	canonicalCalls   map[string]*metadataCall
+	active           chan struct{}
+	queued           chan struct{}
+	perUser          map[string][]time.Time
+	tmdbSlots        chan struct{}
+	tmdbRateMu       sync.Mutex
+	tmdbNext         time.Time
+	externalCooldown map[string]time.Time
+	identityResolved func(context.Context, metadataIdentity)
+	externalVerify   func(context.Context, metadataIdentity, int64, string)
+	lifecycleMu      sync.Mutex
+	lifecycleCtx     context.Context
+	lifecycleCancel  context.CancelFunc
+	lifecycleWG      sync.WaitGroup
+	closed           bool
 }
 
 type metadataCall struct {
@@ -105,19 +115,124 @@ func newMetadataService(cfg Config) *metadataService {
 	if client == nil {
 		client = &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
-	ticker := time.NewTicker(250 * time.Millisecond)
-	return &metadataService{cfg: cfg, client: client, flights: map[string]chan struct{}{}, coldCalls: map[string]*metadataCall{}, canonicalCalls: map[string]*metadataCall{}, active: make(chan struct{}, 2), queued: make(chan struct{}, 34), perUser: map[string][]time.Time{}, rate: ticker.C}
+	lifecycleCtx, lifecycleCancel := context.WithCancel(context.Background())
+	return &metadataService{cfg: cfg, client: client, flights: map[string]chan struct{}{}, coldCalls: map[string]*metadataCall{}, canonicalCalls: map[string]*metadataCall{}, active: make(chan struct{}, 8), queued: make(chan struct{}, 34), perUser: map[string][]time.Time{}, tmdbSlots: make(chan struct{}, 8), externalCooldown: map[string]time.Time{}, lifecycleCtx: lifecycleCtx, lifecycleCancel: lifecycleCancel}
+}
+
+// startWork tracks bounded metadata background work (canonical loads, cache
+// refreshes and external-id verification) under the service lifecycle. Shutdown
+// rejects new work, cancels in-flight contexts and waits boundedly.
+func (m *metadataService) startWork(timeout time.Duration, fn func(context.Context)) bool {
+	m.lifecycleMu.Lock()
+	if m.closed {
+		m.lifecycleMu.Unlock()
+		return false
+	}
+	if m.lifecycleCtx == nil {
+		m.lifecycleCtx, m.lifecycleCancel = context.WithCancel(context.Background())
+	}
+	m.lifecycleWG.Add(1)
+	base := m.lifecycleCtx
+	m.lifecycleMu.Unlock()
+	go func() {
+		defer m.lifecycleWG.Done()
+		ctx, cancel := context.WithTimeout(base, timeout)
+		defer cancel()
+		fn(ctx)
+	}()
+	return true
+}
+
+func (m *metadataService) close() {
+	m.lifecycleMu.Lock()
+	m.closed = true
+	cancel := m.lifecycleCancel
+	m.lifecycleMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (m *metadataService) wait(ctx context.Context) error {
+	done := make(chan struct{})
+	go func() {
+		m.lifecycleWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (m *metadataService) shutdown(ctx context.Context) error {
+	m.close()
+	return m.wait(ctx)
+}
+
+// acquireTMDBRequest is shared by every TMDB route in this API process. The
+// one-request spacing caps aggregate traffic at 35 starts/second, while the
+// semaphore bounds in-flight network calls at eight.
+func (m *metadataService) acquireTMDBRequest(ctx context.Context) (func(), error) {
+	select {
+	case m.tmdbSlots <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	m.tmdbRateMu.Lock()
+	now := time.Now()
+	wait := time.Until(m.tmdbNext)
+	if wait < 0 {
+		wait = 0
+	}
+	start := now.Add(wait)
+	m.tmdbNext = start.Add(time.Second / 35)
+	m.tmdbRateMu.Unlock()
+	if wait > 0 {
+		t := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			if !t.Stop() {
+				<-t.C
+			}
+			<-m.tmdbSlots
+			return nil, ctx.Err()
+		case <-t.C:
+		}
+	}
+	return func() { <-m.tmdbSlots }, nil
 }
 
 var yearTail = regexp.MustCompile(`\s*\(?((?:18|19|20|21)\d{2})\)?\s*$`)
+var languagePrefix = regexp.MustCompile(`(?i)^\s*(?:ES|EN|LAT)\s*-\s*`)
+var seasonSuffix = regexp.MustCompile(`(?i)(?:\s+|[-_])(?:T|S)\s*0*\d+\s*$`)
+var episodeTagTail = regexp.MustCompile(`(?i)[\s._-]+(?:S|T)\s*0*\d+\s*E\s*0*\d+.*$`)
 var qualityTag = regexp.MustCompile(`(?i)\b(4k|2160p|1080p|720p|480p|hdtv|web[- ]?dl|blu[- ]?ray|brrip|dvdrip|hdrip|x264|x265|hevc|aac|latino|castellano|español|espanol|dual audio|subtitulado)\b`)
+var mediaExtension = regexp.MustCompile(`(?i)\.(mkv|mp4|avi|mov|m4v|wmv|ts|mpeg|mpg)$`)
+var leadingReleaseTag = regexp.MustCompile(`^\s*(?:\[[^\]]{1,40}\]\s*)+`)
+var titleSeparators = regexp.MustCompile(`[._]+`)
+var identityYearToken = regexp.MustCompile(`(?i)(?:18|19|20|21)\d{2}`)
 var imdbPattern = regexp.MustCompile(`^tt[0-9]{7,10}$`)
 
 func normalizeMetadataTitle(v string) string {
+	v = leadingReleaseTag.ReplaceAllString(v, " ")
+	v = languagePrefix.ReplaceAllString(v, " ")
+	v = episodeTagTail.ReplaceAllString(v, " ")
+	v = seasonSuffix.ReplaceAllString(v, " ")
+	v = mediaExtension.ReplaceAllString(v, " ")
 	v = qualityTag.ReplaceAllString(v, " ")
-	v = yearTail.ReplaceAllString(v, "")
+	if match := yearTail.FindStringSubmatchIndex(v); len(match) == 4 && strings.TrimSpace(v[:match[0]]) != "" {
+		if year, err := strconv.Atoi(v[match[2]:match[3]]); err == nil && validMetadataYear(year) {
+			v = v[:match[0]]
+		}
+	}
+	v = titleSeparators.ReplaceAllString(v, " ")
 	return strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(v))), " ")
 }
+
+func validMetadataYear(year int) bool { return year >= 1888 && year <= time.Now().Year()+2 }
 
 func providerVODIdentity(row map[string]any, title string) (*int, *int64, *string) {
 	info, _ := row["info"].(map[string]any)
@@ -134,7 +249,12 @@ func providerVODIdentity(row map[string]any, title string) (*int, *int64, *strin
 		}
 		return ""
 	}
-	yearText := field("year", "release_year")
+	yearText := field("year", "release_year", "release_date", "releaseDate", "releasedate", "first_air_date", "firstAirDate")
+	if len(yearText) >= 4 {
+		if _, err := strconv.Atoi(yearText[:4]); err == nil {
+			yearText = yearText[:4]
+		}
+	}
 	if yearText == "" {
 		if m := yearTail.FindStringSubmatch(qualityTag.ReplaceAllString(title, " ")); len(m) == 2 {
 			yearText = m[1]
@@ -157,6 +277,10 @@ func providerVODIdentity(row map[string]any, title string) (*int, *int64, *strin
 
 type metadataIdentity struct {
 	userID, sourceID, kind, itemID, title, fingerprint string
+	language                                           string
+	sessionHash                                        []byte
+	searchKey                                          string
+	queryComplete                                      *bool
 	year                                               *int
 	tmdbID                                             *int64
 	imdbID                                             *string
@@ -172,6 +296,35 @@ func (a *API) getOnDemandMetadata(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, result)
 }
 
+func (a *API) getOnDemandRecommendationMetadata(w http.ResponseWriter, r *http.Request) {
+	kind := r.PathValue("kind")
+	identity, ok, err := a.metadataIdentityFromRequest(w, r, kind)
+	if err != nil || !ok {
+		return
+	}
+	language, err := a.accountLanguage(r.Context(), identity.userID)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "ACCOUNT_PREFERENCES_UNAVAILABLE", "No se pudo cargar el idioma de la cuenta.")
+		return
+	}
+	identity.language = language
+	writeJSON(w, http.StatusOK, a.metadata.get(r.Context(), identity))
+}
+
+func metadataLanguageFor(language string) string {
+	if supportedAccountLanguage(language) {
+		return language
+	}
+	return metadataLanguage
+}
+
+func requestedMetadataLanguage(language []string) string {
+	if len(language) > 0 {
+		return metadataLanguageFor(language[0])
+	}
+	return metadataLanguage
+}
+
 func (a *API) metadataIdentityFromRequest(w http.ResponseWriter, r *http.Request, kind string) (metadataIdentity, bool, error) {
 	src, ok := a.catalogSource(w, r)
 	if !ok {
@@ -179,7 +332,7 @@ func (a *API) metadataIdentityFromRequest(w http.ResponseWriter, r *http.Request
 	}
 	id := r.PathValue("itemId")
 	if !numericID(id) || (kind != "movie" && kind != "series") {
-		writeError(w, 404, "NOT_FOUND", "Item not found")
+		writeError(w, 404, "NOT_FOUND", "No se encontró el elemento.")
 		return metadataIdentity{}, false, errors.New("not_found")
 	}
 	var v metadataIdentity
@@ -188,14 +341,16 @@ func (a *API) metadataIdentityFromRequest(w http.ResponseWriter, r *http.Request
 	var imdbID *string
 	err := a.cfg.DB.QueryRow(r.Context(), `SELECT e.title,e.release_year,e.tmdb_id,e.imdb_id FROM source_catalog_state s JOIN source_catalog_entries e ON e.source_id=s.source_id AND e.generation=s.active_generation WHERE s.source_id=$1 AND e.kind=$2 AND e.id=$3`, src.ID, kind, id).Scan(&v.title, &year, &tmdbID, &imdbID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		writeError(w, 404, "NOT_FOUND", "Item not found")
+		writeError(w, 404, "NOT_FOUND", "No se encontró el elemento.")
 		return metadataIdentity{}, false, errors.New("not_found")
 	}
 	if err != nil {
-		writeError(w, 503, "SOURCE_STORE_UNAVAILABLE", "Could not load catalog item")
+		writeError(w, 503, "SOURCE_STORE_UNAVAILABLE", "No se pudo cargar el elemento del catálogo.")
 		return metadataIdentity{}, false, err
 	}
 	v.userID = requestSession(r).User.ID
+	v.language = metadataLanguage
+	v.sessionHash = hashToken(requestSession(r).Token)
 	v.sourceID = src.ID
 	v.kind = kind
 	v.itemID = id
@@ -219,8 +374,25 @@ func metadataFingerprint(title string, year *int, tmdbID *int64, imdbID *string)
 	if imdbID != nil {
 		imdbValue = *imdbID
 	}
-	sum := sha256.Sum256([]byte(strings.Join([]string{normalizeMetadataTitle(title), yearValue, tmdbValue, imdbValue}, "\x00")))
+	// Fingerprints represent the raw catalog identity. Search normalization may
+	// remove a trailing year or IPTV tags, but that must never collapse remakes.
+	rawTitle := strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(title))), " ")
+	sum := sha256.Sum256([]byte(strings.Join([]string{rawTitle, yearValue, tmdbValue, imdbValue}, "\x00")))
 	return hex.EncodeToString(sum[:])
+}
+
+func metadataSearchKey(title string, year *int) string {
+	title = normalizeMetadataTitle(title)
+	if title == "" {
+		return ""
+	}
+	yearValue := ""
+	if year != nil {
+		yearValue = strconv.Itoa(*year)
+	}
+	key := strings.Join([]string{title, yearValue}, "\x00")
+	sum := sha256.Sum256([]byte(key))
+	return "v2:" + hex.EncodeToString(sum[:])
 }
 
 func metadataRecordMatches(record metadataRecord, identity metadataIdentity) bool {
@@ -235,7 +407,7 @@ func (a *API) getOnDemandSeasonMetadata(w http.ResponseWriter, r *http.Request) 
 	id := r.PathValue("itemId")
 	season, err := strconv.Atoi(r.PathValue("season"))
 	if !numericID(id) || err != nil || season < 0 || season > 99 {
-		writeError(w, 404, "NOT_FOUND", "Season not found")
+		writeError(w, 404, "NOT_FOUND", "No se encontró la temporada.")
 		return
 	}
 	src, ok := a.catalogSource(w, r)
@@ -250,7 +422,7 @@ func (a *API) getOnDemandSeasonMetadata(w http.ResponseWriter, r *http.Request) 
 	// The season must exist in the active IPTV episode set before an external request is permitted.
 	data, e := a.private.episodes(r.Context(), src, id)
 	if e != nil {
-		writeError(w, 503, "SOURCE_STORE_UNAVAILABLE", "Could not load episodes")
+		writeError(w, 503, "SOURCE_STORE_UNAVAILABLE", "No se pudieron cargar los episodios.")
 		return
 	}
 	found := false
@@ -261,14 +433,15 @@ func (a *API) getOnDemandSeasonMetadata(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	if !found {
-		writeError(w, 404, "NOT_FOUND", "Season not found")
+		writeError(w, 404, "NOT_FOUND", "No se encontró la temporada.")
 		return
 	}
 	writeJSON(w, 200, a.metadata.getSeason(r.Context(), identity, season))
 }
 
 func (m *metadataService) get(ctx context.Context, v metadataIdentity) metadataResponse {
-	key := fmt.Sprintf("%s/%s/%s/%s/%s", v.userID, v.sourceID, v.kind, v.itemID, v.fingerprint)
+	language := metadataLanguageFor(v.language)
+	key := fmt.Sprintf("%s/%s/%s/%s/%s/%s", v.userID, v.sourceID, v.kind, v.itemID, v.fingerprint, language)
 	m.mu.Lock()
 	if call := m.coldCalls[key]; call != nil {
 		m.mu.Unlock()
@@ -308,15 +481,19 @@ func (m *metadataService) canonicalFlight(ctx context.Context, key string, load 
 	m.canonicalCalls[key] = call
 	m.mu.Unlock()
 
-	go func() {
-		loadCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
+	if !m.startWork(5*time.Second, func(loadCtx context.Context) {
 		call.public = load(loadCtx)
 		m.mu.Lock()
 		delete(m.canonicalCalls, key)
 		close(call.done)
 		m.mu.Unlock()
-	}()
+	}) {
+		m.mu.Lock()
+		delete(m.canonicalCalls, key)
+		call.public = metadataPublicData{err: context.Canceled}
+		close(call.done)
+		m.mu.Unlock()
+	}
 	select {
 	case <-ctx.Done():
 		return metadataPublicData{err: ctx.Err()}
@@ -326,27 +503,31 @@ func (m *metadataService) canonicalFlight(ctx context.Context, key string, load 
 }
 
 func (m *metadataService) loadMetadata(ctx context.Context, v metadataIdentity) metadataResponse {
+	language := metadataLanguageFor(v.language)
 	if m.cfg.DB == nil {
 		return metadataResponse{Status: "disabled"}
 	}
 	if !m.currentItem(ctx, v) {
 		return metadataResponse{Status: "unavailable"}
 	}
-	state, canonical, known := m.readResolution(ctx, v)
+	state, canonical, known, externalIDsChecked := m.readResolution(ctx, v)
 	if known && state != "resolved" {
 		return metadataResponse{Status: state}
 	}
 	if known && state == "resolved" {
-		if rec, stale, found := m.readRecord(ctx, v.kind, canonical); found {
+		if rec, stale, found := m.readRecord(ctx, v.kind, canonical, language); found {
 			if metadataRecordMatches(rec, v) && m.currentItem(ctx, v) {
+				if !externalIDsChecked && strings.TrimSpace(m.cfg.TMDBToken) != "" {
+					m.scheduleExternalIdentity(v, canonical, language)
+				}
 				if stale {
-					m.refreshAsync(v.kind, canonical)
+					m.refreshAsync(v.kind, canonical, language)
 				}
 				status := "ready"
 				if stale {
 					status = "stale"
 				}
-				return metadataResponse{Status: status, Language: metadataLanguage, Source: "TMDB", Metadata: &rec}
+				return metadataResponse{Status: status, Language: language, Source: "TMDB", Metadata: &rec}
 			}
 		}
 	}
@@ -368,8 +549,8 @@ func (m *metadataService) loadMetadata(ctx context.Context, v metadataIdentity) 
 			return metadataResponse{Status: status}
 		}
 	}
-	public := m.canonicalFlight(ctx, fmt.Sprintf("details/%s/%d/%s", v.kind, canonical, metadataLanguage), func(loadCtx context.Context) metadataPublicData {
-		return m.loadCanonicalRecord(loadCtx, v.kind, canonical)
+	public := m.canonicalFlight(ctx, fmt.Sprintf("details/%s/%d/%s", v.kind, canonical, language), func(loadCtx context.Context) metadataPublicData {
+		return m.loadCanonicalRecord(loadCtx, v.kind, canonical, language)
 	})
 	if public.err != nil || public.record == nil {
 		return metadataResponse{Status: "unavailable"}
@@ -377,27 +558,180 @@ func (m *metadataService) loadMetadata(ctx context.Context, v metadataIdentity) 
 	result := metadataRecordResponse(v, *public.record, public.stale, m.currentItem(ctx, v))
 	if result.Status == "ready" || result.Status == "stale" {
 		m.saveResolution(ctx, v, "resolved", &canonical)
+		m.scheduleExternalIdentity(v, canonical, language)
 		if result.Status == "stale" {
-			m.refreshAsync(v.kind, canonical)
+			m.refreshAsync(v.kind, canonical, language)
 		}
-	} else if result.Status == "unresolved" {
+	} else if result.Status == "unresolved" && !known {
+		// A localized title mismatch must not erase an already verified
+		// canonical identity; keep it for subsequent requests and locales.
 		m.saveResolution(ctx, v, "unresolved", nil)
 	}
 	return result
 }
 
-func (m *metadataService) loadCanonicalRecord(ctx context.Context, kind string, id int64) metadataPublicData {
-	if rec, stale, found := m.readRecord(ctx, kind, id); found {
-		return metadataPublicData{record: &rec, stale: stale}
+const externalIdentityCooldown = 5 * time.Minute
+const externalIdentityMaxKeys = 4096
+
+// scheduleExternalIdentity schedules bounded, deduplicated external-ID
+// verification without making the GET path wait for another TMDB request.
+func (m *metadataService) scheduleExternalIdentity(v metadataIdentity, id int64, language string) {
+	if m.cfg.DB == nil || strings.TrimSpace(m.cfg.TMDBToken) == "" || id <= 0 {
+		return
 	}
-	return m.fetchCanonicalRecord(ctx, kind, id)
+	language = metadataLanguageFor(language)
+	key := fmt.Sprintf("external/%s/%s/%s/%s/%d/%s/%s", v.userID, v.sourceID, v.kind, v.itemID, id, v.fingerprint, language)
+	now := time.Now()
+	m.mu.Lock()
+	if m.flights == nil {
+		m.flights = make(map[string]chan struct{})
+	}
+	if m.externalCooldown == nil {
+		m.externalCooldown = make(map[string]time.Time)
+	}
+	if m.flights[key] != nil {
+		m.mu.Unlock()
+		return
+	}
+	if last, ok := m.externalCooldown[key]; ok && now.Sub(last) < externalIdentityCooldown {
+		m.mu.Unlock()
+		return
+	}
+	if len(m.externalCooldown) >= externalIdentityMaxKeys {
+		for k, last := range m.externalCooldown {
+			if now.Sub(last) >= externalIdentityCooldown {
+				delete(m.externalCooldown, k)
+			}
+		}
+		if len(m.externalCooldown) >= externalIdentityMaxKeys {
+			m.mu.Unlock()
+			return
+		}
+	}
+	m.flights[key] = make(chan struct{})
+	m.mu.Unlock()
+	select {
+	case m.queued <- struct{}{}:
+	default:
+		m.mu.Lock()
+		delete(m.flights, key)
+		m.mu.Unlock()
+		return
+	}
+	m.mu.Lock()
+	m.externalCooldown[key] = now
+	m.mu.Unlock()
+	started := m.startWork(10*time.Second, func(ctx context.Context) {
+		defer func() {
+			<-m.queued
+			m.mu.Lock()
+			delete(m.flights, key)
+			m.mu.Unlock()
+		}()
+		if m.checkCooldown(ctx) {
+			return
+		}
+		verify := m.externalVerify
+		if verify == nil {
+			verify = m.saveExternalIdentity
+		}
+		verify(ctx, v, id, language)
+	})
+	if !started {
+		<-m.queued
+		m.mu.Lock()
+		delete(m.flights, key)
+		m.mu.Unlock()
+	}
 }
 
-func (m *metadataService) fetchCanonicalRecord(ctx context.Context, kind string, id int64) metadataPublicData {
+func (m *metadataService) externalIdentityCurrent(ctx context.Context, v metadataIdentity, id int64) error {
+	if m.cfg.DB == nil {
+		return errors.New("unavailable")
+	}
+	var current bool
+	err := m.cfg.DB.QueryRow(ctx, `SELECT EXISTS(
+ SELECT 1 FROM sources src
+ JOIN source_catalog_state s ON s.source_id=src.id AND s.active_generation>0
+ JOIN source_catalog_entries e ON e.source_id=s.source_id AND e.generation=s.active_generation AND e.kind=$3 AND e.id=$4
+ JOIN tmdb_item_resolutions r ON r.user_id=$1 AND r.source_id=$2 AND r.kind=$3 AND r.item_id=$4 AND r.fingerprint=$9 AND r.status='resolved' AND r.canonical_id=$10
+ WHERE src.id=$2 AND src.user_id=$1
+ AND e.title=$5 AND e.release_year IS NOT DISTINCT FROM $6 AND e.tmdb_id IS NOT DISTINCT FROM $7 AND e.imdb_id IS NOT DISTINCT FROM $8
+ AND (COALESCE($11::bytea,''::bytea)=''::bytea OR EXISTS(SELECT 1 FROM sessions sess WHERE sess.user_id=$1 AND sess.token_hash=$11 AND sess.idle_expires_at>now() AND sess.absolute_expires_at>now()))
+)`, v.userID, v.sourceID, v.kind, v.itemID, v.title, v.year, v.tmdbID, v.imdbID, v.fingerprint, id, v.sessionHash).Scan(&current)
+	if err != nil || !current {
+		return errors.New("stale identity")
+	}
+	return nil
+}
+
+func (m *metadataService) saveExternalIdentity(ctx context.Context, v metadataIdentity, id int64, language string) {
+	path := fmt.Sprintf("/movie/%d", id)
+	if v.kind == "series" {
+		path = fmt.Sprintf("/tv/%d", id)
+	}
+	guard := func(guardCtx context.Context) error {
+		return m.externalIdentityCurrent(guardCtx, v, id)
+	}
+	payload, err := m.tmdbGETGuarded(ctx, path, url.Values{"language": {metadataLanguageFor(language)}, "append_to_response": {"external_ids"}}, guard)
+	if err != nil {
+		return
+	}
+	got, ok := numberID(payload["id"])
+	if !ok || got != id {
+		return
+	}
+	key, yearKey := "title", "release_date"
+	if v.kind == "series" {
+		key, yearKey = "name", "first_air_date"
+	}
+	title, _ := payload[key].(string)
+	originalKey := "original_title"
+	if v.kind == "series" {
+		originalKey = "original_name"
+	}
+	originalTitle, _ := payload[originalKey].(string)
+	want := normalizeMetadataTitle(v.title)
+	if normalizeMetadataTitle(title) != want && normalizeMetadataTitle(originalTitle) != want {
+		return
+	}
+	year := yearFromDate(toString(payload[yearKey]))
+	var yearArg any
+	if year > 0 {
+		yearArg = year
+	}
+	ids, ok := payload["external_ids"].(map[string]any)
+	if !ok {
+		return
+	}
+	imdb, _ := ids["imdb_id"].(string)
+	if !imdbPattern.MatchString(imdb) {
+		imdb = ""
+	}
+	searchKey := ""
+	if v.tmdbID == nil && v.imdbID == nil {
+		searchKey = metadataSearchKey(v.title, v.year)
+	}
+	tag, err := m.cfg.DB.Exec(ctx, `UPDATE tmdb_item_resolutions SET imdb_id=NULLIF($6,''),canonical_year=$7,search_key=$8,external_ids_checked=true,checked_at=now(),expires_at=now()+interval '365 days' WHERE user_id=$1 AND source_id=$2 AND kind=$3 AND item_id=$4 AND fingerprint=$5 AND canonical_id=$9 AND EXISTS(SELECT 1 FROM sources src WHERE src.id=$2 AND src.user_id=$1) AND EXISTS(SELECT 1 FROM source_catalog_state s JOIN source_catalog_entries e ON e.source_id=s.source_id AND e.generation=s.active_generation WHERE s.source_id=$2 AND s.active_generation>0 AND e.kind=$3 AND e.id=$4 AND e.title=$10 AND e.release_year IS NOT DISTINCT FROM $11 AND e.tmdb_id IS NOT DISTINCT FROM $12 AND e.imdb_id IS NOT DISTINCT FROM $13) AND (COALESCE($14::bytea,''::bytea)=''::bytea OR EXISTS(SELECT 1 FROM sessions sess WHERE sess.user_id=$1 AND sess.token_hash=$14 AND sess.idle_expires_at>now() AND sess.absolute_expires_at>now()))`, v.userID, v.sourceID, v.kind, v.itemID, v.fingerprint, imdb, yearArg, searchKey, id, v.title, v.year, v.tmdbID, v.imdbID, v.sessionHash)
+	if err == nil && tag.RowsAffected() == 1 && m.identityResolved != nil {
+		m.identityResolved(ctx, v)
+	}
+}
+
+func (m *metadataService) loadCanonicalRecord(ctx context.Context, kind string, id int64, requested ...string) metadataPublicData {
+	language := requestedMetadataLanguage(requested)
+	if rec, stale, found := m.readRecord(ctx, kind, id, language); found {
+		return metadataPublicData{record: &rec, stale: stale}
+	}
+	return m.fetchCanonicalRecord(ctx, kind, id, language)
+}
+
+func (m *metadataService) fetchCanonicalRecord(ctx context.Context, kind string, id int64, requested ...string) metadataPublicData {
+	language := requestedMetadataLanguage(requested)
 	var rec metadataRecord
 	if err := m.doJob(ctx, func(c context.Context) error {
 		var fetchErr error
-		rec, fetchErr = m.fetchDetails(c, kind, id)
+		rec, fetchErr = m.fetchDetailsForLanguage(c, kind, id, language)
 		return fetchErr
 	}); err != nil {
 		return metadataPublicData{err: err}
@@ -405,7 +739,7 @@ func (m *metadataService) fetchCanonicalRecord(ctx context.Context, kind string,
 	if rec.ID != id || rec.Kind != kind {
 		return metadataPublicData{err: errors.New("invalid provider data")}
 	}
-	m.saveRecord(ctx, "tmdb_metadata_cache", kind, id, 0, rec)
+	m.saveRecord(ctx, "tmdb_metadata_cache", kind, id, 0, rec, language)
 	return metadataPublicData{record: &rec}
 }
 
@@ -420,7 +754,7 @@ func metadataRecordResponse(v metadataIdentity, record metadataRecord, stale, cu
 	if stale {
 		status = "stale"
 	}
-	return metadataResponse{Status: status, Language: metadataLanguage, Source: "TMDB", Metadata: &record}
+	return metadataResponse{Status: status, Language: metadataLanguageFor(v.language), Source: "TMDB", Metadata: &record}
 }
 
 func (m *metadataService) getSeason(ctx context.Context, v metadataIdentity, season int) metadataResponse {
@@ -428,23 +762,24 @@ func (m *metadataService) getSeason(ctx context.Context, v metadataIdentity, sea
 }
 
 func (m *metadataService) loadSeason(ctx context.Context, v metadataIdentity, season int) metadataResponse {
+	language := metadataLanguageFor(v.language)
 	base := m.get(ctx, v)
 	if base.Metadata == nil {
 		return base
 	}
-	if cached, found := m.readCanonicalSeason(ctx, base.Metadata.ID, season); found {
+	if cached, found := m.readCanonicalSeason(ctx, base.Metadata.ID, season, language); found {
 		if !metadataRecordMatches(*base.Metadata, v) || !m.currentItem(ctx, v) {
 			return metadataResponse{Status: "unavailable"}
 		}
 		status := "ready"
 		if cached.stale {
 			status = "stale"
-			m.refreshSeasonAsync(base.Metadata.ID, season)
+			m.refreshSeasonAsync(base.Metadata.ID, season, language)
 		}
-		return metadataResponse{Status: status, Language: metadataLanguage, Source: "TMDB", Metadata: base.Metadata, Season: cached.season}
+		return metadataResponse{Status: status, Language: language, Source: "TMDB", Metadata: base.Metadata, Season: cached.season}
 	}
-	public := m.coldSeasonFlight(ctx, v.userID, fmt.Sprintf("season/%d/%s/%d", base.Metadata.ID, metadataLanguage, season), func(loadCtx context.Context) metadataPublicData {
-		return m.loadCanonicalSeason(loadCtx, base.Metadata.ID, season)
+	public := m.coldSeasonFlight(ctx, v.userID, fmt.Sprintf("season/%d/%s/%d", base.Metadata.ID, language, season), func(loadCtx context.Context) metadataPublicData {
+		return m.loadCanonicalSeason(loadCtx, base.Metadata.ID, season, language)
 	})
 	if public.err != nil || public.season == nil {
 		return metadataResponse{Status: "unavailable", Metadata: base.Metadata}
@@ -455,9 +790,9 @@ func (m *metadataService) loadSeason(ctx context.Context, v metadataIdentity, se
 	status := "ready"
 	if public.stale {
 		status = "stale"
-		m.refreshSeasonAsync(base.Metadata.ID, season)
+		m.refreshSeasonAsync(base.Metadata.ID, season, language)
 	}
-	return metadataResponse{Status: status, Language: metadataLanguage, Source: "TMDB", Metadata: base.Metadata, Season: public.season}
+	return metadataResponse{Status: status, Language: language, Source: "TMDB", Metadata: base.Metadata, Season: public.season}
 }
 
 // Each request is admitted independently after its cache miss and before it can
@@ -469,21 +804,23 @@ func (m *metadataService) coldSeasonFlight(ctx context.Context, userID, key stri
 	return m.canonicalFlight(ctx, key, load)
 }
 
-func (m *metadataService) loadCanonicalSeason(ctx context.Context, id int64, season int) metadataPublicData {
-	if cached, found := m.readCanonicalSeason(ctx, id, season); found {
+func (m *metadataService) loadCanonicalSeason(ctx context.Context, id int64, season int, requested ...string) metadataPublicData {
+	language := requestedMetadataLanguage(requested)
+	if cached, found := m.readCanonicalSeason(ctx, id, season, language); found {
 		return cached
 	}
 	if strings.TrimSpace(m.cfg.TMDBToken) == "" {
 		return metadataPublicData{err: errors.New("provider disabled")}
 	}
-	return m.fetchCanonicalSeason(ctx, id, season)
+	return m.fetchCanonicalSeason(ctx, id, season, language)
 }
 
-func (m *metadataService) readCanonicalSeason(ctx context.Context, id int64, season int) (metadataPublicData, bool) {
+func (m *metadataService) readCanonicalSeason(ctx context.Context, id int64, season int, requested ...string) (metadataPublicData, bool) {
+	language := requestedMetadataLanguage(requested)
 	var cached metadataSeason
 	var fetched time.Time
 	var expires time.Time
-	err := m.cfg.DB.QueryRow(ctx, `SELECT payload,fetched_at,expires_at FROM tmdb_season_cache WHERE kind='series' AND canonical_id=$1 AND language=$2 AND season_number=$3`, id, metadataLanguage, season).Scan(newJSON(&cached), &fetched, &expires)
+	err := m.cfg.DB.QueryRow(ctx, `SELECT payload,fetched_at,expires_at FROM tmdb_season_cache WHERE kind='series' AND canonical_id=$1 AND language=$2 AND season_number=$3`, id, language, season).Scan(newJSON(&cached), &fetched, &expires)
 	if err == nil && time.Now().Before(expires) {
 		return metadataPublicData{season: &cached}, true
 	}
@@ -493,21 +830,22 @@ func (m *metadataService) readCanonicalSeason(ctx context.Context, id int64, sea
 	return metadataPublicData{}, false
 }
 
-func (m *metadataService) fetchCanonicalSeason(ctx context.Context, id int64, season int) metadataPublicData {
+func (m *metadataService) fetchCanonicalSeason(ctx context.Context, id int64, season int, requested ...string) metadataPublicData {
+	language := requestedMetadataLanguage(requested)
 	if strings.TrimSpace(m.cfg.TMDBToken) == "" {
 		return metadataPublicData{err: errors.New("provider disabled")}
 	}
 	var value metadataSeason
 	if err := m.doJob(ctx, func(c context.Context) error {
 		var e error
-		value, e = m.fetchSeason(c, id, season)
+		value, e = m.fetchSeasonForLanguage(c, id, season, language)
 		return e
 	}); err != nil {
 		return metadataPublicData{err: err}
 	}
 	encoded, _ := json.Marshal(value)
 	now := time.Now().UTC()
-	_, _ = m.cfg.DB.Exec(ctx, `INSERT INTO tmdb_season_cache(kind,canonical_id,language,season_number,payload,fetched_at,expires_at) VALUES('series',$1,$2,$3,$4::jsonb,$5,$6) ON CONFLICT(kind,canonical_id,language,season_number) DO UPDATE SET payload=EXCLUDED.payload,fetched_at=EXCLUDED.fetched_at,expires_at=EXCLUDED.expires_at`, id, metadataLanguage, season, string(encoded), now, now.Add(7*24*time.Hour))
+	_, _ = m.cfg.DB.Exec(ctx, `INSERT INTO tmdb_season_cache(kind,canonical_id,language,season_number,payload,fetched_at,expires_at) VALUES('series',$1,$2,$3,$4::jsonb,$5,$6) ON CONFLICT(kind,canonical_id,language,season_number) DO UPDATE SET payload=EXCLUDED.payload,fetched_at=EXCLUDED.fetched_at,expires_at=EXCLUDED.expires_at`, id, language, season, string(encoded), now, now.Add(7*24*time.Hour))
 	return metadataPublicData{season: &value}
 }
 
@@ -528,10 +866,11 @@ func (s jsonScanner) Scan(src any) error {
 	return json.Unmarshal(b, s.v)
 }
 
-func (m *metadataService) readRecord(ctx context.Context, kind string, id int64) (metadataRecord, bool, bool) {
+func (m *metadataService) readRecord(ctx context.Context, kind string, id int64, requested ...string) (metadataRecord, bool, bool) {
+	language := requestedMetadataLanguage(requested)
 	var rec metadataRecord
 	var fetched, expires time.Time
-	err := m.cfg.DB.QueryRow(ctx, `SELECT payload,fetched_at,expires_at FROM tmdb_metadata_cache WHERE kind=$1 AND canonical_id=$2 AND language=$3`, kind, id, metadataLanguage).Scan(newJSON(&rec), &fetched, &expires)
+	err := m.cfg.DB.QueryRow(ctx, `SELECT payload,fetched_at,expires_at FROM tmdb_metadata_cache WHERE kind=$1 AND canonical_id=$2 AND language=$3`, kind, id, language).Scan(newJSON(&rec), &fetched, &expires)
 	if err != nil {
 		return rec, false, false
 	}
@@ -544,18 +883,19 @@ func (m *metadataService) readRecord(ctx context.Context, kind string, id int64)
 	return rec, false, false
 }
 
-func (m *metadataService) readResolution(ctx context.Context, v metadataIdentity) (string, int64, bool) {
+func (m *metadataService) readResolution(ctx context.Context, v metadataIdentity) (string, int64, bool, bool) {
 	var fingerprint, status string
 	var expires time.Time
 	var canonical *int64
-	err := m.cfg.DB.QueryRow(ctx, `SELECT fingerprint,status,canonical_id,expires_at FROM tmdb_item_resolutions WHERE user_id=$1 AND source_id=$2 AND kind=$3 AND item_id=$4`, v.userID, v.sourceID, v.kind, v.itemID).Scan(&fingerprint, &status, &canonical, &expires)
+	var externalChecked bool
+	err := m.cfg.DB.QueryRow(ctx, `SELECT fingerprint,status,canonical_id,expires_at,external_ids_checked FROM tmdb_item_resolutions WHERE user_id=$1 AND source_id=$2 AND kind=$3 AND item_id=$4`, v.userID, v.sourceID, v.kind, v.itemID).Scan(&fingerprint, &status, &canonical, &expires, &externalChecked)
 	if err != nil || fingerprint != v.fingerprint || !time.Now().Before(expires) {
-		return "", 0, false
+		return "", 0, false, false
 	}
 	if canonical != nil {
-		return status, *canonical, true
+		return status, *canonical, true, externalChecked
 	}
-	return status, 0, true
+	return status, 0, true, externalChecked
 }
 
 func (m *metadataService) saveResolution(ctx context.Context, v metadataIdentity, status string, id *int64) {
@@ -563,7 +903,7 @@ func (m *metadataService) saveResolution(ctx context.Context, v metadataIdentity
 	if status == "resolved" {
 		ttl = 365 * 24 * time.Hour
 	}
-	_, _ = m.cfg.DB.Exec(ctx, `INSERT INTO tmdb_item_resolutions(user_id,source_id,kind,item_id,fingerprint,status,canonical_id,checked_at,expires_at) SELECT $1,$2,$3,$4,$5,$6,$7,now(),now()+$8::interval WHERE EXISTS (SELECT 1 FROM source_catalog_state s JOIN source_catalog_entries e ON e.source_id=s.source_id AND e.generation=s.active_generation WHERE s.source_id=$2 AND s.active_generation>0 AND e.kind=$3 AND e.id=$4 AND e.title=$9 AND e.release_year IS NOT DISTINCT FROM $10 AND e.tmdb_id IS NOT DISTINCT FROM $11 AND e.imdb_id IS NOT DISTINCT FROM $12) ON CONFLICT(user_id,source_id,kind,item_id) DO UPDATE SET fingerprint=EXCLUDED.fingerprint,status=EXCLUDED.status,canonical_id=EXCLUDED.canonical_id,checked_at=EXCLUDED.checked_at,expires_at=EXCLUDED.expires_at`, v.userID, v.sourceID, v.kind, v.itemID, v.fingerprint, status, id, fmt.Sprintf("%f seconds", ttl.Seconds()), v.title, v.year, v.tmdbID, v.imdbID)
+	_, _ = m.cfg.DB.Exec(ctx, `INSERT INTO tmdb_item_resolutions(user_id,source_id,kind,item_id,fingerprint,status,canonical_id,checked_at,expires_at,external_ids_checked) SELECT $1,$2,$3,$4,$5,$6,$7,now(),now()+$8::interval,false WHERE EXISTS (SELECT 1 FROM source_catalog_state s JOIN source_catalog_entries e ON e.source_id=s.source_id AND e.generation=s.active_generation WHERE s.source_id=$2 AND s.active_generation>0 AND e.kind=$3 AND e.id=$4 AND e.title=$9 AND e.release_year IS NOT DISTINCT FROM $10 AND e.tmdb_id IS NOT DISTINCT FROM $11 AND e.imdb_id IS NOT DISTINCT FROM $12) ON CONFLICT(user_id,source_id,kind,item_id) DO UPDATE SET fingerprint=EXCLUDED.fingerprint,status=EXCLUDED.status,canonical_id=EXCLUDED.canonical_id,checked_at=EXCLUDED.checked_at,expires_at=EXCLUDED.expires_at,external_ids_checked=false`, v.userID, v.sourceID, v.kind, v.itemID, v.fingerprint, status, id, fmt.Sprintf("%f seconds", ttl.Seconds()), v.title, v.year, v.tmdbID, v.imdbID)
 }
 
 func (m *metadataService) currentItem(ctx context.Context, v metadataIdentity) bool {
@@ -572,10 +912,11 @@ func (m *metadataService) currentItem(ctx context.Context, v metadataIdentity) b
 	return err == nil && exists
 }
 
-func (m *metadataService) saveRecord(ctx context.Context, table, kind string, id int64, season int, rec any) {
+func (m *metadataService) saveRecord(ctx context.Context, table, kind string, id int64, season int, rec any, requested ...string) {
+	language := requestedMetadataLanguage(requested)
 	payload, _ := json.Marshal(rec)
 	now := time.Now().UTC()
-	_, _ = m.cfg.DB.Exec(ctx, `INSERT INTO tmdb_metadata_cache(kind,canonical_id,language,payload,fetched_at,expires_at) VALUES($1,$2,$3,$4::jsonb,$5,$6) ON CONFLICT(kind,canonical_id,language) DO UPDATE SET payload=EXCLUDED.payload,fetched_at=EXCLUDED.fetched_at,expires_at=EXCLUDED.expires_at`, kind, id, metadataLanguage, string(payload), now, now.Add(7*24*time.Hour))
+	_, _ = m.cfg.DB.Exec(ctx, `INSERT INTO tmdb_metadata_cache(kind,canonical_id,language,payload,fetched_at,expires_at) VALUES($1,$2,$3,$4::jsonb,$5,$6) ON CONFLICT(kind,canonical_id,language) DO UPDATE SET payload=EXCLUDED.payload,fetched_at=EXCLUDED.fetched_at,expires_at=EXCLUDED.expires_at`, kind, id, language, string(payload), now, now.Add(7*24*time.Hour))
 }
 
 func (m *metadataService) doJob(ctx context.Context, job func(context.Context) error) error {
@@ -593,11 +934,6 @@ func (m *metadataService) doJob(ctx context.Context, job func(context.Context) e
 	defer func() { <-m.active }()
 	jobCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	select {
-	case <-jobCtx.Done():
-		return jobCtx.Err()
-	case <-m.rate:
-	}
 	return job(jobCtx)
 }
 
@@ -619,11 +955,12 @@ func (m *metadataService) allowUser(userID string) bool {
 	return true
 }
 
-func (m *metadataService) refreshAsync(kind string, id int64) {
+func (m *metadataService) refreshAsync(kind string, id int64, requested ...string) {
+	language := requestedMetadataLanguage(requested)
 	if strings.TrimSpace(m.cfg.TMDBToken) == "" {
 		return
 	}
-	key := fmt.Sprintf("%s/%d/refresh", kind, id)
+	key := fmt.Sprintf("%s/%d/refresh/%s", kind, id, language)
 	m.mu.Lock()
 	if m.flights[key] != nil {
 		m.mu.Unlock()
@@ -639,30 +976,35 @@ func (m *metadataService) refreshAsync(kind string, id int64) {
 		m.mu.Unlock()
 		return
 	}
-	go func() {
+	started := m.startWork(5*time.Second, func(ctx context.Context) {
 		defer func() { <-m.queued; m.mu.Lock(); delete(m.flights, key); m.mu.Unlock() }()
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
 		if m.checkCooldown(ctx) {
 			return
 		}
-		public := m.canonicalFlight(ctx, fmt.Sprintf("details/%s/%d/%s", kind, id, metadataLanguage), func(loadCtx context.Context) metadataPublicData {
-			return m.fetchCanonicalRecord(loadCtx, kind, id)
+		public := m.canonicalFlight(ctx, fmt.Sprintf("details/%s/%d/%s", kind, id, language), func(loadCtx context.Context) metadataPublicData {
+			return m.fetchCanonicalRecord(loadCtx, kind, id, language)
 		})
 		if public.stale {
-			_ = m.fetchCanonicalRecord(ctx, kind, id)
+			_ = m.fetchCanonicalRecord(ctx, kind, id, language)
 		}
-	}()
+	})
+	if !started {
+		<-m.queued
+		m.mu.Lock()
+		delete(m.flights, key)
+		m.mu.Unlock()
+	}
 }
 
-func (m *metadataService) refreshSeasonAsync(id int64, season int) {
+func (m *metadataService) refreshSeasonAsync(id int64, season int, requested ...string) {
+	language := requestedMetadataLanguage(requested)
 	if strings.TrimSpace(m.cfg.TMDBToken) == "" {
 		return
 	}
 	if m.checkCooldown(context.Background()) {
 		return
 	}
-	key := fmt.Sprintf("season/%d/%d", id, season)
+	key := fmt.Sprintf("season/%d/%d/%s", id, season, language)
 	m.mu.Lock()
 	if m.flights[key] != nil {
 		m.mu.Unlock()
@@ -678,34 +1020,43 @@ func (m *metadataService) refreshSeasonAsync(id int64, season int) {
 		m.mu.Unlock()
 		return
 	}
-	go func() {
+	started := m.startWork(5*time.Second, func(ctx context.Context) {
 		defer func() { <-m.queued; m.mu.Lock(); delete(m.flights, key); m.mu.Unlock() }()
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
 		if m.checkCooldown(ctx) {
 			return
 		}
-		public := m.canonicalFlight(ctx, fmt.Sprintf("season/%d/%s/%d", id, metadataLanguage, season), func(loadCtx context.Context) metadataPublicData {
-			return m.fetchCanonicalSeason(loadCtx, id, season)
+		public := m.canonicalFlight(ctx, fmt.Sprintf("season/%d/%s/%d", id, language, season), func(loadCtx context.Context) metadataPublicData {
+			return m.fetchCanonicalSeason(loadCtx, id, season, language)
 		})
 		if public.stale {
-			_ = m.fetchCanonicalSeason(ctx, id, season)
+			_ = m.fetchCanonicalSeason(ctx, id, season, language)
 		}
-	}()
+	})
+	if !started {
+		<-m.queued
+		m.mu.Lock()
+		delete(m.flights, key)
+		m.mu.Unlock()
+	}
 }
 
 func (m *metadataService) resolve(ctx context.Context, v metadataIdentity) (int64, string, error) {
+	return m.resolveGuarded(ctx, v, nil)
+}
+
+func (m *metadataService) resolveGuarded(ctx context.Context, v metadataIdentity, beforeRequest func(context.Context) error) (int64, string, error) {
 	if m.checkCooldown(ctx) {
 		return 0, "", errors.New("cooldown")
 	}
-	if v.year == nil && v.tmdbID == nil && v.imdbID == nil {
+	if v.year == nil && v.tmdbID == nil && v.imdbID == nil && normalizeMetadataTitle(v.title) == "" {
 		return 0, "unresolved", nil
 	}
 	var candidates []map[string]any
 	if v.tmdbID != nil {
 		return *v.tmdbID, "resolved", nil
 	} else if v.imdbID != nil {
-		payload, err := m.tmdbGET(ctx, "/find/"+url.PathEscape(*v.imdbID), url.Values{"external_source": {"imdb_id"}, "language": {metadataLanguage}})
+		language := metadataLanguageFor(v.language)
+		payload, err := m.tmdbGETGuarded(ctx, "/find/"+url.PathEscape(*v.imdbID), url.Values{"external_source": {"imdb_id"}, "language": {language}}, beforeRequest)
 		if err != nil {
 			return 0, "", err
 		}
@@ -729,7 +1080,7 @@ func (m *metadataService) resolve(ctx context.Context, v metadataIdentity) (int6
 		if v.kind == "series" {
 			path = "/search/tv"
 		}
-		params := url.Values{"query": {normalizeMetadataTitle(v.title)}, "language": {metadataLanguage}, "page": {"1"}}
+		params := url.Values{"query": {normalizeMetadataTitle(v.title)}, "language": {metadataLanguageFor(v.language)}, "page": {"1"}}
 		if v.year != nil {
 			key := "year"
 			if v.kind == "series" {
@@ -737,7 +1088,7 @@ func (m *metadataService) resolve(ctx context.Context, v metadataIdentity) (int6
 			}
 			params.Set(key, strconv.Itoa(*v.year))
 		}
-		payload, err := m.tmdbGET(ctx, path, params)
+		payload, err := m.tmdbGETGuarded(ctx, path, params, beforeRequest)
 		if err != nil {
 			return 0, "", err
 		}
@@ -749,6 +1100,9 @@ func (m *metadataService) resolve(ctx context.Context, v metadataIdentity) (int6
 		// title/year match on a later page. Treat it as ambiguous, never negative.
 		if !exhaustive {
 			return 0, "ambiguous", nil
+		}
+		if v.queryComplete != nil {
+			*v.queryComplete = true
 		}
 		if len(results) == 0 {
 			return 0, "unresolved", nil
@@ -770,7 +1124,7 @@ func (m *metadataService) resolve(ctx context.Context, v metadataIdentity) (int6
 			date, _ = c["first_air_date"].(string)
 		}
 		year := yearFromDate(date)
-		if want == "" || (normalizeMetadataTitle(gotTitle) != want && normalizeMetadataTitle(originalTitle) != want) || (v.year != nil && year != *v.year) || (v.year == nil && v.tmdbID == nil && v.imdbID == nil) {
+		if want == "" || (normalizeMetadataTitle(gotTitle) != want && normalizeMetadataTitle(originalTitle) != want) || (v.year != nil && year != *v.year) {
 			continue
 		}
 		id, ok := numberID(c["id"])
@@ -852,6 +1206,10 @@ func yearFromDate(v string) int {
 }
 
 func (m *metadataService) tmdbGET(ctx context.Context, path string, params url.Values) (map[string]any, error) {
+	return m.tmdbGETGuarded(ctx, path, params, nil)
+}
+
+func (m *metadataService) tmdbGETGuarded(ctx context.Context, path string, params url.Values, beforeRequest func(context.Context) error) (map[string]any, error) {
 	requestScope := requestCooldownScope(path, params)
 	if m.checkCooldown(ctx) || m.checkCooldownScope(ctx, requestScope) {
 		return nil, errors.New("provider cooling down")
@@ -863,6 +1221,21 @@ func (m *metadataService) tmdbGET(ctx context.Context, path string, params url.V
 	}
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(m.cfg.TMDBToken))
 	req.Header.Set("Accept", "application/json")
+	release, err := m.acquireTMDBRequest(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	// A concurrent request may have received 429 while this request was
+	// waiting for its token. Recheck persisted cooldown before the network call.
+	if m.checkCooldown(ctx) || m.checkCooldownScope(ctx, requestScope) {
+		return nil, errors.New("provider cooling down")
+	}
+	if beforeRequest != nil {
+		if err := beforeRequest(ctx); err != nil {
+			return nil, err
+		}
+	}
 	res, err := m.client.Do(req)
 	if err != nil {
 		_ = m.persistCooldown(requestScope, time.Now().Add(30*time.Second))
@@ -875,7 +1248,7 @@ func (m *metadataService) tmdbGET(ctx context.Context, path string, params url.V
 	}
 	if res.StatusCode == 401 || res.StatusCode == 403 {
 		_ = m.persistCooldown("global", time.Now().Add(5*time.Minute))
-		return nil, errors.New("provider unavailable")
+		return nil, errors.New("token invalid")
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		_ = m.persistCooldown(requestScope, time.Now().Add(30*time.Second))
@@ -895,11 +1268,15 @@ func (m *metadataService) tmdbGET(ctx context.Context, path string, params url.V
 }
 
 func (m *metadataService) fetchDetails(ctx context.Context, kind string, id int64) (metadataRecord, error) {
+	return m.fetchDetailsForLanguage(ctx, kind, id, metadataLanguage)
+}
+
+func (m *metadataService) fetchDetailsForLanguage(ctx context.Context, kind string, id int64, language string) (metadataRecord, error) {
 	path := fmt.Sprintf("/movie/%d", id)
 	if kind == "series" {
 		path = fmt.Sprintf("/tv/%d", id)
 	}
-	payload, err := m.tmdbGET(ctx, path, url.Values{"language": {metadataLanguage}, "append_to_response": {"credits"}})
+	payload, err := m.tmdbGET(ctx, path, url.Values{"language": {metadataLanguageFor(language)}, "append_to_response": {"credits"}})
 	if err != nil {
 		return metadataRecord{}, err
 	}
@@ -910,7 +1287,11 @@ func (m *metadataService) fetchDetails(ctx context.Context, kind string, id int6
 	return rec, nil
 }
 func (m *metadataService) fetchSeason(ctx context.Context, id int64, season int) (metadataSeason, error) {
-	payload, err := m.tmdbGET(ctx, fmt.Sprintf("/tv/%d/season/%d", id, season), url.Values{"language": {metadataLanguage}})
+	return m.fetchSeasonForLanguage(ctx, id, season, metadataLanguage)
+}
+
+func (m *metadataService) fetchSeasonForLanguage(ctx context.Context, id int64, season int, language string) (metadataSeason, error) {
+	payload, err := m.tmdbGET(ctx, fmt.Sprintf("/tv/%d/season/%d", id, season), url.Values{"language": {metadataLanguageFor(language)}})
 	if err != nil {
 		return metadataSeason{}, err
 	}

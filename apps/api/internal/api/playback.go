@@ -64,12 +64,13 @@ type mediaPolicyError struct {
 func (e mediaPolicyError) Error() string { return "media request rejected by policy" }
 
 type PlaybackView struct {
-	ID         string    `json:"id"`
-	URL        string    `json:"url"`
-	Format     string    `json:"format"`
-	Title      string    `json:"title"`
-	ContentKey string    `json:"contentKey"`
-	ExpiresAt  time.Time `json:"expiresAt"`
+	ID           string    `json:"id"`
+	URL          string    `json:"url"`
+	Format       string    `json:"format"`
+	Title        string    `json:"title"`
+	ContentKey   string    `json:"contentKey"`
+	IdentityKeys []string  `json:"identityKeys,omitempty"`
+	ExpiresAt    time.Time `json:"expiresAt"`
 }
 
 func (a *API) createPlayback(w http.ResponseWriter, r *http.Request) {
@@ -80,31 +81,32 @@ func (a *API) createPlayback(w http.ResponseWriter, r *http.Request) {
 		SeriesID string `json:"seriesId"`
 	}
 	if decodeJSON(w, r, &input) != nil || !numericID(input.ItemID) || !(input.Kind == "live" || input.Kind == "movie" || input.Kind == "episode") {
-		writeError(w, 400, "INVALID_INPUT", "Invalid playback request")
+		writeError(w, 400, "INVALID_INPUT", "Solicitud de reproducción no válida.")
 		return
 	}
 	sess := requestSession(r)
 	src, ok, err := a.private.sourceFor(r.Context(), sess, input.SourceID)
 	if !ok {
 		if err != nil {
-			writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "Could not load source")
+			writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "No se pudo cargar la fuente.")
 			return
 		}
-		writeError(w, 404, "NOT_FOUND", "Source not found")
+		writeError(w, 404, "NOT_FOUND", "No se encontró la fuente.")
 		return
 	}
 	if err := a.private.ensureSourceActive(r.Context(), src); err != nil {
 		if errors.Is(err, errSourceStore) {
-			writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "Could not validate saved source")
+			writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "No se pudo validar la fuente guardada.")
 		} else {
 			providerError(w, err)
 		}
 		return
 	}
 	var title, key, ext string
+	var selectedEpisode *Episode
 	if input.Kind == "episode" {
 		if !numericID(input.SeriesID) {
-			writeError(w, 400, "INVALID_INPUT", "Invalid episode request")
+			writeError(w, 400, "INVALID_INPUT", "Solicitud de episodio no válida.")
 			return
 		}
 		data, err := a.private.episodes(r.Context(), src, input.SeriesID)
@@ -115,6 +117,8 @@ func (a *API) createPlayback(w http.ResponseWriter, r *http.Request) {
 		for _, ep := range data.episodes[input.SeriesID] {
 			if ep.ID == input.ItemID {
 				title, key, ext = ep.Title, ep.ContentKey, ep.ContainerExtension
+				episode := ep
+				selectedEpisode = &episode
 				break
 			}
 		}
@@ -124,14 +128,14 @@ func (a *API) createPlayback(w http.ResponseWriter, r *http.Request) {
 		if a.cfg.DB != nil {
 			candidate, exists, err = a.private.dbCatalogItem(r.Context(), src, input.Kind, input.ItemID)
 			if err != nil {
-				writeError(w, 503, "SOURCE_STORE_UNAVAILABLE", "Could not load catalog item")
+				writeError(w, 503, "SOURCE_STORE_UNAVAILABLE", "No se pudo cargar el elemento del catálogo.")
 				return
 			}
 		} else {
 			candidate, exists = a.private.authorizedItem(src.ID, input.Kind, input.ItemID)
 		}
 		if !exists || a.cfg.DB == nil && !numericID(candidate.CategoryID) {
-			writeError(w, 404, "NOT_FOUND", "Catalog item not found")
+			writeError(w, 404, "NOT_FOUND", "No se encontró el elemento del catálogo.")
 			return
 		}
 		if a.cfg.DB != nil {
@@ -151,24 +155,24 @@ func (a *API) createPlayback(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if title == "" {
-		writeError(w, 404, "NOT_FOUND", "Catalog item not found")
+		writeError(w, 404, "NOT_FOUND", "No se encontró el elemento del catálogo.")
 		return
 	}
 	if input.Kind == "live" {
 		ext = "m3u8"
 	}
 	if !validPlaybackExtension(ext) {
-		writeError(w, 415, "UNSUPPORTED_FORMAT", "Provider media format is not supported")
+		writeError(w, 415, "UNSUPPORTED_FORMAT", "El formato de medio del proveedor no es compatible.")
 		return
 	}
 	upstream, err := providerMediaURL(src, input.Kind, input.ItemID, ext)
 	if err != nil {
-		writeError(w, 502, "UPSTREAM_ERROR", "Provider request failed")
+		writeError(w, 502, "UPSTREAM_ERROR", "La solicitud al proveedor ha fallado.")
 		return
 	}
 	rootURL, err := url.Parse(upstream)
 	if err != nil || !a.private.allowedHost(rootURL.Hostname()) || !validMediaURL(rootURL) {
-		writeError(w, 502, "UPSTREAM_ERROR", "Provider request failed")
+		writeError(w, 502, "UPSTREAM_ERROR", "La solicitud al proveedor ha fallado.")
 		return
 	}
 	format := "file"
@@ -177,18 +181,19 @@ func (a *API) createPlayback(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := randomToken(18)
 	if err != nil {
-		writeError(w, 500, "INTERNAL", "Could not create playback")
+		writeError(w, 500, "INTERNAL", "No se pudo iniciar la reproducción.")
 		return
 	}
 	asset, err := randomToken(18)
 	if err != nil {
-		writeError(w, 500, "INTERNAL", "Could not create playback")
+		writeError(w, 500, "INTERNAL", "No se pudo iniciar la reproducción.")
 		return
 	}
 	playCtx, cancel := context.WithCancel(context.Background())
 	mediaCtx, mediaCancel := context.WithCancel(playCtx)
 	now := time.Now()
-	p := &playback{ID: id, UserID: sess.User.ID, SourceID: src.ID, Fingerprint: src.Fingerprint, ExpiresAt: minTime(now.Add(30*time.Second), minTime(sess.Absolute, src.AbsoluteExpiresAt)), Title: title, ContentKey: key, Format: format, RootAsset: asset, Assets: map[string]string{asset: upstream}, AssetByURL: map[string]string{upstream: asset}, AssetUsed: map[string]time.Time{asset: now}, Ctx: playCtx, Cancel: cancel, Done: make(chan struct{}), MediaCtx: mediaCtx, MediaCancel: mediaCancel}
+	traktIdentity := a.resolveTraktPlaybackIdentity(r.Context(), sess.User.ID, src.ID, input.Kind, input.ItemID, input.SeriesID, selectedEpisode)
+	p := &playback{ID: id, UserID: sess.User.ID, SourceID: src.ID, Fingerprint: src.Fingerprint, ExpiresAt: minTime(now.Add(30*time.Second), minTime(sess.Absolute, src.AbsoluteExpiresAt)), StartedAt: now, Title: title, Kind: input.Kind, ContentKey: key, TraktIdentity: traktIdentity, Format: format, RootAsset: asset, Assets: map[string]string{asset: upstream}, AssetByURL: map[string]string{upstream: asset}, AssetUsed: map[string]time.Time{asset: now}, Ctx: playCtx, Cancel: cancel, Done: make(chan struct{}), MediaCtx: mediaCtx, MediaCancel: mediaCancel}
 	a.private.storeMu.Lock()
 	checkCtx, checkCancel := context.WithTimeout(r.Context(), 5*time.Second)
 	if err := a.private.checkSourceSession(checkCtx, sess); err != nil {
@@ -196,9 +201,9 @@ func (a *API) createPlayback(w http.ResponseWriter, r *http.Request) {
 		a.private.storeMu.Unlock()
 		cancel()
 		if errors.Is(err, errSourceSessionRevoked) {
-			writeError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Authentication required")
+			writeError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Se requiere iniciar sesión.")
 		} else {
-			writeError(w, http.StatusServiceUnavailable, "UNAVAILABLE", "Could not verify session")
+			writeError(w, http.StatusServiceUnavailable, "UNAVAILABLE", "No se pudo verificar la sesión.")
 		}
 		return
 	}
@@ -208,7 +213,7 @@ func (a *API) createPlayback(w http.ResponseWriter, r *http.Request) {
 		a.private.mu.Unlock()
 		a.private.storeMu.Unlock()
 		cancel()
-		writeError(w, http.StatusServiceUnavailable, "SHUTTING_DOWN", "Service is shutting down")
+		writeError(w, http.StatusServiceUnavailable, "SHUTTING_DOWN", "El servicio se está cerrando.")
 		return
 	}
 	for existingID, existing := range a.private.playbacks {
@@ -220,7 +225,7 @@ func (a *API) createPlayback(w http.ResponseWriter, r *http.Request) {
 		a.private.mu.Unlock()
 		a.private.storeMu.Unlock()
 		cancel()
-		writeError(w, 404, "NOT_FOUND", "Source not found")
+		writeError(w, 404, "NOT_FOUND", "No se encontró la fuente.")
 		return
 	}
 	active := a.private.leases[src.Fingerprint]
@@ -228,7 +233,7 @@ func (a *API) createPlayback(w http.ResponseWriter, r *http.Request) {
 		a.private.mu.Unlock()
 		a.private.storeMu.Unlock()
 		cancel()
-		writeError(w, 409, "PLAYBACK_LIMIT", "This provider account is already in use")
+		writeError(w, 409, "PLAYBACK_LIMIT", "Esta cuenta del proveedor ya está en uso.")
 		return
 	}
 	if active == nil {
@@ -237,9 +242,11 @@ func (a *API) createPlayback(w http.ResponseWriter, r *http.Request) {
 	}
 	active[id] = struct{}{}
 	a.private.playbacks[id] = p
+	expiresAt := p.ExpiresAt
+	identityKeys := traktIdentityKeys(p.TraktIdentity)
 	a.private.mu.Unlock()
 	a.private.storeMu.Unlock()
-	writeJSON(w, 201, PlaybackView{id, "/api/v1/media/" + id + "/" + asset, format, title, key, p.ExpiresAt})
+	writeJSON(w, 201, PlaybackView{ID: id, URL: "/api/v1/media/" + id + "/" + asset, Format: format, Title: title, ContentKey: key, IdentityKeys: identityKeys, ExpiresAt: expiresAt})
 }
 
 func (a *API) heartbeatPlayback(w http.ResponseWriter, r *http.Request) {
@@ -249,13 +256,13 @@ func (a *API) heartbeatPlayback(w http.ResponseWriter, r *http.Request) {
 	defer a.private.mu.Unlock()
 	p := a.private.playbacks[id]
 	if p == nil || p.UserID != sess.User.ID || p.Closing || time.Now().After(p.ExpiresAt) {
-		writeError(w, 404, "NOT_FOUND", "Playback not found")
+		writeError(w, 404, "NOT_FOUND", "No se encontró la reproducción.")
 		return
 	}
 	src := a.private.sources[p.SourceID]
 	if src == nil || src.UserID != sess.User.ID {
 		a.private.releasePlaybackLocked(id)
-		writeError(w, 404, "NOT_FOUND", "Playback not found")
+		writeError(w, 404, "NOT_FOUND", "No se encontró la reproducción.")
 		return
 	}
 	now := time.Now()
@@ -273,18 +280,19 @@ func (a *API) playbackDiagnostic(w http.ResponseWriter, r *http.Request) {
 	defer a.private.mu.Unlock()
 	p := a.private.playbacks[id]
 	if p == nil || p.UserID != sess.User.ID || p.Closing || time.Now().After(p.ExpiresAt) {
-		writeError(w, http.StatusNotFound, "NOT_FOUND", "Playback not found")
+		writeError(w, http.StatusNotFound, "NOT_FOUND", "No se encontró la reproducción.")
 		return
 	}
 	src := a.private.sources[p.SourceID]
 	if src == nil || src.UserID != sess.User.ID || time.Now().After(src.ExpiresAt) {
-		writeError(w, http.StatusNotFound, "NOT_FOUND", "Playback not found")
+		writeError(w, http.StatusNotFound, "NOT_FOUND", "No se encontró la reproducción.")
 		return
 	}
 	diagnostic := p.Diagnostic
 	if diagnostic.Cause == "" {
 		diagnostic.Cause = diagnosticNone
 	}
+	diagnostic.LastFailure = p.LastFailure
 	writeJSON(w, http.StatusOK, diagnostic)
 }
 
@@ -295,7 +303,7 @@ func (a *API) deletePlayback(w http.ResponseWriter, r *http.Request) {
 	p := a.private.playbacks[id]
 	if p != nil && p.UserID != sess.User.ID {
 		a.private.mu.Unlock()
-		writeError(w, 404, "NOT_FOUND", "Playback not found")
+		writeError(w, 404, "NOT_FOUND", "No se encontró la reproducción.")
 		return
 	}
 	if p != nil {
@@ -306,7 +314,7 @@ func (a *API) deletePlayback(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-p.Done:
 		case <-time.After(5 * time.Second):
-			writeError(w, 504, "PLAYBACK_CLOSING", "Playback requests are still closing")
+			writeError(w, 504, "PLAYBACK_CLOSING", "Las solicitudes de reproducción aún se están cerrando.")
 			return
 		}
 	}
@@ -315,7 +323,7 @@ func (a *API) deletePlayback(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) proxyMedia(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "Media method is not supported")
+		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "Método de medio no compatible.")
 		return
 	}
 	sess := requestSession(r)
@@ -324,7 +332,7 @@ func (a *API) proxyMedia(w http.ResponseWriter, r *http.Request) {
 	p := a.private.playbacks[id]
 	if p == nil || p.UserID != sess.User.ID || p.Closing || time.Now().After(p.ExpiresAt) {
 		a.private.mu.Unlock()
-		writeError(w, 404, "NOT_FOUND", "Media not found")
+		writeError(w, 404, "NOT_FOUND", "No se encontró el medio.")
 		return
 	}
 	if p.VOD != nil {
@@ -336,7 +344,7 @@ func (a *API) proxyMedia(w http.ResponseWriter, r *http.Request) {
 	upstream := p.Assets[assetID]
 	if src == nil || src.UserID != sess.User.ID || time.Now().After(src.ExpiresAt) || upstream == "" {
 		a.private.mu.Unlock()
-		writeError(w, 404, "NOT_FOUND", "Media not found")
+		writeError(w, 404, "NOT_FOUND", "No se encontró el medio.")
 		return
 	}
 	p.Active++
@@ -345,8 +353,9 @@ func (a *API) proxyMedia(w http.ResponseWriter, r *http.Request) {
 	}
 	if assetID == p.RootAsset {
 		p.DiagnosticGeneration++
-		p.Diagnostic = PlaybackDiagnostic{Cause: diagnosticNone}
+		p.Diagnostic = PlaybackDiagnostic{Cause: diagnosticNone, LastFailure: p.LastFailure}
 	}
+	resourceType := playbackResourceType(p, assetID, upstream)
 	diagnosticGeneration := p.DiagnosticGeneration
 	src.Activity = time.Now()
 	src.ExpiresAt = minTime(time.Now().Add(30*time.Minute), src.AbsoluteExpiresAt)
@@ -358,19 +367,25 @@ func (a *API) proxyMedia(w http.ResponseWriter, r *http.Request) {
 	defer a.private.endMediaRequest(id, p)
 	u, err := url.Parse(upstream)
 	if err != nil || !validMediaURL(u) {
-		a.setPlaybackDiagnostic(p, diagnosticGeneration, diagnosticDestinationRejected, 0)
-		writeError(w, 502, "UPSTREAM_ERROR", "Provider request failed")
+		a.setPlaybackDiagnostic(p, diagnosticGeneration, diagnosticDestinationRejected, 0, resourceType)
+		writeError(w, 502, "UPSTREAM_ERROR", "La solicitud al proveedor ha fallado.")
 		return
 	}
 	ctx, cancel := context.WithCancel(r.Context())
 	attempt := &mediaAttempt{}
 	ctx = context.WithValue(ctx, mediaAttemptKey{}, attempt)
-	stop := context.AfterFunc(playCtx, cancel)
+	writeControl := http.NewResponseController(w)
+	stop := context.AfterFunc(playCtx, func() {
+		cancel()
+		// A mode switch or logout cancels playCtx. Unblock a potentially stuck
+		// write to a slow media client so the old request drains promptly.
+		_ = writeControl.SetWriteDeadline(time.Now())
+	})
 	defer func() { stop(); cancel() }()
 	req, err := http.NewRequestWithContext(ctx, r.Method, u.String(), nil)
 	if err != nil {
-		a.setPlaybackDiagnostic(p, diagnosticGeneration, diagnosticInvalidResponse, 0)
-		writeError(w, 502, "UPSTREAM_ERROR", "Provider request failed")
+		a.setPlaybackDiagnostic(p, diagnosticGeneration, diagnosticInvalidResponse, 0, resourceType)
+		writeError(w, 502, "UPSTREAM_ERROR", "La solicitud al proveedor ha fallado.")
 		return
 	}
 	for _, header := range []string{"Range", "If-Range"} {
@@ -388,8 +403,8 @@ func (a *API) proxyMedia(w http.ResponseWriter, r *http.Request) {
 		if cause == "" {
 			cause = classifyMediaError(err)
 		}
-		a.setPlaybackDiagnostic(p, diagnosticGeneration, cause, 0)
-		writeError(w, 502, "UPSTREAM_ERROR", "Provider request failed")
+		a.setPlaybackDiagnostic(p, diagnosticGeneration, cause, 0, resourceType)
+		writeError(w, 502, "UPSTREAM_ERROR", "La solicitud al proveedor ha fallado.")
 		return
 	}
 	defer resp.Body.Close()
@@ -398,13 +413,13 @@ func (a *API) proxyMedia(w http.ResponseWriter, r *http.Request) {
 		if cause == "" {
 			cause = diagnosticInvalidResponse
 		}
-		a.setPlaybackDiagnostic(p, diagnosticGeneration, cause, 0)
-		writeError(w, 502, "UPSTREAM_ERROR", "Provider request failed")
+		a.setPlaybackDiagnostic(p, diagnosticGeneration, cause, 0, resourceType)
+		writeError(w, 502, "UPSTREAM_ERROR", "La solicitud al proveedor ha fallado.")
 		return
 	}
 	if resp.StatusCode != 200 && resp.StatusCode != 206 && resp.StatusCode != 416 {
-		a.setPlaybackDiagnostic(p, diagnosticGeneration, diagnosticUpstreamStatus, resp.StatusCode)
-		writeError(w, 502, "UPSTREAM_ERROR", "Provider request failed")
+		a.setPlaybackDiagnostic(p, diagnosticGeneration, diagnosticUpstreamStatus, resp.StatusCode, resourceType)
+		writeError(w, 502, "UPSTREAM_ERROR", "La solicitud al proveedor ha fallado.")
 		return
 	}
 	if assetID == p.RootAsset {
@@ -434,19 +449,19 @@ func (a *API) proxyMedia(w http.ResponseWriter, r *http.Request) {
 		if isManifest {
 			body, err := io.ReadAll(io.LimitReader(manifestReader, (5<<20)+1))
 			if err != nil {
-				a.setPlaybackDiagnostic(p, diagnosticGeneration, classifyMediaError(err), 0)
-				writeError(w, 502, "UPSTREAM_ERROR", "Provider request failed")
+				a.setPlaybackDiagnostic(p, diagnosticGeneration, classifyMediaError(err), 0, resourceType)
+				writeError(w, 502, "UPSTREAM_ERROR", "La solicitud al proveedor ha fallado.")
 				return
 			}
 			if len(body) > 5<<20 {
-				a.setPlaybackDiagnostic(p, diagnosticGeneration, diagnosticInvalidResponse, 0)
-				writeError(w, 502, "UPSTREAM_ERROR", "Provider request failed")
+				a.setPlaybackDiagnostic(p, diagnosticGeneration, diagnosticInvalidResponse, 0, resourceType)
+				writeError(w, 502, "UPSTREAM_ERROR", "La solicitud al proveedor ha fallado.")
 				return
 			}
 			manifestText := strings.TrimSpace(strings.TrimPrefix(string(body), "\ufeff"))
 			if !strings.HasPrefix(manifestText, "#EXTM3U") {
-				a.setPlaybackDiagnostic(p, diagnosticGeneration, diagnosticInvalidResponse, 0)
-				writeError(w, 502, "UPSTREAM_ERROR", "Provider request failed")
+				a.setPlaybackDiagnostic(p, diagnosticGeneration, diagnosticInvalidResponse, 0, resourceType)
+				writeError(w, 502, "UPSTREAM_ERROR", "La solicitud al proveedor ha fallado.")
 				return
 			}
 			manifestURL := u
@@ -459,8 +474,8 @@ func (a *API) proxyMedia(w http.ResponseWriter, r *http.Request) {
 				if policyCause := classifyMediaError(err); policyCause == diagnosticDestinationRejected || policyCause == diagnosticRedirectLimit {
 					cause = policyCause
 				}
-				a.setPlaybackDiagnostic(p, diagnosticGeneration, cause, 0)
-				writeError(w, 502, "UPSTREAM_ERROR", "Provider request failed")
+				a.setPlaybackDiagnostic(p, diagnosticGeneration, cause, 0, resourceType)
+				writeError(w, 502, "UPSTREAM_ERROR", "La solicitud al proveedor ha fallado.")
 				return
 			}
 			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
@@ -476,23 +491,30 @@ func (a *API) proxyMedia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := io.Copy(w, stream); err != nil && r.Context().Err() == nil {
-		a.setPlaybackDiagnostic(p, diagnosticGeneration, classifyMediaError(err), 0)
+		a.setPlaybackDiagnostic(p, diagnosticGeneration, classifyMediaError(err), 0, resourceType)
 	}
 }
 
-// requestMediaWithRetry retries only idempotent media requests that receive a
-// transient server error. Providers occasionally return a brief 5xx while
-// starting a VOD stream; a small bounded retry avoids making the user reload.
+// requestMediaWithRetry retries idempotent media requests that hit a transient
+// transport failure or a brief upstream 5xx. Providers occasionally reset a
+// connection while starting or rotating a live stream; a small bounded retry
+// lets the player continue without exposing a single blip as a fatal error.
 func requestMediaWithRetry(client *http.Client, req *http.Request) (*http.Response, error) {
 	for attempt := 0; ; attempt++ {
 		resp, err := client.Do(req.Clone(req.Context()))
-		if err != nil || resp == nil || !retryableMediaStatus(resp.StatusCode) || attempt >= mediaUpstreamRetries {
+		if err != nil {
+			if req.Context().Err() != nil || attempt >= mediaUpstreamRetries {
+				return resp, err
+			}
+			var policyErr mediaPolicyError
+			if errors.As(err, &policyErr) {
+				return resp, err
+			}
+		} else if resp == nil || !retryableMediaStatus(resp.StatusCode) || attempt >= mediaUpstreamRetries {
 			return resp, err
-		}
-
-		// Do not reuse a response body from a failed attempt or let its payload
-		// reach the player. Closing it immediately also bounds retry latency.
-		if resp.Body != nil {
+		} else if resp.Body != nil {
+			// Do not reuse a response body from a failed attempt or let its payload
+			// reach the player. Closing it immediately also bounds retry latency.
 			_ = resp.Body.Close()
 		}
 		timer := time.NewTimer(time.Duration(attempt+1) * 150 * time.Millisecond)
@@ -514,14 +536,52 @@ func retryableMediaStatus(status int) bool {
 	}
 }
 
-func (a *API) setPlaybackDiagnostic(p *playback, generation uint64, cause string, upstreamStatus int) {
-	if cause == "" {
+func playbackResourceType(p *playback, assetID, upstream string) string {
+	if p == nil {
+		return "unknown"
+	}
+	if p.Format != "hls" {
+		if assetID == p.RootAsset {
+			return "file"
+		}
+		return "unknown"
+	}
+	if assetID == p.RootAsset {
+		return "manifest"
+	}
+	if parsed, err := url.Parse(upstream); err == nil && strings.EqualFold(path.Ext(parsed.Path), ".m3u8") {
+		return "playlist"
+	}
+	return "segment"
+}
+
+func (a *API) setPlaybackDiagnostic(p *playback, generation uint64, cause string, upstreamStatus int, resourceType string) {
+	switch cause {
+	case diagnosticUpstreamStatus, diagnosticTimeout, diagnosticDNSConnection, diagnosticTLS, diagnosticDestinationRejected, diagnosticRedirectLimit, diagnosticInvalidResponse, diagnosticTranscoderFailed:
+	default:
 		cause = diagnosticUnknown
+	}
+	switch resourceType {
+	case "manifest", "playlist", "segment", "file":
+	default:
+		resourceType = "unknown"
 	}
 	a.private.mu.Lock()
 	defer a.private.mu.Unlock()
 	if current := a.private.playbacks[p.ID]; current == p && p.DiagnosticGeneration == generation && !p.Closing && time.Now().Before(p.ExpiresAt) {
-		p.Diagnostic = PlaybackDiagnostic{Cause: cause, UpstreamStatus: upstreamStatus}
+		failureCount := uint16(1)
+		if p.LastFailure != nil {
+			failureCount = p.LastFailure.FailureCount
+			if failureCount < 999 {
+				failureCount++
+			}
+		}
+		failure := &PlaybackMediaFailure{
+			Cause: cause, UpstreamStatus: upstreamStatus, ResourceType: resourceType,
+			OccurredAt: time.Now().UTC(), FailureCount: failureCount,
+		}
+		p.LastFailure = failure
+		p.Diagnostic = PlaybackDiagnostic{Cause: cause, UpstreamStatus: upstreamStatus, LastFailure: failure}
 	}
 }
 
@@ -581,7 +641,7 @@ func isHLSManifestPrefix(prefix []byte) bool {
 }
 
 func (s *privateState) newMediaClient() *http.Client {
-	return &http.Client{Transport: &http.Transport{Proxy: nil, ForceAttemptHTTP2: true, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 30 * time.Second, IdleConnTimeout: 30 * time.Second, DialContext: s.dialMediaPublic}, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	return &http.Client{Transport: &http.Transport{Proxy: nil, ForceAttemptHTTP2: true, MaxIdleConns: 64, MaxIdleConnsPerHost: 16, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 30 * time.Second, IdleConnTimeout: 60 * time.Second, DialContext: s.dialMediaPublic}, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		attempt, _ := req.Context().Value(mediaAttemptKey{}).(*mediaAttempt)
 		if len(via) > 8 {
 			attempt.setCause(diagnosticRedirectLimit)

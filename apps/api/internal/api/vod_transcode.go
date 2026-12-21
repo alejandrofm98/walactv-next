@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -29,6 +30,7 @@ const (
 type vodJob struct {
 	generation      string
 	offset          float64
+	duration        float64
 	trackRevision   string
 	audioTrackID    string
 	subtitleTrackID string
@@ -42,7 +44,6 @@ type vodJob struct {
 	startOnce       sync.Once
 	doneOnce        sync.Once
 	inputURL        string
-	inputSlots      chan struct{}
 	lastUse         atomic.Int64
 	failed          atomic.Bool
 	bytes           atomic.Int64
@@ -108,12 +109,14 @@ func (a *API) startVODTranscode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		OffsetSeconds   float64 `json:"offsetSeconds"`
-		TrackRevision   string  `json:"trackRevision,omitempty"`
-		AudioTrackID    string  `json:"audioTrackId,omitempty"`
-		SubtitleTrackID string  `json:"subtitleTrackId,omitempty"`
+		OffsetSeconds   float64  `json:"offsetSeconds"`
+		DurationSeconds *float64 `json:"durationSeconds,omitempty"`
+		TrackRevision   string   `json:"trackRevision,omitempty"`
+		AudioTrackID    string   `json:"audioTrackId,omitempty"`
+		SubtitleTrackID string   `json:"subtitleTrackId,omitempty"`
 	}
-	if decodeJSON(w, r, &input) != nil || input.OffsetSeconds < 0 || input.OffsetSeconds > 24*60*60 {
+	if decodeJSON(w, r, &input) != nil || input.OffsetSeconds < 0 || input.OffsetSeconds > 24*60*60 ||
+		input.DurationSeconds != nil && (math.IsNaN(*input.DurationSeconds) || math.IsInf(*input.DurationSeconds, 0) || *input.DurationSeconds < 0) {
 		writeError(w, http.StatusBadRequest, "INVALID_INPUT", "La posición solicitada no es válida")
 		return
 	}
@@ -127,8 +130,14 @@ func (a *API) startVODTranscode(w http.ResponseWriter, r *http.Request) {
 	p := a.private.playbacks[id]
 	if p == nil || p.UserID != sess.User.ID || p.Closing || time.Now().After(p.ExpiresAt) || (p.Format != "file") {
 		a.private.mu.Unlock()
-		writeError(w, http.StatusNotFound, "NOT_FOUND", "Playback no encontrado")
+		writeError(w, http.StatusNotFound, "NOT_FOUND", "Reproducción no encontrada")
 		return
+	}
+	if p.MediaDuration <= 0 && p.Tracks != nil && p.Tracks.duration > 0 {
+		p.MediaDuration = p.Tracks.duration
+	}
+	if p.MediaDuration <= 0 && input.DurationSeconds != nil && *input.DurationSeconds > 0 && *input.DurationSeconds <= 7*24*3600 {
+		p.MediaDuration = *input.DurationSeconds
 	}
 	audioStream, subtitleStream := -1, -1
 	if input.AudioTrackID != "" || input.SubtitleTrackID != "" || input.TrackRevision != "" {
@@ -158,10 +167,15 @@ func (a *API) startVODTranscode(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "TRANSCODER_PREPARING", "La conversión solicitada se está preparando")
 			return
 		}
+		if job.duration <= 0 && p.MediaDuration > 0 {
+			job.duration = p.MediaDuration
+		}
 		a.private.mu.Unlock()
 		select {
 		case <-job.started:
 			writeJSON(w, http.StatusOK, a.vodView(p, job))
+		case <-job.done:
+			writeError(w, http.StatusBadGateway, "TRANSCODER_FAILED", "El archivo no pudo convertirse a un formato compatible")
 		case <-r.Context().Done():
 		case <-time.After(vodStartupLimit):
 			writeError(w, http.StatusGatewayTimeout, "TRANSCODER_TIMEOUT", "La versión compatible no se preparó a tiempo")
@@ -175,7 +189,7 @@ func (a *API) startVODTranscode(w http.ResponseWriter, r *http.Request) {
 	// A conversion is a mode transition. Prevent new direct reads while the
 	// current playback requests drain; the same playback lease remains active.
 	markerCtx, markerCancel := context.WithCancel(context.Background())
-	marker := &vodJob{generation: "pending", offset: input.OffsetSeconds, ctx: markerCtx, cancel: markerCancel, started: make(chan struct{}), done: make(chan struct{}), pending: true}
+	marker := &vodJob{generation: "pending", offset: input.OffsetSeconds, ctx: markerCtx, cancel: markerCancel, started: make(chan struct{}), done: make(chan struct{}), pending: true, audioStream: -1, subtitleStream: -1}
 	p.VOD = marker
 	if p.MediaCancel != nil {
 		p.MediaCancel()
@@ -186,6 +200,7 @@ func (a *API) startVODTranscode(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		if finishMarker {
 			marker.finish()
+			marker.cancel()
 		}
 	}()
 	if previous != nil {
@@ -204,7 +219,7 @@ func (a *API) startVODTranscode(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-playDone: // playback was concurrently removed
 			a.clearVODMarker(p, marker)
-			writeError(w, http.StatusNotFound, "NOT_FOUND", "Playback no encontrado")
+			writeError(w, http.StatusNotFound, "NOT_FOUND", "Reproducción no encontrada")
 			return
 		default:
 		}
@@ -218,6 +233,35 @@ func (a *API) startVODTranscode(w http.ResponseWriter, r *http.Request) {
 	if marker.ctx.Err() != nil {
 		a.clearVODMarker(p, marker)
 		writeError(w, http.StatusConflict, "TRANSCODER_CLOSING", "La conversión se está cancelando")
+		return
+	}
+	needDurationProbe := false
+	a.private.mu.Lock()
+	if a.private.playbacks[id] == p && p.VOD == marker && !p.Closing && !a.private.shuttingDown && p.MediaDuration <= 0 {
+		needDurationProbe = true
+	}
+	a.private.mu.Unlock()
+	if needDurationProbe {
+		probeCtx, cancelProbe := context.WithCancel(r.Context())
+		stopProbe := context.AfterFunc(marker.ctx, cancelProbe)
+		probed, probeErr := a.runVODProbe(probeCtx, p, marker)
+		stopProbe()
+		cancelProbe()
+		if probeErr == nil {
+			a.private.mu.Lock()
+			if a.private.playbacks[id] == p && p.VOD == marker && !p.Closing {
+				if p.MediaDuration <= 0 && probed.duration > 0 {
+					p.MediaDuration = probed.duration
+				}
+				if p.Tracks == nil && len(probed.tracks) > 0 {
+					p.Tracks = &vodTrackInventory{revision: probed.revision, tracks: probed.tracks, asset: p.RootAsset, assetVersion: probed.assetVersion, partial: probed.partial, duration: probed.duration}
+				}
+			}
+			a.private.mu.Unlock()
+		}
+	}
+	if r.Context().Err() != nil {
+		a.clearVODMarker(p, marker)
 		return
 	}
 	select {
@@ -241,6 +285,7 @@ func (a *API) startVODTranscode(w http.ResponseWriter, r *http.Request) {
 	if a.private.shuttingDown || a.private.playbacks[id] != p || p.Closing || p.VOD != marker || marker.ctx.Err() != nil {
 		a.private.mu.Unlock()
 		job.stop()
+		job.finish()
 		_ = os.RemoveAll(job.dir)
 		if job.stopParent != nil {
 			job.stopParent()
@@ -248,6 +293,9 @@ func (a *API) startVODTranscode(w http.ResponseWriter, r *http.Request) {
 		<-a.private.vodSlots
 		writeError(w, http.StatusConflict, "PLAYBACK_CLOSING", "La reproducción se está cerrando")
 		return
+	}
+	if job.duration <= 0 && p.MediaDuration > 0 {
+		job.duration = p.MediaDuration
 	}
 	p.VOD = job
 	p.Active++
@@ -291,11 +339,13 @@ func (a *API) finishVODTransitionAfterDrain(p *playback, marker, previous *vodJo
 		if !current || closing {
 			a.clearVODMarker(p, marker)
 			marker.finish()
+			marker.cancel()
 			return
 		}
 		if active == 0 {
 			a.clearVODMarker(p, marker)
 			marker.finish()
+			marker.cancel()
 			return
 		}
 		if done != nil {
@@ -303,6 +353,7 @@ func (a *API) finishVODTransitionAfterDrain(p *playback, marker, previous *vodJo
 			case <-done:
 				a.clearVODMarker(p, marker)
 				marker.finish()
+				marker.cancel()
 				return
 			default:
 			}
@@ -317,7 +368,7 @@ func (a *API) cancelVODTranscode(w http.ResponseWriter, r *http.Request) {
 	p := a.private.playbacks[id]
 	if p == nil || p.UserID != sess.User.ID {
 		a.private.mu.Unlock()
-		writeError(w, http.StatusNotFound, "NOT_FOUND", "Playback no encontrado")
+		writeError(w, http.StatusNotFound, "NOT_FOUND", "Reproducción no encontrada")
 		return
 	}
 	job := p.VOD
@@ -346,17 +397,22 @@ func (a *API) serveVODAsset(w http.ResponseWriter, r *http.Request) {
 	sess := requestSession(r)
 	id, generation, asset := r.PathValue("id"), r.PathValue("generation"), r.PathValue("asset")
 	if !validVODAsset(asset) {
-		writeError(w, 404, "NOT_FOUND", "Media not found")
+		writeError(w, 404, "NOT_FOUND", "No se encontró el medio.")
 		return
 	}
 	a.private.mu.Lock()
 	p := a.private.playbacks[id]
 	if p == nil || p.UserID != sess.User.ID || p.Closing || time.Now().After(p.ExpiresAt) || p.VOD == nil || p.VOD.generation != generation {
 		a.private.mu.Unlock()
-		writeError(w, 404, "NOT_FOUND", "Media not found")
+		writeError(w, 404, "NOT_FOUND", "No se encontró el medio.")
 		return
 	}
 	job := p.VOD
+	if job.pending || job.dir == "" || job.generation == "pending" || job.generation == "probe" {
+		a.private.mu.Unlock()
+		writeError(w, 404, "NOT_FOUND", "No se encontró el medio.")
+		return
+	}
 	if job.failed.Load() {
 		a.private.mu.Unlock()
 		writeError(w, 410, "TRANSCODER_FAILED", "La conversión ha terminado")
@@ -389,7 +445,7 @@ func (a *API) serveVODAsset(w http.ResponseWriter, r *http.Request) {
 	file := filepath.Join(dir, asset)
 	st, err := os.Stat(file)
 	if err != nil || !st.Mode().IsRegular() || st.Size() > vodMaxOutputBytes {
-		writeError(w, 404, "NOT_FOUND", "Media not found")
+		writeError(w, 404, "NOT_FOUND", "No se encontró el medio.")
 		return
 	}
 	w.Header().Set("Content-Type", "video/mp2t")
@@ -397,7 +453,7 @@ func (a *API) serveVODAsset(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) vodView(p *playback, job *vodJob) vodTranscodeView {
-	return vodTranscodeView{PlaybackID: p.ID, Generation: job.generation, ManifestURL: fmt.Sprintf("/api/v1/playbacks/%s/transcode/%s/index.m3u8", p.ID, job.generation), OffsetSeconds: job.offset, DurationSeconds: 0, AudioTrackID: job.audioTrackID, SubtitleTrackID: job.subtitleTrackID}
+	return vodTranscodeView{PlaybackID: p.ID, Generation: job.generation, ManifestURL: fmt.Sprintf("/api/v1/playbacks/%s/transcode/%s/index.m3u8", p.ID, job.generation), OffsetSeconds: job.offset, DurationSeconds: job.duration, AudioTrackID: job.audioTrackID, SubtitleTrackID: job.subtitleTrackID}
 }
 
 func (a *API) clearVODMarker(p *playback, job *vodJob) {
@@ -427,7 +483,7 @@ func (a *API) newVODJob(parent context.Context, p *playback, offset float64) (*v
 	_ = os.Chmod(dir, 0700)
 	_ = parent // job lifetime follows playback/session, not the short POST request.
 	ctx, cancel := context.WithTimeout(context.Background(), vodMaxLifetime)
-	job := &vodJob{generation: generation, offset: offset, dir: dir, ctx: ctx, cancel: cancel, done: make(chan struct{}), started: make(chan struct{}), inputSlots: make(chan struct{}, 1)}
+	job := &vodJob{generation: generation, offset: offset, dir: dir, ctx: ctx, cancel: cancel, done: make(chan struct{}), started: make(chan struct{}), audioStream: -1, subtitleStream: -1}
 	job.lastUse.Store(time.Now().UnixNano())
 	return job, nil
 }
@@ -497,15 +553,15 @@ func (a *API) startVODProcess(p *playback, job *vodJob) error {
 			if job.stopParent != nil {
 				job.stopParent()
 			}
-			if job.failed.Load() {
-				a.private.mu.Lock()
-				if a.private.playbacks[p.ID] == p && p.VOD == job && !p.Closing {
-					p.VOD = nil
-					p.MediaCtx, p.MediaCancel = context.WithCancel(p.Ctx)
+			a.private.mu.Lock()
+			if a.private.playbacks[p.ID] == p && p.VOD == job && !p.Closing {
+				p.VOD = nil
+				p.MediaCtx, p.MediaCancel = context.WithCancel(p.Ctx)
+				if job.failed.Load() {
 					p.Diagnostic = job.getFailureDiagnostic()
 				}
-				a.private.mu.Unlock()
 			}
+			a.private.mu.Unlock()
 			a.private.endMediaRequest(p.ID, p)
 			<-a.private.vodSlots
 		}()
@@ -615,7 +671,11 @@ func buildVODFFmpegArgsWithTracks(inputURL, outputDir, ext string, offset float6
 	}
 	args = append(args, "-dn", "-vf", "scale='min(1280,iw)':'min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-crf", "23", "-maxrate", "2500k", "-bufsize", "5000k", "-threads:v", "2", "-c:a", "aac", "-ac", "2", "-b:a", "128k", "-threads:a", "1", "-force_key_frames", "expr:gte(t,n_forced*4)", "-f", "hls", "-hls_time", "4", "-hls_list_size", "12", "-hls_flags", "delete_segments+independent_segments+temp_file", "-hls_segment_filename", filepath.Join(outputDir, "segment_%06d.ts"), "-progress", "pipe:1", filepath.Join(outputDir, "index.m3u8"))
 	if subtitleStream >= 0 {
-		args = append(args, "-map", fmt.Sprintf("0:%d?", subtitleStream), "-c:s", "webvtt", "-flush_packets", "1", "-f", "webvtt", "pipe:3")
+		// Input seeking rewrites the subtitle timeline relative to the first
+		// packet when -copyts is absent. Keep original absolute timestamps for
+		// the subtitle output only, so cues stay aligned after seeking; the HLS
+		// output above keeps its zero-based timeline.
+		args = append(args, "-copyts", "-map", fmt.Sprintf("0:%d?", subtitleStream), "-c:s", "webvtt", "-flush_packets", "1", "-f", "webvtt", "pipe:3")
 	}
 	return args
 }
@@ -625,29 +685,17 @@ func (a *API) serveVODInput(w http.ResponseWriter, r *http.Request, p *playback,
 		http.NotFound(w, r)
 		return
 	}
-	select {
-	case job.inputSlots <- struct{}{}:
-		defer func() { <-job.inputSlots }()
-	case <-r.Context().Done():
-		return
-	case <-job.ctx.Done():
-		http.Error(w, "gone", 410)
-		return
-	case <-time.After(2 * time.Second):
-		http.Error(w, "busy", 429)
-		return
-	}
 	a.private.mu.Lock()
 	current := a.private.playbacks[p.ID] == p && p.VOD == job && !p.Closing
 	upstream := p.Assets[p.RootAsset]
 	a.private.mu.Unlock()
 	if !current {
-		http.Error(w, "gone", 410)
+		http.Error(w, "La reproducción ha finalizado", 410)
 		return
 	}
 	u, err := url.Parse(upstream)
 	if err != nil || !validMediaURL(u) {
-		http.Error(w, "upstream unavailable", 502)
+		http.Error(w, "Contenido no disponible", 502)
 		return
 	}
 	ctx, cancel := context.WithCancel(r.Context())
@@ -655,7 +703,7 @@ func (a *API) serveVODInput(w http.ResponseWriter, r *http.Request, p *playback,
 	defer func() { stop(); cancel() }()
 	req, err := http.NewRequestWithContext(ctx, r.Method, u.String(), nil)
 	if err != nil {
-		http.Error(w, "upstream unavailable", 502)
+		http.Error(w, "Contenido no disponible", 502)
 		return
 	}
 	for _, h := range []string{"Range", "If-Range"} {
@@ -663,16 +711,16 @@ func (a *API) serveVODInput(w http.ResponseWriter, r *http.Request, p *playback,
 			req.Header.Set(h, v)
 		}
 	}
-	resp, err := a.private.media.Do(req)
+	resp, err := requestMediaWithRetry(a.private.media, req)
 	if err != nil {
 		job.setFailureCause(classifyMediaError(err), 0)
-		http.Error(w, "upstream unavailable", 502)
+		http.Error(w, "Contenido no disponible", 502)
 		return
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 && resp.StatusCode != 206 && resp.StatusCode != 416 {
 		job.setFailureCause(diagnosticUpstreamStatus, resp.StatusCode)
-		http.Error(w, "upstream unavailable", 502)
+		http.Error(w, "Contenido no disponible", 502)
 		return
 	}
 	for _, h := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"} {

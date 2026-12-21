@@ -1,224 +1,137 @@
-import { Component, DestroyRef, ElementRef, Injector, OnInit, ViewChild, afterNextRender, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, ElementRef, Injector, OnInit, ViewChild, afterNextRender, computed, effect, inject, signal } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, Router, RouterLink, UrlTree } from '@angular/router';
-import { Subscription, forkJoin, switchMap, takeWhile, timer } from 'rxjs';
+import { ActivatedRoute, NavigationEnd, Router, RouterLink, UrlTree } from '@angular/router';
+import { Subscription, catchError, filter, firstValueFrom, forkJoin, of, switchMap, takeWhile, timer } from 'rxjs';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ApiService } from '../../core/api.service';
 import { AuthService } from '../../core/auth.service';
-import { CatalogViewStateService } from '../../core/catalog-view-state.service';
+import { CatalogNavigationContext, CatalogViewStateService } from '../../core/catalog-view-state.service';
 import { ContentRoutes } from '../../core/content-routes';
-import { AceChannel, CatalogItem, CatalogKind, CatalogLanguage, CatalogStatus, Category, Episode, Favorite, LibrarySection, MetadataResponse, PlaybackKind, Progress, Source } from '../../models';
+import { LocalStorageService } from '../../core/local-storage.service';
+import { TraktDeviceAuthService } from '../../core/trakt-device-auth.service';
+import { LibraryHomeComponent } from './library-home.component';
+import { LibraryFavoritesComponent } from './library-favorites.component';
+import { LibrarySettingsComponent } from './library-settings.component';
+import { LibraryCatalogComponent } from './library-catalog.component';
+import { LibraryDetailComponent } from './library-detail.component';
+import { AccountLanguageOption, CatalogItem, CatalogKind, CatalogLanguage, CatalogStatus, Category, Episode, Favorite, LibraryItemAction, LibraryItemState, LibrarySection, LiveGuide, LiveGuideProgram, MetadataResponse, PlaybackKind, Progress, ProgressResponse, RuntimeVersion, SeriesContinuation, SeriesFollow, Source, SpanishMetadata, TraktStatus } from '../../models';
 
 const SECTIONS: { id: LibrarySection; label: string; glyph: string; group: string }[] = [
-  { id: 'live', label: 'En directo', glyph: 'live', group: 'TU TELEVISIÓN' },
-  { id: 'movie', label: 'Películas', glyph: 'movie', group: 'TU BIBLIOTECA' },
-  { id: 'series', label: 'Series', glyph: 'series', group: 'TU BIBLIOTECA' },
-  { id: 'favorites', label: 'Mi lista', glyph: 'heart', group: 'TU BIBLIOTECA' },
-  { id: 'acestream', label: 'Ace Stream', glyph: 'external', group: 'REPRODUCTORES' },
+  { id: 'home', label: 'Inicio', glyph: 'home', group: 'Explorar' },
+  { id: 'live', label: 'En directo', glyph: 'live', group: 'Explorar' },
+  { id: 'movie', label: 'Películas', glyph: 'movie', group: 'Explorar' },
+  { id: 'series', label: 'Series', glyph: 'series', group: 'Explorar' },
+  { id: 'favorites', label: 'Mi lista', glyph: 'heart', group: 'Explorar' },
+  { id: 'settings', label: 'Ajustes', glyph: 'shield', group: 'Cuenta' },
 ];
 
+interface HomeRecommendationRow { id: string; kicker: string; title: string; items: CatalogItem[]; }
+interface VersionPreference { language: string; resolution: string | null; }
+interface PreviousTraktStatus { status: TraktStatus; checkedAt: string; }
+interface PendingLibraryAction { contentKey: string; title: string; action: 'unwatched' | 'restart'; }
+
+const HOME_GENRE_NAMES: Record<string, string> = {
+  'action': 'Acción', 'adventure': 'Aventura', 'animation': 'Animación', 'comedy': 'Comedia',
+  'crime': 'Crimen', 'documentary': 'Documental', 'drama': 'Drama', 'family': 'Familia',
+  'fantasy': 'Fantasía', 'history': 'Historia', 'horror': 'Terror', 'music': 'Música',
+  'mystery': 'Misterio', 'romance': 'Romance', 'science fiction': 'Ciencia ficción',
+  'sci-fi & fantasy': 'Ciencia ficción y fantasía', 'action & adventure': 'Acción y aventura',
+  'tv movie': 'Película de TV', 'thriller': 'Suspense', 'war': 'Bélica', 'war & politics': 'Bélica y política',
+  'western': 'Western', 'reality': 'Reality show', 'talk': 'Talk show',
+};
+
+const HOME_COPY: Record<string, Record<string, string>> = {
+  'es-ES': {
+    catalog: 'Catálogo', home: 'Inicio', exploreCatalog: 'Explorar catálogo', movies: 'Películas', series: 'Series',
+    progressUnavailable: 'No se pudo sincronizar el progreso de Trakt.', retryProgress: 'Reintentar progreso', availableInIptv: 'Disponible en tu IPTV',
+    movie: 'Película', seriesSingular: 'Serie',
+    viewOptions: 'Ver opciones', explore: 'Explorar', moviesLower: 'películas', seriesLower: 'series', traktProgress: 'Progreso de Trakt',
+    resumePlayback: 'Progreso', continueWatching: 'Seguir viendo', search: 'Buscar', inCatalogToContinue: 'en el catálogo para continuar',
+    searchInCatalog: 'Buscar en el catálogo', continueExact: 'Continuar reproducción', chooseVersion: 'Buscar y elegir versión', openingProgress: 'Abriendo…', loadingRecommendations: 'Cargando recomendaciones', updatingRecommendations: 'Actualizando recomendaciones…',
+    viewingActions: 'Acciones', markWatched: 'Marcar visto', markUnwatched: 'Marcar como no visto', hideContinue: 'Quitar de Seguir viendo', restartPlayback: 'Empezar desde cero', loadingLibraryState: 'Cargando estado…', retryLibraryState: 'Reintentar', refreshTraktState: 'Actualizar Trakt', stateWatched: 'Visto', stateUnwatched: 'No visto', stateHidden: 'Oculto de Seguir viendo', stateVisible: 'Visible en Seguir viendo', localOnly: 'Solo local; Trakt no está actualizado.', noActions: 'Sin acciones de visionado guardadas.', syncPending: 'Pendiente de envío a Trakt.', syncComplete: 'Sincronizado con Trakt.', syncFailed: 'Falló Trakt; guardado local.',
+    someRecommendationsFailed: 'No se cargaron algunas recomendaciones.', updating: 'Actualizando…', retry: 'Reintentar', viewCatalog: 'Ver catálogo',
+    scrollForMore: 'desplázate horizontalmente para ver más títulos', recommendationsUnavailable: 'No se pudieron cargar las recomendaciones',
+    titleInformation: 'Información del título', carousel: 'carrusel', timeOf: 'de', seen: 'visto',
+    noRecommendations: 'Sin recomendaciones', noMoreRecommendations: 'Sin más recomendaciones', tryAgain: 'Reintentar',
+    cinemetaAvailable: 'En tu IPTV', providerCategory: 'Categoría del proveedor', yearReleases: 'Estrenos del año',
+    popularMovies: 'Películas populares', popularSeries: 'Series populares', trending: 'Tendencias',
+    spanishSpain: 'Español (España)', latinSpanish: 'Español latino', english: 'Inglés',
+  },
+  'es-MX': {
+    catalog: 'Catálogo', home: 'Inicio', exploreCatalog: 'Explorar catálogo', movies: 'Películas', series: 'Series',
+    progressUnavailable: 'No se pudo sincronizar el progreso de Trakt.', retryProgress: 'Reintentar progreso', availableInIptv: 'Disponible en tu IPTV',
+    movie: 'Película', seriesSingular: 'Serie',
+    viewOptions: 'Ver opciones', explore: 'Explorar', moviesLower: 'películas', seriesLower: 'series', traktProgress: 'Progreso de Trakt',
+    resumePlayback: 'Progreso', continueWatching: 'Continuar viendo', search: 'Buscar', inCatalogToContinue: 'en el catálogo para continuar',
+    searchInCatalog: 'Buscar en el catálogo', continueExact: 'Continuar reproducción', chooseVersion: 'Buscar y elegir versión', openingProgress: 'Abriendo…', loadingRecommendations: 'Actualizando recomendaciones…',
+    viewingActions: 'Acciones', markWatched: 'Marcar visto', markUnwatched: 'Marcar como no visto', hideContinue: 'Quitar de Continuar viendo', restartPlayback: 'Empezar desde cero', loadingLibraryState: 'Cargando estado…', retryLibraryState: 'Reintentar', refreshTraktState: 'Actualizar Trakt', stateWatched: 'Visto', stateUnwatched: 'No visto', stateHidden: 'Oculto de Continuar viendo', stateVisible: 'Visible en Continuar viendo', localOnly: 'Solo local; Trakt no está actualizado.', noActions: 'Sin acciones de visionado guardadas.', syncPending: 'Pendiente de envío a Trakt.', syncComplete: 'Sincronizado con Trakt.', syncFailed: 'Falló Trakt; guardado local.',
+    someRecommendationsFailed: 'No se cargaron algunas recomendaciones.', updating: 'Actualizando…', retry: 'Reintentar', viewCatalog: 'Ver catálogo',
+    scrollForMore: 'desplázate horizontalmente para ver más títulos', recommendationsUnavailable: 'No se pudieron cargar las recomendaciones',
+    titleInformation: 'Información del título', carousel: 'carrusel', timeOf: 'de', seen: 'visto',
+    noRecommendations: 'Sin recomendaciones', noMoreRecommendations: 'Sin más recomendaciones', tryAgain: 'Reintentar',
+    cinemetaAvailable: 'En tu IPTV', providerCategory: 'Categoría del proveedor', yearReleases: 'Estrenos del año',
+    popularMovies: 'Películas populares', popularSeries: 'Series populares', trending: 'Tendencias',
+    spanishSpain: 'Español de España', latinSpanish: 'Español latino', english: 'Inglés',
+  },
+  'en-US': {
+    catalog: 'Catalog', home: 'Home', exploreCatalog: 'Explore catalog', movies: 'Movies', series: 'Series',
+    progressUnavailable: 'Could not sync Trakt progress.', retryProgress: 'Retry progress', availableInIptv: 'Available on your IPTV',
+    movie: 'Movie', seriesSingular: 'Series',
+    viewOptions: 'View options', explore: 'Explore', moviesLower: 'movies', seriesLower: 'series', traktProgress: 'Trakt progress',
+    resumePlayback: 'Progress', continueWatching: 'Continue watching', search: 'Search', inCatalogToContinue: 'in the catalog to continue',
+    searchInCatalog: 'Find in catalog', continueExact: 'Continue playback', chooseVersion: 'Find and choose a version', openingProgress: 'Opening…', loadingRecommendations: 'Loading recommendations', updatingRecommendations: 'Updating recommendations…',
+    viewingActions: 'Actions', markWatched: 'Mark watched', markUnwatched: 'Mark as unwatched', hideContinue: 'Remove from Continue watching', restartPlayback: 'Start over', loadingLibraryState: 'Loading state…', retryLibraryState: 'Retry', refreshTraktState: 'Refresh Trakt', stateWatched: 'Watched', stateUnwatched: 'Not watched', stateHidden: 'Hidden from Continue watching', stateVisible: 'Visible in Continue watching', localOnly: 'Local only; Trakt is not up to date.', noActions: 'No viewing actions saved yet.', syncPending: 'Waiting to sync with Trakt.', syncComplete: 'Synced with Trakt.', syncFailed: 'Trakt sync failed; saved locally.',
+    someRecommendationsFailed: 'Some recommendations failed to load.', updating: 'Updating…', retry: 'Retry', viewCatalog: 'View catalog',
+    scrollForMore: 'scroll horizontally to see more titles', recommendationsUnavailable: 'Recommendations could not be loaded',
+    titleInformation: 'Title information', carousel: 'carousel', timeOf: 'of', seen: 'watched',
+    noRecommendations: 'No recommendations', noMoreRecommendations: 'No more recommendations', tryAgain: 'Retry',
+    cinemetaAvailable: 'On your IPTV', providerCategory: 'Provider category', yearReleases: 'New this year',
+    popularMovies: 'Popular movies', popularSeries: 'Popular series', trending: 'Trending',
+    spanishSpain: 'Spanish (Spain)', latinSpanish: 'Latin American Spanish', english: 'English',
+  },
+};
+
 @Component({
+  selector: 'wtv-library',
   standalone: true,
-  imports: [FormsModule, RouterLink],
-  template: `
-    <div class="app-frame">
-      <aside class="sidebar">
-        <a class="brand" routerLink="/" (click)="selectSection('live')"><span class="brand-mark"><img src="/logo.png" alt="" width="36" height="19"></span><span>walac<span>tv</span></span></a>
-        <div class="sidebar-rule"></div>
-        @for (group of groups(); track group.name) {
-          <p class="nav-label">{{ group.name }}</p>
-          @for (item of group.items; track item.id) {
-            <button class="nav-link" [class.active]="section() === item.id" (click)="selectSection(item.id)"><span class="nav-glyph"><svg aria-hidden="true"><use [attr.href]="'/icons.svg#' + item.glyph"/></svg></span>{{ item.label }} @if(item.id === 'live'){<i class="nav-live"></i>}</button>
-          }
-        }
-        <div class="sidebar-bottom">
-          <div class="source-status" [class.connected]="source()"><span class="status-ring"></span><div><strong>{{ source() ? (source()?.saved ? 'Fuente guardada' : 'Fuente conectada') : 'Sin fuente IPTV' }}</strong><small>{{ source()?.label || 'Añade tu lista privada' }}</small></div></div>
-          @if (source()) { <button class="text-action" (click)="openDeleteConfirmation($event)">Eliminar fuente guardada</button> }
-          <div class="profile-line"><span class="avatar">{{ initials() }}</span><span class="profile-name">{{ auth.user()?.username }}</span><button class="logout" title="Cerrar sesión" aria-label="Cerrar sesión" (click)="logout()"><svg aria-hidden="true"><use href="/icons.svg#logout"/></svg></button></div>
-        </div>
-      </aside>
-
-      <main #mainContent class="main-area" tabindex="-1">
-        <header class="topbar">
-          <div class="mobile-brand"><span class="brand-mark"><img src="/logo.png" alt="" width="36" height="19"></span>walac<span>tv</span></div>
-          <div class="breadcrumb"><span>INICIO</span><b>/</b>{{ sectionLabel().toUpperCase() }}</div>
-          <div class="topbar-right"><button class="user-pill" aria-label="Cerrar sesión" (click)="logout()"><span>{{ initials() }}</span>Cerrar sesión</button></div>
-        </header>
-
-        <nav class="mobile-nav" aria-label="Secciones">
-          @for (item of sections; track item.id) { <button [class.active]="section() === item.id" (click)="selectSection(item.id)"><span><svg aria-hidden="true"><use [attr.href]="'/icons.svg#' + item.glyph"/></svg></span>{{ item.label }}</button> }
-          @if(source()) { <button class="mobile-source" (click)="openDeleteConfirmation($event)"><span><svg aria-hidden="true"><use href="/icons.svg#screen-signal"/></svg></span>Eliminar fuente</button> }
-        </nav>
-
-        @if (sourcesFailed() && section() !== 'acestream' && section() !== 'favorites') {
-          <section class="source-recovery source-recovery-error"><span class="recovery-error-icon">!</span><strong>No se pudo recuperar tu fuente guardada</strong><small>No se ha cambiado tu lista. Comprueba que el servicio está disponible e inténtalo de nuevo.</small><button class="lime-button" [disabled]="sourcesLoading()" (click)="loadSources()">{{ sourcesLoading() ? 'Reintentando…' : 'Reintentar' }}</button></section>
-        } @else if (sourcesLoading() && section() !== 'acestream' && section() !== 'favorites') {
-          <section class="source-recovery"><span class="loader"></span><strong>Cargando fuente…</strong></section>
-        } @else if (route.snapshot.data['screen'] === 'detail' && !source()) {
-          <section class="source-recovery source-recovery-error"><span class="recovery-error-icon">!</span><strong>Este enlace no está disponible</strong><small>{{ error() || 'La fuente solicitada no coincide con la fuente activa. Vuelve al catálogo para generar un enlace actual.' }}</small><a class="lime-button" routerLink="/">Volver al catálogo</a></section>
-        } @else if (!source() && section() !== 'acestream' && section() !== 'favorites') {
-          <section class="welcome-layout">
-            <form class="connect-card" (ngSubmit)="connect()">
-              <h1>Añade tu lista</h1>
-              <p>Admite listas M3U y enlaces Xtream, como get.php.</p>
-              <label for="playlist">URL M3U o Xtream</label>
-              <div class="url-field"><span aria-hidden="true"><svg><use href="/icons.svg#external"/></svg></span><input id="playlist" type="text" inputmode="url" autocomplete="off" spellcheck="false" [(ngModel)]="playlistUrl" name="playlist" required></div>
-              <div class="privacy-note"><span aria-hidden="true"><svg><use href="/icons.svg#shield"/></svg></span><span>Se guarda cifrada y no se vuelve a mostrar.</span></div>
-              @if (error()) { <div class="inline-error" role="alert">{{ error() }}</div> }
-              <button class="lime-button connect-button" [disabled]="busy() || !playlistUrl.trim()">{{ busy() ? 'Comprobando lista…' : 'Conectar lista' }} <svg aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg></button>
-            </form>
-          </section>
-        } @else if (section() === 'acestream') {
-          <section class="content-page">
-            <div class="page-heading"><div><h1>Ace <em>Stream</em></h1></div><span class="page-count">CATÁLOGO DE PRUEBA</span></div>
-            <div class="notice-card"><span class="notice-icon" aria-hidden="true"><svg><use href="/icons.svg#external"/></svg></span><div><strong>Necesitas la app Ace Stream</strong><p>Al abrir un canal se inicia la app en Windows, Linux o Android. Ace Stream no está disponible en iPhone ni iPad.</p></div></div>
-            @if (error()) { <div class="inline-error" role="alert">{{ error() }}</div> }
-            <div class="ace-grid">@for (channel of aceChannels(); track channel.id) { <article class="ace-card"><div class="ace-wave" aria-hidden="true">AS</div><div class="ace-info"><h3>{{ channel.name }}</h3><code>{{ channel.contentId.slice(0, 12) }}…</code></div><button (click)="openAce(channel)" aria-label="Abrir {{ channel.name }}"><svg aria-hidden="true"><use href="/icons.svg#external"/></svg></button></article> }</div>
-            @if (!aceChannels().length && !busy()) { <div class="empty-state"><strong>No hay canales Ace Stream.</strong></div> }
-            <div class="manual-ace"><div><strong>ID de Ace Stream</strong><small>40 caracteres hexadecimales.</small></div><form (ngSubmit)="openAceId()"><input name="aceId" [(ngModel)]="aceId" maxlength="40" placeholder="ID de 40 caracteres" autocomplete="off" aria-label="ID de Ace Stream"><button class="lime-button">Abrir canal <svg aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg></button></form></div>
-          </section>
-        } @else if (section() === 'favorites') {
-          <section class="content-page">
-            <div class="page-heading"><div><h1>Mi <em>lista</em></h1></div><span class="page-count">{{ favorites().length }} ELEMENTOS</span></div>
-            @if (favorites().length) { <div class="media-grid">@for (favorite of favorites(); track favorite.id; let i = $index) { <article class="media-card"><div class="poster poster-{{ i % 5 }} saved-poster"><span class="poster-tag">{{ kindName(favorite.kind) }}</span>@if (favorite.kind === 'live') { <span class="poster-title">{{ displayTitle(favorite.title, favorite.kind) }}</span> } @else { <span class="poster-art-fallback" aria-hidden="true"><svg><use [attr.href]="favorite.kind === 'episode' ? '/icons.svg#series' : '/icons.svg#movie'"></use></svg></span> }</div><div class="media-meta"><strong>{{ displayTitle(favorite.title, favorite.kind) }}</strong><button class="favorite active" aria-label="Quitar de mi lista" (click)="removeFavorite(favorite)"><svg aria-hidden="true"><use href="/icons.svg#heart-fill"/></svg></button></div></article> }</div> }
-            @else { <div class="empty-state"><strong>No hay elementos guardados</strong><button class="outline-button" (click)="selectSection('live')">Ver canales <svg aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg></button></div> }
-            @if (progress().length) { <section class="continue-row"><div class="section-heading"><div><h2>Seguir viendo</h2></div></div><div class="progress-list">@for (entry of progress().slice(0,8); track entry.contentKey) { @if (source()) { <button class="progress-item" (click)="resume(entry)"><span class="progress-play"><svg aria-hidden="true"><use href="/icons.svg#play"/></svg></span><span><b>{{ entry.title }}</b><small>{{ formatTime(entry.positionSeconds) }} de {{ formatTime(entry.durationSeconds) }}</small></span><i><span [style.width.%]="entry.durationSeconds ? entry.positionSeconds / entry.durationSeconds * 100 : 0"></span></i></button> } @else { <div class="progress-item static-progress"><span class="progress-play"><svg aria-hidden="true"><use href="/icons.svg#clock"/></svg></span><span><b>{{ entry.title }}</b><small>{{ formatTime(entry.positionSeconds) }} de {{ formatTime(entry.durationSeconds) }} · Conecta tu fuente para reanudar</small></span><i><span [style.width.%]="entry.durationSeconds ? entry.positionSeconds / entry.durationSeconds * 100 : 0"></span></i></div> } }</div></section> }
-          </section>
-        } @else {
-          <section class="content-page">
-            <header class="catalog-heading" [class.catalog-heading-live]="section() === 'live'">
-              <h1>{{ sectionLabel() }}</h1>
-            </header>
-            <div class="catalog-status" [class.status-syncing]="catalogStatus()?.status === 'syncing'" [class.status-error]="catalogStatus()?.status === 'error'" aria-live="polite">
-              <span class="status-orb"></span><div class="status-copy"><strong>{{ catalogStatusLabel() }}</strong><small>{{ catalogStatusDetail() }}</small></div>
-              <button class="refresh-catalog" [disabled]="catalogStatus()?.status === 'syncing'" (click)="refreshCatalog()">{{ catalogStatus()?.status === 'syncing' ? 'Actualizando…' : 'Actualizar lista' }} <svg aria-hidden="true"><use href="/icons.svg#refresh"/></svg></button>
-            </div>
-            @if (section() === 'movie' || section() === 'series') {
-              <div class="discovery-mode"><button class="outline-button" (click)="toggleDiscovery()">{{ viewState.discoveryMode() ? 'Volver al catálogo IPTV' : 'Descubrir con Cinemeta' }}</button>
-                @if (viewState.discoveryMode()) { <span>Atribución Cinemeta · coincidencias IPTV verificadas solo por IMDb.</span> }
-              </div>
-            }
-            <div class="catalog-toolbar"><div class="catalog-results"><span class="live-indicator" [class.is-live]="section() === 'live'"></span><span class="result-count">{{ viewState.discoveryMode() ? items().length + ' coincidencias IPTV' : total() + (total() === 1 ? ' título' : ' títulos') }}</span></div><div class="catalog-actions"><label class="search-box"><span aria-hidden="true"><svg><use href="/icons.svg#search"/></svg></span><input type="search" maxlength="150" [placeholder]="viewState.discoveryMode() ? 'Buscar en Cinemeta…' : 'Buscar por nombre…'" [ngModel]="viewState.discoveryMode() ? viewState.discoverySearchDraft() : search()" (ngModelChange)="viewState.discoveryMode() ? onDiscoverySearch($event) : onSearch($event)" [attr.aria-label]="viewState.discoveryMode() ? 'Búsqueda externa de Cinemeta' : 'Buscar por nombre en todo el catálogo'"></label><select aria-label="Idioma aproximado" [ngModel]="languageId()" (ngModelChange)="chooseLanguage($event)"><option value="">Todos los idiomas</option>@for (language of languages(); track language.id) {<option [value]="language.id">{{ language.name }}</option>}</select><select aria-label="Categoría" [disabled]="categoriesLoading()" [ngModel]="categoryId()" (ngModelChange)="chooseCategory($event)"><option value="">{{ categoriesLoading() ? 'Cargando categorías…' : 'Todas las categorías' }}</option>@for (cat of categories(); track cat.id) {<option [value]="cat.id">{{ cat.name }}</option>}</select></div></div>
-            @if (viewState.discoveryMode()) { <div class="discovery-controls"><label>Género Cinemeta <select [ngModel]="viewState.discoveryGenre()" (ngModelChange)="chooseDiscoveryGenre($event)"><option value="">Popular · todos</option>@for (genre of discoveryGenresForSection(); track genre.id) { <option [value]="genre.id">{{ genre.label }}</option> }</select></label><button class="outline-button" (click)="submitDiscoverySearch()">Buscar con Cinemeta</button><small>La búsqueda se envía solo al confirmar.</small></div> }
-            <p class="language-note">Los idiomas se infieren de las etiquetas del proveedor; pueden no coincidir con las pistas de audio.</p>
-            @if (error()) { <div class="inline-error" role="alert">{{ error() }} <button (click)="retryContent()">Reintentar</button><a routerLink="/" [state]="contentNavigationState()">Volver al catálogo</a></div> }
-            @if (busy()) { <div class="loading-grid">@for (_ of [1,2,3,4,5,6,7,8]; track $index) {<div class="skeleton"></div>}</div> }
-            @else if (items().length) {
-              <div class="media-grid">@for (item of items(); track item.kind + ':' + item.id + ':' + item.categoryId; let i = $index) {<article class="media-card"><a class="poster poster-{{ i % 8 }}" [class.poster-live]="section() === 'live'" [routerLink]="itemUrl(item)" [state]="contentNavigationState(item.kind + ':' + item.id)" [attr.data-content-key]="item.kind + ':' + item.id" (click)="rememberCatalogContext($event, item.kind + ':' + item.id)" [attr.aria-label]="(section() === 'live' ? 'Reproducir ' : item.kind === 'series' ? 'Ver episodios de ' : 'Abrir ficha de ') + displayTitle(item.title, item.kind)">@if (section() === 'live') { <span class="poster-tag">EN VIVO</span> }@if (item.imageUrl) { <img class="poster-art" [src]="item.imageUrl" [alt]="'Imagen de ' + displayTitle(item.title, item.kind)" loading="lazy" (error)="hideBrokenImage($event)"> } @else if (section() === 'live') { <span class="live-logo-fallback" aria-hidden="true">{{ displayTitle(item.title, item.kind).slice(0, 2).toUpperCase() }}</span> } @else { <span class="poster-art-fallback" aria-hidden="true"><svg><use [attr.href]="item.kind === 'series' ? '/icons.svg#series' : '/icons.svg#movie'"></use></svg></span> }<span class="play-disc"><svg aria-hidden="true"><use [attr.href]="section() === 'live' ? '/icons.svg#play' : '/icons.svg#plus'"/></svg></span></a><div class="media-meta"><strong>{{ displayTitle(item.title, item.kind) }}</strong><button class="favorite" [class.active]="isFavorite(item.contentKey)" [disabled]="!item.contentKey || item.kind === 'series'" [attr.aria-label]="isFavorite(item.contentKey) ? 'Quitar de mi lista' : 'Añadir a mi lista'" (click)="toggleFavorite(item)"><svg aria-hidden="true"><use [attr.href]="isFavorite(item.contentKey) ? '/icons.svg#heart-fill' : '/icons.svg#heart'"/></svg></button></div><small class="media-sub">{{ categoryName(item.categoryId) }} <span>·</span> {{ languageName(item.language) }}</small></article> }</div>
-              @if (viewState.discoveryMode()) { <div class="pagination"><button [disabled]="page() <= 1" (click)="previousDiscovery()"><svg aria-hidden="true"><use href="/icons.svg#arrow-left"/></svg> Anterior</button><span>{{ viewState.discoveryPartial() ? 'Búsqueda parcial' : 'Coincidencias IPTV · IMDb' }}</span><button [disabled]="!viewState.discoveryNextCursor()" (click)="continueDiscovery()">{{ items().length ? 'Continuar' : 'Seguir buscando coincidencias' }} <svg aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg></button></div> }
-              @else if (pageCount() > 1) { <div class="pagination"><button [disabled]="page() <= 1" (click)="setPage(page()-1)"><svg aria-hidden="true"><use href="/icons.svg#arrow-left"/></svg> Anterior</button><span>{{ page() }} <i>/</i> {{ pageCount() }}</span><button [disabled]="page() >= pageCount()" (click)="setPage(page()+1)">Siguiente <svg aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg></button></div> }
-            } @else if (!error()) { <div class="empty-state compact"><span aria-hidden="true"><svg><use href="/icons.svg#search"/></svg></span><strong>{{ viewState.discoveryMode() ? (viewState.discoveryPartial() ? 'Aún no hay coincidencias en esta parte' : 'Sin coincidencias verificadas') : (search() ? 'Sin resultados' : 'Sin contenido') }}</strong><small>{{ viewState.discoveryMode() ? 'La cobertura se basa en IDs IMDb presentes en tu fuente.' : (search() ? 'Cambia la búsqueda.' : 'Prueba otra categoría o idioma.') }}</small>@if (viewState.discoveryMode() && page() > 1) { <button class="outline-button" (click)="previousDiscovery()">Anterior</button> }@if (viewState.discoveryMode() && viewState.discoveryHasMore()) { <button class="outline-button" (click)="continueDiscovery()">Seguir buscando coincidencias</button> }</div> }
-            @if (progress().length) {<section class="continue-row"><div class="section-heading"><div><h2>Seguir viendo</h2></div></div><div class="progress-list">@for (entry of progress().slice(0,4); track entry.contentKey) {<button class="progress-item" (click)="resume(entry)"><span class="progress-play"><svg aria-hidden="true"><use href="/icons.svg#play"/></svg></span><span><b>{{ entry.title }}</b><small>{{ formatTime(entry.positionSeconds) }} de {{ formatTime(entry.durationSeconds) }}</small></span><i><span [style.width.%]="entry.durationSeconds ? entry.positionSeconds / entry.durationSeconds * 100 : 0"></span></i></button>}</div></section> }
-          </section>
-        }
-      </main>
-      @if (detailFor()) {
-        <div class="modal-backdrop detail-backdrop" (click)="closeDetail()" (keydown)="handleDetailKeydown($event, 'detail')">
-          <section #detailDialog class="detail-dialog" role="dialog" aria-modal="true" aria-labelledby="detail-title" (click)="$event.stopPropagation()" tabindex="-1">
-            <button #detailClose class="detail-close" aria-label="Cerrar ficha" (click)="closeDetail()"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button>
-            <header class="detail-hero">
-              @if (metadata()?.metadata?.backdropUrl) { <img class="detail-backdrop-art" [src]="metadata()?.metadata?.backdropUrl" alt="" aria-hidden="true"> }
-              <div class="detail-art">
-                @if (metadata()?.metadata?.posterUrl || detailFor()?.imageUrl) {
-                  <img [src]="metadata()?.metadata?.posterUrl || detailFor()?.imageUrl" [alt]="'Imagen de ' + (metadata()?.metadata?.title || detailFor()?.title)" (error)="hideBrokenImage($event)">
-                } @else {
-                  <svg aria-hidden="true"><use [attr.href]="detailFor()?.kind === 'series' ? '/icons.svg#series' : '/icons.svg#movie'"/></svg>
-                }
-              </div>
-              <div class="detail-heading">
-                <p class="detail-kind">{{ detailFor()?.kind === 'series' ? 'SERIE' : 'PELÍCULA' }}</p>
-                <h2 id="detail-title">{{ metadata()?.metadata?.title || detailFor()?.title }}</h2>
-                <p class="detail-source-note">{{ metadataStatusText() }}</p>
-                @if (detailFor()?.kind === 'movie' && source()) {
-                  <a class="detail-play lime-button" [routerLink]="movieUrl()" [state]="contentNavigationState()"><svg aria-hidden="true"><use href="/icons.svg#play"/></svg> Reproducir película</a>
-                }
-              </div>
-            </header>
-            <div class="detail-copy">
-              @if (metadata()?.metadata?.overview) { <p class="metadata-overview">{{ metadata()?.metadata?.overview }}</p> }
-              @if (metadata()?.metadata?.genres?.length) { <p class="metadata-detail-line"><b>Géneros</b><span>{{ metadataGenreText() }}</span></p> }
-              @if (metadata()?.metadata?.credits?.length) { <p class="metadata-detail-line"><b>Reparto y equipo</b><span>{{ metadataCreditText() }}</span></p> }
-              <div class="detail-facts">
-                <span><small>Categoría</small><b>{{ categoryName(detailFor()?.categoryId || '') }}</b></span>
-                <span><small>Idioma aproximado</small><b>{{ languageName(detailFor()?.language || 'und') }}</b></span>
-                @if (metadata()?.metadata?.year) { <span><small>Año</small><b>{{ metadata()?.metadata?.year }}</b></span> }
-                @if (metadata()?.metadata?.runtime) { <span><small>Duración</small><b>{{ metadata()?.metadata?.runtime }} min</b></span> }
-                @if (metadata()?.metadata?.rating !== undefined) { <span><small>Valoración TMDB</small><b>{{ metadata()?.metadata?.rating }}/10</b></span> }
-                @if (detailFor()?.containerExtension) { <span><small>Formato</small><b>{{ detailFor()?.containerExtension?.toUpperCase() }}</b></span> }
-              </div>
-              @if (detailFor()?.kind === 'series') {
-                <section class="detail-season-section" aria-label="Episodios de la serie">
-                  <div class="season-heading">
-                    <h3>Episodios</h3>
-                    @if (seasons().length) {
-                      <label for="season-select">Temporada
-                        <select id="season-select" [ngModel]="selectedSeason()" (ngModelChange)="selectSeason(+$event)">
-                          @for (season of seasons(); track season) { <option [ngValue]="season">Temporada {{ season }}</option> }
-                        </select>
-                      </label>
-                    }
-                  </div>
-                  @if (metadataSeason()?.season?.overview) { <p class="metadata-overview season-overview">{{ metadataSeason()?.season?.overview }}</p> }
-                  @else if (metadataSeasonStatusText()) { <p class="modal-status">{{ metadataSeasonStatusText() }}</p> }
-                  @if (episodesLoading()) { <p class="modal-status">Cargando episodios…</p> }
-                  @else if (filteredEpisodes().length) {
-                    <div class="episode-list">
-                      @for (ep of filteredEpisodes(); track ep.id) {
-                        <div class="episode-row">
-                          <a class="episode-main" [routerLink]="episodeUrl(ep)" [state]="contentNavigationState()">
-                            <span class="episode-number">T{{ ep.season }} · E{{ ep.episode }}</span>
-                            <span class="episode-info"><b>{{ metadataEpisodeTitle(ep) }}</b><small>{{ ep.containerExtension.toUpperCase() }}</small></span>
-                            <i><svg aria-hidden="true"><use href="/icons.svg#play"/></svg></i>
-                          </a>
-                          <button class="favorite" [class.active]="isFavorite(ep.contentKey)" [disabled]="!ep.contentKey" [attr.aria-label]="isFavorite(ep.contentKey) ? 'Quitar de mi lista' : 'Añadir a mi lista'" (click)="toggleEpisodeFavorite(ep)"><svg aria-hidden="true"><use [attr.href]="isFavorite(ep.contentKey) ? '/icons.svg#heart-fill' : '/icons.svg#heart'"/></svg></button>
-                        </div>
-                      }
-                    </div>
-                  } @else {
-                    <p class="modal-status">{{ episodes().length ? 'No hay episodios en esta temporada.' : 'No hay episodios disponibles.' }}</p>
-                  }
-                </section>
-              }
-              @if (metadata()?.metadata) {
-                <div class="metadata-credit">
-                  <a href="https://www.themoviedb.org" target="_blank" rel="noopener noreferrer" aria-label="TMDB, sitio oficial"><img class="tmdb-logo" alt="TMDB" src="https://www.themoviedb.org/assets/2/v4/logos/v2/blue_square_2-d537fb228cf3ded904ef09b136fe3fec72548ebc1fea3fbbd1ad9e36364db38b.svg"></a>
-                  <small>Datos de TMDB · TMDB no respalda esta aplicación.</small>
-                </div>
-              }
-            </div>
-          </section>
-        </div>
-      }
-      @if (confirmDeleteSource()) { <div class="modal-backdrop" (click)="closeDeleteConfirmation()" (keydown)="handleDetailKeydown($event, 'delete')"><section #deleteDialog class="episode-modal confirm-source-modal" role="alertdialog" aria-modal="true" aria-labelledby="delete-source-title" aria-describedby="delete-source-description" (click)="$event.stopPropagation()"><div class="modal-heading"><div><p class="eyebrow"><span class="eyebrow-line"></span> ELIMINAR FUENTE</p><h2 id="delete-source-title">¿Eliminar esta lista guardada?</h2></div><button class="cancel-delete-close" aria-label="Cancelar" (click)="closeDeleteConfirmation()"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button></div><p id="delete-source-description">Se borrará la URL cifrada y el catálogo guardado de tu cuenta. Para volver a usar esta lista tendrás que introducir su URL otra vez.</p>@if(error()){<div class="inline-error" role="alert">{{ error() }}</div>}<div class="confirm-actions"><button #cancelDelete class="outline-button" (click)="closeDeleteConfirmation()">Cancelar</button><button class="delete-button" [disabled]="busy()" (click)="disconnect()">{{ busy() ? 'Eliminando…' : 'Eliminar fuente' }}</button></div></section></div> }
-      @if (notice()) { <div class="toast" role="status">{{ notice() }}<button aria-label="Cerrar aviso" (click)="notice.set('')"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button></div> }
-    </div>
-  `,
-  styles: [`
-    :host{display:block;min-height:100vh}.app-frame{min-height:100vh;background:#11120f;color:#f0eee8;display:flex}.sidebar{width:238px;flex:0 0 238px;padding:26px 18px 17px;border-right:1px solid #272922;display:flex;flex-direction:column;background:#141510}.brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:#f2f0e8;font-size:17px;font-weight:700;letter-spacing:-.7px;padding:0 8px}.brand>span:last-child span,.mobile-brand>span:last-child{color:#c6f268}.brand-mark{width:31px;height:31px;display:grid;place-content:center;border-radius:10px;background:#c6f268;color:#171913;font-weight:800;font-size:20px;letter-spacing:-2px}.brand-mark span{color:#657a37}.sidebar-rule{height:1px;background:#292b25;margin:30px 7px 26px}.nav-label{font-size:10px;color:#6d7066;letter-spacing:1.5px;margin:0 10px 12px}.nav-link{width:100%;display:flex;align-items:center;gap:12px;padding:11px 12px;border:0;border-radius:7px;text-align:left;color:#9b9d92;background:none;font:inherit;font-size:13px;min-height:42px;cursor:pointer;margin:2px 0;transition:all .16s}.nav-link:hover{color:#eeeee8;background:#1c1e18}.nav-link.active{background:#292c21;color:#d7f596}.nav-glyph{width:18px;text-align:center;font-size:16px;color:#9da18f}.nav-link.active .nav-glyph{color:#c6f268}.nav-live{width:5px;height:5px;background:#b9f169;border-radius:50%;margin-left:auto;box-shadow:0 0 8px #c6f268}.sidebar-bottom{margin-top:auto}.source-status{display:flex;align-items:center;gap:10px;padding:13px 10px;background:#1c1e19;border:1px solid #292b24;border-radius:8px;margin-bottom:10px}.status-ring{width:8px;height:8px;flex:0 0 8px;border-radius:50%;background:#77796f}.source-status.connected .status-ring{background:#c6f268;box-shadow:0 0 9px #c6f268}.source-status strong,.source-status small{display:block}.source-status strong{font-size:12px;font-weight:600}.source-status small{font-size:11px;color:#81847a;margin-top:4px;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.text-action{border:0;background:none;color:#9b9d92;font:inherit;font-size:12px;min-height:40px;padding:5px 10px 13px;cursor:pointer}.text-action:hover{color:#c6f268}.profile-line{border-top:1px solid #292b25;margin-top:10px;padding:17px 5px 0;display:flex;align-items:center;gap:9px}.avatar,.user-pill>span{width:28px;height:28px;border-radius:50%;background:#35392c;color:#d3f283;display:grid;place-items:center;font-size:10px;font-weight:700}.profile-name{font-size:11px;color:#c3c4bb;overflow:hidden;text-overflow:ellipsis}.logout{margin-left:auto;border:0;background:none;color:#8b8e82;font-size:16px;cursor:pointer;transform:rotate(45deg)}.main-area{min-width:0;flex:1}.topbar{height:62px;border-bottom:1px solid #272922;display:flex;align-items:center;justify-content:space-between;padding:0 clamp(22px,4vw,54px)}.breadcrumb{font-size:10px;letter-spacing:1.3px;color:#a3a59a}.breadcrumb span{color:#66695f}.breadcrumb b{margin:0 9px;color:#4c4e47}.topbar-right{display:flex;align-items:center;gap:25px}.secure{font-size:9px;letter-spacing:1.1px;color:#7d8075}.secure i{display:inline-block;width:5px;height:5px;background:#c6f268;border-radius:50%;margin-right:6px;vertical-align:1px}.user-pill{display:flex;align-items:center;gap:8px;border:0;background:none;color:#c6c7bd;font:inherit;font-size:10px;cursor:pointer}.user-pill>span{width:23px;height:23px}.user-pill b{color:#888a80;font-weight:400}.mobile-brand{display:none}.mobile-nav{display:none}.source-recovery{min-height:calc(100vh - 130px);display:flex;flex-direction:column;align-items:center;justify-content:center;color:#d7d8ce}.source-recovery .loader{margin-bottom:18px}.source-recovery strong{font-size:14px;font-weight:550}.source-recovery small{margin-top:7px;color:#909389;font-size:11px}.source-recovery-error .recovery-error-icon{width:36px;height:36px;margin-bottom:14px;display:grid;place-items:center;border:1px solid #9c6559;border-radius:50%;color:#e8a28e;font-size:17px}.source-recovery-error small{max-width:430px;text-align:center;line-height:1.6}.source-recovery-error .lime-button{margin-top:19px;min-width:125px;min-height:42px}.content-page{max-width:1420px;margin:0 auto;padding:36px clamp(22px,4vw,54px) 70px}.welcome-layout{max-width:1240px;margin:0 auto;padding:clamp(50px,8vh,96px) clamp(22px,6vw,80px) 45px;display:grid;grid-template-columns:1.12fr .88fr;gap:8vw;align-items:center;min-height:calc(100vh - 160px)}.eyebrow{font-size:10px;letter-spacing:1.6px;color:#b6b8aa;display:flex;align-items:center;gap:10px}.eyebrow-line{width:22px;height:1px;background:#c6f268;display:inline-block}.welcome-copy h1,.hero-copy h1,.page-heading h1{font-size:clamp(59px,7.5vw,94px);line-height:.98;letter-spacing:-5.5px;font-weight:450;margin:27px 0 23px}.welcome-copy h1 em,.hero-copy h1 em,.page-heading h1 em,.section-heading h2 em{font-family:Georgia,serif;color:#c6f268;font-weight:400}.welcome-description{max-width:365px;color:#97998e;font-size:13px;line-height:1.8}.feature-stamps{display:flex;gap:26px;margin-top:48px}.feature-stamps span{font-size:9px;color:#c6f268;letter-spacing:1px}.feature-stamps i{font-style:normal;color:#777a6f;margin-left:5px;font-size:8px}.connect-card{position:relative;max-width:410px;width:100%;padding:25px 26px 18px;border:1px solid #34372e;border-radius:12px;background:linear-gradient(147deg,#20221c,#181914 70%);box-shadow:0 32px 80px #0004;justify-self:end}.card-topline{display:flex;justify-content:space-between;color:#85887d;font-size:8px;letter-spacing:1.3px}.connect-icon{width:38px;height:38px;margin-top:31px;border:1px solid #56613d;border-radius:11px;display:grid;place-items:center;color:#c6f268;font-size:22px}.connect-card h2{font-size:23px;letter-spacing:-.8px;font-weight:500;margin:17px 0 8px}.connect-card>p{font-size:11px;color:#97998e;line-height:1.7;margin:0 0 24px}.connect-card label{font-size:12px;color:#c1c3b8;display:block;margin-bottom:8px}.url-field{height:44px;border:1px solid #393c33;border-radius:7px;background:#12130f;display:flex;align-items:center;padding:0 12px;gap:10px}.url-field span{color:#a6c967}.url-field input{border:0;background:transparent;outline:none;color:#eeefe8;flex:1;min-width:0;font-size:12px}.url-field input::placeholder{color:#666960}.privacy-note{display:flex;gap:8px;margin:11px 1px 18px;color:#9a9d91;font-size:10px;line-height:1.5}.privacy-note>span:first-child{color:#b6d872}.lime-button{background:#c6f268;border:0;color:#171913;border-radius:6px;padding:11px 13px;font:inherit;font-size:10px;font-weight:700;cursor:pointer;transition:background .15s,transform .15s}.lime-button:hover{background:#d9ff91;transform:translateY(-1px)}.lime-button:disabled{opacity:.5;cursor:wait;transform:none}.connect-button{width:100%;display:flex;justify-content:space-between;align-items:center}.connect-foot{border-top:1px solid #30322b;margin-top:20px;padding-top:13px;display:flex;justify-content:space-between;color:#66695f;font-size:8px;letter-spacing:1px}.welcome-bottom{max-width:1080px;margin:0 auto;padding:19px clamp(22px,6vw,80px);border-top:1px solid #292b25;display:grid;grid-template-columns:repeat(3,1fr);gap:25px}.welcome-bottom>div{display:grid;grid-template-columns:29px 1fr;column-gap:8px}.bottom-index{grid-row:span 2;color:#c6f268;font-size:9px;padding-top:2px}.welcome-bottom b{font-size:12px;font-weight:600}.welcome-bottom small{color:#77796f;font-size:9px;margin-top:6px}.inline-error{margin:13px 0;padding:11px 13px;color:#ffc0a9;background:#4a2a24;border-radius:7px;font-size:11px}.inline-error button{background:none;border:0;color:#ffe0d3;text-decoration:underline;cursor:pointer;margin-left:7px}.page-heading{display:flex;justify-content:space-between;align-items:end;margin:5px 0 27px}.page-heading .eyebrow{margin-bottom:0}.page-heading h1{font-size:53px;letter-spacing:-3px;margin:15px 0 9px}.subheading{color:#92948a;font-size:11px;margin:0}.page-count{color:#92958a;font-size:10px;letter-spacing:1.3px;margin-bottom:5px}.catalog-hero{position:relative;height:218px;border:1px solid #33362b;border-radius:12px;overflow:hidden;display:flex;align-items:center;padding:28px 38px;background:radial-gradient(ellipse at 83% 60%,#48583275,transparent 38%),linear-gradient(112deg,#25271f,#171914 62%,#20261a)}.catalog-hero.live-hero{background:radial-gradient(ellipse at 84% 39%,#8a734c55,transparent 39%),linear-gradient(112deg,#30251d,#1b1a16 60%,#262319)}.hero-copy{position:relative;z-index:1}.hero-copy .eyebrow{font-size:8px}.hero-copy h1{font-size:44px;letter-spacing:-2.8px;margin:13px 0 7px}.hero-copy>p:last-child{font-size:10px;color:#a0a295}.hero-side{margin-left:auto;position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;gap:12px}.hero-ring{width:110px;height:110px;border:1px solid #c6f26861;border-radius:50%;display:grid;place-items:center;position:relative;color:#c6f268;font-family:Georgia,serif;font-size:26px}.hero-ring:before,.hero-ring:after{content:"";position:absolute;border-radius:50%;border:1px solid #c6f26825}.hero-ring:before{inset:9px}.hero-ring:after{inset:19px}.hero-side>span{font-size:8px;letter-spacing:.8px;color:#a5a795;max-width:145px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hero-orbit{position:absolute;border:1px solid #d7f59610;border-radius:50%;width:460px;height:460px;right:-95px;top:-120px}.orbit-b{width:330px;height:330px;right:-30px;top:-55px}.catalog-toolbar{padding:24px 0 18px;display:flex;align-items:center;justify-content:space-between;gap:16px}.catalog-title{display:flex;align-items:center;gap:9px}.catalog-title strong{font-size:13px;font-weight:550}.result-count{font-size:10px;color:#797c70;border-left:1px solid #42443c;padding-left:10px}.live-indicator{width:6px;height:6px;background:#797c70;border-radius:50%}.live-indicator.is-live{background:#f17e6b;box-shadow:0 0 8px #f17e6b}.catalog-actions{display:flex;gap:9px}.search-box,.catalog-actions select{height:33px;border:1px solid #30332b;border-radius:5px;background:#191a16;color:#acafa2}.search-box{display:flex;align-items:center;padding:0 9px;gap:7px}.search-box span{font-size:19px;color:#9fa68c}.search-box input{width:145px;border:0;background:transparent;outline:0;color:#eee;font-size:12px}.search-box input::placeholder{color:#66695f}.catalog-actions select{padding:0 24px 0 9px;font:inherit;font-size:11px;min-height:40px;max-width:195px;outline:none}.media-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:23px 15px}.media-card{min-width:0}.poster{text-decoration:none;position:relative;width:100%;aspect-ratio:2/2.83;overflow:hidden;border:1px solid #ffffff14;border-radius:6px;padding:15px;text-align:left;color:#fff;cursor:pointer;display:flex;flex-direction:column;justify-content:space-between;transition:transform .22s,border-color .22s;background:radial-gradient(ellipse at 65% 30%,#747c4b77,transparent 33%),linear-gradient(155deg,#34392b,#171914 75%)}.poster:hover{transform:translateY(-4px);border-color:#c6f26880}.poster:before{content:"";position:absolute;inset:0;background:linear-gradient(155deg,transparent 20%,#080907a8 95%)}.poster:after{content:"";position:absolute;inset:8px;border:1px solid #ffffff0c;border-radius:2px}.poster-tag,.poster-title,.play-disc{position:relative;z-index:1}.poster-tag{font-size:7px;letter-spacing:1px;color:#d5f38e;align-self:flex-start;background:#11130c9c;border:1px solid #c6f26840;border-radius:20px;padding:5px 7px}.poster-title{font-family:Georgia,serif;font-size:clamp(15px,1.65vw,22px);line-height:1.06;letter-spacing:-.5px;max-width:100%;overflow:hidden;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;text-shadow:0 2px 12px #000}.play-disc{align-self:flex-end;width:29px;height:29px;border-radius:50%;display:grid;place-items:center;background:#c6f268;color:#171913;font-size:10px;padding-left:2px;opacity:0;transform:scale(.85);transition:all .18s}.poster:hover .play-disc{opacity:1;transform:scale(1)}.poster-1{background:radial-gradient(ellipse at 20% 48%,#87664890,transparent 42%),linear-gradient(145deg,#45362c,#171614 75%)}.poster-2{background:radial-gradient(ellipse at 68% 65%,#53638c8c,transparent 42%),linear-gradient(155deg,#253041,#141719 75%)}.poster-3{background:radial-gradient(ellipse at 28% 26%,#8b505286,transparent 41%),linear-gradient(155deg,#432b30,#171517 75%)}.poster-4{background:radial-gradient(ellipse at 70% 26%,#92765080,transparent 38%),linear-gradient(150deg,#493c2b,#171714 74%)}.poster-5{background:radial-gradient(ellipse at 35% 60%,#4d715e91,transparent 40%),linear-gradient(145deg,#243c31,#141716 73%)}.poster-6{background:radial-gradient(ellipse at 68% 40%,#735c8e88,transparent 40%),linear-gradient(155deg,#3a2c49,#151419 72%)}.poster-7{background:radial-gradient(ellipse at 35% 24%,#68758d91,transparent 40%),linear-gradient(155deg,#2a3745,#151718 75%)}.media-meta{display:flex;align-items:center;justify-content:space-between;gap:5px;margin-top:9px}.media-meta strong{min-width:0;font-size:12px;font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#deded5}.favorite{flex:0 0 40px;width:40px;height:40px;border:0;border-radius:50%;background:none;color:#777a70;font-size:15px;cursor:pointer}.favorite:hover,.favorite.active{color:#d98b7d}.media-sub{display:block;margin-top:3px;color:#92958a;font-size:10px}.loading-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:15px}.skeleton{aspect-ratio:2/2.83;border-radius:6px;background:linear-gradient(100deg,#1c1e18 20%,#292b23 40%,#1c1e18 60%);background-size:200% 100%;animation:shine 1.3s linear infinite}@keyframes shine{to{background-position:-200% 0}}.empty-state{min-height:260px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:#898c80;border:1px dashed #383a32;border-radius:9px}.empty-state>span{font-size:30px;color:#c6f268;margin-bottom:13px}.empty-state strong{font-size:13px;font-weight:550;color:#d5d6cc}.empty-state small{font-size:10px;margin-top:7px;color:#85877d}.empty-state.compact{min-height:180px;border:0}.outline-button{margin-top:19px;background:none;border:1px solid #4b523b;color:#c6f268;padding:10px 14px;border-radius:5px;font-size:10px;cursor:pointer}.pagination{display:flex;align-items:center;justify-content:center;gap:22px;margin:30px 0;color:#a9aa9f;font-size:10px}.pagination button{border:1px solid #36382f;border-radius:5px;color:#bfc0b7;background:#1a1b16;padding:8px 11px;font-size:9px;cursor:pointer}.pagination button:disabled{opacity:.4;cursor:default}.pagination i{font-style:normal;color:#71746a}.continue-row{border-top:1px solid #292b25;margin-top:39px;padding-top:23px}.section-heading span{color:#c6f268;font-size:8px;letter-spacing:1.3px}.section-heading h2{font-weight:450;font-size:22px;letter-spacing:-.7px;margin:9px 0 16px}.progress-list{display:flex;gap:10px;flex-wrap:wrap}.progress-item{flex:1;min-width:210px;display:grid;grid-template-columns:30px 1fr;align-items:center;column-gap:9px;text-align:left;padding:11px;border:1px solid #30322a;border-radius:7px;background:#1a1b16;color:#ddd;cursor:pointer}.progress-item.static-progress{cursor:default}.progress-play{grid-row:span 2;width:28px;height:28px;display:grid;place-items:center;background:#30372a;color:#c6f268;border-radius:50%;font-size:9px}.progress-item b,.progress-item small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.progress-item b{font-size:10px}.progress-item small{margin-top:4px;font-size:8px;color:#84877c}.progress-item>i{grid-column:2;height:2px;margin-top:7px;background:#414238}.progress-item>i span{height:100%;display:block;background:#c6f268}.notice-card{display:flex;gap:14px;border:1px solid #3c4230;border-radius:8px;background:#1e2119;padding:15px 17px;margin:20px 0 22px}.notice-icon{width:29px;height:29px;border-radius:7px;background:#313b26;color:#c6f268;display:grid;place-items:center;flex:0 0 29px}.notice-card strong{font-size:11px;font-weight:600}.notice-card p{margin:6px 0 0;color:#92958a;font-size:10px;line-height:1.6;max-width:720px}.ace-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.ace-card{display:flex;align-items:center;gap:13px;padding:14px;border:1px solid #30332a;border-radius:8px;background:#191a16}.ace-wave{width:43px;height:43px;border:1px solid #59633f;border-radius:50%;color:#c6f268;display:grid;place-items:center;font:italic 14px Georgia;flex:0 0 43px}.ace-info{min-width:0;flex:1}.ace-info>span{font-size:9px;letter-spacing:1.1px;color:#85887e}.ace-info h3{font-size:14px;font-weight:550;margin:5px 0}.ace-info code{font-size:10px;color:#797d70}.ace-card>button{width:40px;height:40px;border:1px solid #4a503b;border-radius:50%;background:none;color:#c6f268;cursor:pointer}.manual-ace{margin-top:25px;padding:18px;border:1px solid #30332a;border-radius:8px;display:flex;align-items:center;justify-content:space-between;gap:25px}.manual-ace>div strong,.manual-ace>div small{display:block}.manual-ace>div strong{margin:12px 0 5px;font-size:12px}.manual-ace>div small{font-size:9px;color:#85877d}.manual-ace form{display:flex;gap:8px}.manual-ace input{width:220px;background:#171813;border:1px solid #383b31;border-radius:5px;color:#efefe8;padding:0 10px;font-size:10px}.confirm-source-modal>p{color:#a4a69a;font-size:12px;line-height:1.7;padding:15px 2px 3px}.confirm-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:17px}.confirm-actions .outline-button{margin:0;min-height:42px}.delete-button{min-height:42px;padding:0 16px;border:0;border-radius:5px;background:#a84d3e;color:#fff2ec;font-size:11px;font-weight:650;cursor:pointer}.delete-button:hover{background:#c25a48}.delete-button:disabled{opacity:.55;cursor:wait}.modal-backdrop{position:fixed;z-index:20;inset:0;background:#080907c9;display:grid;place-items:center;padding:20px}.episode-modal{width:min(540px,100%);max-height:min(80vh,720px);overflow:auto;background:#1a1b17;border:1px solid #44473c;border-radius:11px;padding:23px;box-shadow:0 25px 80px #0009}.modal-heading{display:flex;justify-content:space-between;align-items:start;border-bottom:1px solid #30322a;padding-bottom:16px}.modal-heading .eyebrow{margin:0}.modal-heading h2{font:24px Georgia,serif;margin:10px 0 0}.modal-heading>button{width:40px;height:40px;border:0;border-radius:50%;background:#292b24;color:#d5d6cc;font-size:19px;cursor:pointer}.detail-play{display:inline-flex;align-items:center;justify-content:center;text-decoration:none}.episode-list{padding-top:7px}.episode-row{display:grid;grid-template-columns:1fr 40px;align-items:center;border-bottom:1px solid #292b25}.episode-main{text-decoration:none;width:100%;min-height:54px;display:grid;grid-template-columns:78px 1fr 25px;gap:12px;align-items:center;text-align:left;border:0;background:none;color:#e3e3da;padding:8px 3px;cursor:pointer}.episode-main:hover{background:#20221b}.episode-number{color:#c6f268;font-size:10px}.episode-row b,.episode-row small{display:block}.episode-row b{font-size:12px;font-weight:550}.episode-row small{font-size:10px;color:#85887c;margin-top:4px}.episode-row i{color:#c6f268;font-size:10px;font-style:normal}.modal-status{color:#aaa;font-size:11px;padding:22px 0}.metadata-overview{color:#c1c3b8;font-size:12px;line-height:1.7;margin:16px 0;white-space:pre-line}.metadata-detail-line{color:#b6b8ad;font-size:10px;line-height:1.6;margin:10px 0}.metadata-detail-line b{color:#777b6e;font-weight:600}.metadata-credit{display:flex;align-items:center;gap:10px;border-top:1px solid #30322a;padding-top:14px;margin-top:16px}.tmdb-logo{width:29px;height:22px;object-fit:contain}.metadata-credit small{font-size:9px;line-height:1.5;color:#92958a}.toast{position:fixed;z-index:25;right:25px;bottom:25px;max-width:340px;background:#293020;border:1px solid #647440;color:#e4efcc;border-radius:7px;padding:13px 15px;font-size:11px;box-shadow:0 8px 30px #0008}.toast button{margin-left:15px;background:none;border:0;color:#d0e4a9;cursor:pointer}
-    @media(max-width:1080px){.sidebar{width:205px;flex-basis:205px}.media-grid,.loading-grid{grid-template-columns:repeat(4,minmax(0,1fr))}.welcome-layout{gap:5vw}.welcome-copy h1{font-size:72px}}
-    @media(max-width:760px){.app-frame{display:block}.sidebar{display:none}.mobile-nav{display:flex;gap:5px;overflow-x:auto;padding:7px 12px;border-bottom:1px solid #292b25;background:#151610;scrollbar-width:none}.mobile-nav::-webkit-scrollbar{display:none}.mobile-nav button{flex:0 0 auto;min-height:42px;display:flex;align-items:center;gap:7px;padding:0 12px;border:1px solid transparent;border-radius:6px;background:none;color:#a5a79c;font-size:11px;white-space:nowrap}.mobile-nav button span{font-size:15px;color:#c6f268}.mobile-nav button.active{background:#292c21;border-color:#404535;color:#e1e9d0}.mobile-nav .mobile-source{color:#d7aa92}.mobile-nav .mobile-source span{color:#d7aa92}.topbar{height:56px;padding:0 18px}.mobile-brand{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:700}.mobile-brand .brand-mark{width:26px;height:26px;font-size:17px}.breadcrumb{display:none}.topbar-right{gap:9px}.secure{display:none}.user-pill{font-size:0;min-width:44px;min-height:44px;justify-content:center}.user-pill b{font-size:13px}.user-pill>span{font-size:9px}.welcome-layout{padding:48px 22px 28px;display:block;min-height:auto}.welcome-copy h1{font-size:65px;letter-spacing:-4px;margin:21px 0 16px}.welcome-description{font-size:13px}.feature-stamps{margin-top:25px;margin-bottom:31px}.connect-card{max-width:none;padding:22px}.welcome-bottom{grid-template-columns:1fr;padding:16px 22px;gap:13px}.welcome-bottom>div{grid-template-columns:27px 1fr}.welcome-bottom small{margin-top:3px;font-size:10px}.content-page{padding:27px 17px 55px}.page-heading h1{font-size:45px}.catalog-hero{height:178px;padding:20px}.hero-copy h1{font-size:35px;letter-spacing:-2px}.hero-side{transform:scale(.75);transform-origin:right center;margin-right:-7px}.hero-side>span{max-width:100px;text-align:center;font-size:7px}.catalog-toolbar{align-items:flex-start;flex-direction:column;padding-top:19px}.catalog-actions{width:100%}.search-box{flex:1;height:40px}.search-box input{width:100%;font-size:12px}.catalog-actions select{max-width:48%;height:40px;font-size:11px}.media-grid,.loading-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:17px 10px}.poster{padding:10px}.poster-tag{font-size:8px;padding:4px 5px}.poster-title{font-size:15px}.media-meta strong{font-size:12px}.favorite{width:40px;height:40px;flex-basis:40px;font-size:18px}.media-sub{font-size:10px}.ace-grid{grid-template-columns:1fr}.ace-card>button{width:40px;height:40px;flex:0 0 40px}.manual-ace{align-items:stretch;flex-direction:column;gap:16px}.manual-ace form{display:grid;grid-template-columns:1fr auto}.manual-ace input{width:100%;min-width:0;min-height:42px;font-size:12px}.notice-card p{font-size:11px}.page-count{font-size:10px}.episode-modal{padding:17px}.episode-row{min-height:54px}.pagination{gap:12px}}
-    @media(max-width:390px){.media-grid,.loading-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.catalog-actions select{font-size:8px}.welcome-copy h1{font-size:58px}.page-count{display:none}}
-
-  `],
+  imports: [FormsModule, RouterLink, LibraryHomeComponent, LibraryFavoritesComponent, LibrarySettingsComponent, LibraryCatalogComponent, LibraryDetailComponent],
+  templateUrl: './library.component.html',
+  styleUrl: './library.component.css',
 })
 export class LibraryComponent implements OnInit {
+  readonly self = this;
   @ViewChild('mainContent') private mainContent?: ElementRef<HTMLElement>;
-  @ViewChild('detailDialog') private detailDialog?: ElementRef<HTMLElement>;
-  @ViewChild('detailClose') private detailClose?: ElementRef<HTMLButtonElement>;
   @ViewChild('deleteDialog') private deleteDialog?: ElementRef<HTMLElement>;
   @ViewChild('cancelDelete') private cancelDelete?: ElementRef<HTMLButtonElement>;
+  @ViewChild('libraryConfirmDialog') private libraryConfirmDialog?: ElementRef<HTMLElement>;
+  @ViewChild('cancelLibraryActionButton') private cancelLibraryActionButton?: ElementRef<HTMLButtonElement>;
   readonly auth = inject(AuthService);
   private readonly api = inject(ApiService);
   private readonly router = inject(Router);
   readonly route = inject(ActivatedRoute);
   readonly contentRoutes = inject(ContentRoutes);
   private readonly injector = inject(Injector);
+  private readonly storage = inject(LocalStorageService);
   readonly viewState = inject(CatalogViewStateService);
   private readonly destroyRef = inject(DestroyRef);
   readonly sections = SECTIONS;
-  readonly groups = computed(() => [...new Set(SECTIONS.map(s => s.group))].map(name => ({ name, items: SECTIONS.filter(s => s.group === name) })));
+  readonly groups = computed(() => {
+    const primarySections = SECTIONS;
+    return [...new Set(primarySections.map(section => section.group))].map(name => ({ name, items: primarySections.filter(section => section.group === name) }));
+  });
   readonly section = this.viewState.section;
+  readonly accountLanguage = signal('es-ES');
+  readonly languageDraft = signal('es-ES');
+  readonly accountLanguages = signal<AccountLanguageOption[]>([
+    { code: 'es-ES', name: 'Español (España)', catalogLanguage: 'es-es' },
+    { code: 'es-MX', name: 'Español latino', catalogLanguage: 'es-419' },
+    { code: 'en-US', name: 'English', catalogLanguage: 'en' },
+  ]);
+  readonly languageLoading = signal(true);
+  readonly languageSaving = signal(false);
+  readonly languageError = signal('');
+  readonly languageNotice = signal('');
   readonly discoveryGenres = [
     { id: 'Action', label: 'Acción' }, { id: 'Adventure', label: 'Aventura' }, { id: 'Animation', label: 'Animación' }, { id: 'Biography', label: 'Biografía' },
     { id: 'Comedy', label: 'Comedia' }, { id: 'Crime', label: 'Crimen' }, { id: 'Documentary', label: 'Documental' },
@@ -229,7 +142,8 @@ export class LibraryComponent implements OnInit {
     { id: 'Reality-TV', label: 'Reality' }, { id: 'Talk-Show', label: 'Debate' }, { id: 'Game-Show', label: 'Concursos' },
   ];
   discoveryGenresForSection(): typeof this.discoveryGenres {
-    return this.section() === 'series' ? this.discoveryGenres : this.discoveryGenres.filter(genre => !['Reality-TV', 'Talk-Show', 'Game-Show'].includes(genre.id));
+    const supported = ['Action', 'Adventure', 'Animation', 'Comedy', 'Crime', 'Documentary', 'Drama', 'Family', 'Fantasy', 'History', 'Horror', 'Mystery', 'Romance', 'Sci-Fi', 'Thriller', 'War', 'Western'];
+    return this.discoveryGenres.filter(genre => supported.includes(genre.id) || (this.section() === 'series' && ['Reality-TV', 'Talk-Show'].includes(genre.id)));
   }
   readonly sectionLabel = computed(() => SECTIONS.find(s => s.id === this.section())?.label || 'Inicio');
   readonly source = signal<Source | null>(null);
@@ -238,74 +152,232 @@ export class LibraryComponent implements OnInit {
   readonly sourcesFailed = signal(false);
   readonly sourcesLoaded = signal(false);
   readonly contentUrls = signal<Record<string, string>>({});
-  playlistUrl = '';
+  providerUsername = '';
+  providerPassword = '';
   readonly busy = signal(false);
   readonly error = signal('');
   readonly notice = signal('');
+  readonly runtimeCapabilities = signal<string[]>([]);
+  readonly runtimeCompatibilityError = signal('');
+  readonly runtimeVersionChecked = signal(false);
+  readonly catalogNavigationNotice = signal('');
+  readonly catalogFiltersOpen = signal(false);
+  readonly catalogRecoveryAvailable = signal(false);
   readonly confirmDeleteSource = signal(false);
   readonly categories = this.viewState.categories;
   readonly categoryId = this.viewState.categoryId;
   readonly languages = signal<CatalogLanguage[]>([]);
+  readonly liveView = signal<'all' | 'favorites' | 'recent'>('all');
+  readonly liveSavedVisibleCount = signal(20);
   readonly categoriesLoading = signal(false);
   readonly languageId = this.viewState.languageId;
   readonly catalogStatus = signal<CatalogStatus | null>(null);
   readonly catalogStatusLabel = computed(() => {
     const status = this.catalogStatus();
-    if (!status || status.status === 'empty') return 'Prepara tu catálogo';
+    if (!status || status.status === 'empty') return 'Sin sincronizar';
     if (status.status === 'syncing') return 'Actualizando catálogo';
     if (status.status === 'error') return 'No se pudo actualizar';
     return 'Catálogo guardado';
   });
   readonly catalogStatusDetail = computed(() => {
     const status = this.catalogStatus();
-    if (!status || status.status === 'empty') return 'Se guardará en tu cuenta para que esté disponible al volver.';
-    if (status.status === 'syncing') return `${this.statusCount(status)} elementos guardados · puedes seguir explorando`;
-    if (status.status === 'error') return status.updatedAt ? `Se conserva la última copia · ${this.formatDate(status.updatedAt)}` : 'La lista sigue guardada; inténtalo de nuevo cuando quieras.';
-    return `Actualizado ${status.updatedAt ? this.formatDate(status.updatedAt) : 'recientemente'} · ${this.statusCount(status)} elementos`;
+    if (!status || status.status === 'empty') return 'Primera sincronización pendiente.';
+    const lastSuccess = status.lastSucceededAt || status.updatedAt;
+    const lastLabel = lastSuccess ? `Último éxito: ${this.formatDate(lastSuccess)}` : 'Sin sincronización correcta';
+    const nextLabel = status.nextSyncAt ? `Próxima: ${this.formatDate(status.nextSyncAt)}` : '';
+    const count = `${this.statusCount(status).toLocaleString('es-ES')} entradas`;
+    if (status.status === 'syncing') return `${count} · ${lastLabel}`;
+    if (status.status === 'error') return [lastLabel, nextLabel].filter(Boolean).join(' · ');
+    return [count, lastLabel, nextLabel].filter(Boolean).join(' · ');
   });
   readonly items = this.viewState.items;
+  readonly liveGuideSelection = signal<{ sourceId: string; channelId: string } | null>(null);
+  readonly liveGuideData = signal<LiveGuide | null>(null);
+  readonly liveGuideLoading = signal(false);
+  readonly liveGuideError = signal('');
+  readonly homeRecommendations = signal<HomeRecommendationRow[]>([]);
+  readonly homeLoading = signal(false);
+  readonly homeFeatured = computed(() => {
+    const rows = this.homeRecommendations();
+    return rows.find(row => row.id === 'cinemeta-movies')?.items[0]
+      || rows.find(row => row.id === 'cinemeta-series')?.items[0]
+      || rows.find(row => row.items.length)?.items[0]
+      || null;
+  });
+  readonly homeFeaturedMetadata = signal<SpanishMetadata | null>(null);
+  readonly homeFeaturedBackdropFailed = signal(false);
+  readonly homeLoadError = signal('');
+  readonly homeLoadWarning = signal('');
   readonly total = this.viewState.total;
   readonly page = this.viewState.page;
   readonly pageSize = 40;
   readonly pageCount = computed(() => Math.max(1, Math.ceil(this.total() / this.pageSize)));
   readonly search = this.viewState.search;
+  readonly searchDraft = signal('');
+  readonly catalogResultLabel = computed(() => {
+    if (this.busy()) return 'Cargando resultados…';
+    if (this.error()) return 'Resultados no disponibles';
+    const pageCount = this.items().length;
+    if (this.viewState.discoveryMode()) return `${pageCount.toLocaleString('es-ES')} ${pageCount === 1 ? 'título' : 'títulos'} en esta página`;
+    if (this.total() < 0) return `${pageCount.toLocaleString('es-ES')} ${pageCount === 1 ? 'entrada' : 'entradas'} en esta página`;
+    const count = this.total(), item = this.section() === 'live' ? (count === 1 ? 'canal' : 'canales') : (count === 1 ? 'título' : 'títulos');
+    return `${count.toLocaleString('es-ES')} ${item} en los resultados`;
+  });
+  readonly otherContent = this.viewState.otherContent;
+  readonly otherHasMore = signal(false);
   readonly favorites = signal<Favorite[]>([]);
+  readonly favoritesLoading = signal(false);
+  readonly favoritesError = signal('');
+  readonly favoriteActionError = signal('');
+  readonly favoriteOpening = signal('');
+  readonly favoriteBusyKeys = signal<Record<string, boolean>>({});
+  readonly seriesFollows = signal<SeriesFollow[]>([]);
+  readonly seriesFollowsLoading = signal(false);
+  readonly seriesFollowsLoaded = signal(false);
+  readonly seriesFollowsError = signal('');
+  readonly seriesFollowBusyKeys = signal<Record<string, boolean>>({});
+  readonly seriesFollowActionErrors = signal<Record<string, string>>({});
+  readonly seriesOpeningKeys = signal<Record<string, boolean>>({});
+  readonly seriesContinuations = signal<Record<string, SeriesContinuation>>({});
+  readonly seriesContinuationLoadingKeys = signal<Record<string, boolean>>({});
+  readonly seriesContinuationErrors = signal<Record<string, string>>({});
   readonly progress = signal<Progress[]>([]);
+  readonly progressOpening = signal('');
+  readonly progressActionError = signal('');
+  readonly libraryStates = signal<Record<string, LibraryItemState>>({});
+  readonly libraryStateLoadingKeys = signal<Record<string, boolean>>({});
+  readonly libraryStateErrors = signal<Record<string, string>>({});
+  readonly libraryActionBusyKeys = signal<Record<string, boolean>>({});
+  readonly libraryActionErrors = signal<Record<string, string>>({});
+  readonly pendingLibraryAction = signal<PendingLibraryAction | null>(null);
+  readonly progressSource = signal<'trakt'|'local'>('local');
+  readonly progressPreference = signal<'trakt'|'local'|null>(null);
+  readonly progressPreferenceDraft = signal<'trakt'|'local'|null>(null);
+  readonly progressSourceSaving = signal(false);
+  readonly progressSourceError = signal('');
+  readonly progressSourceNotice = signal('');
+  readonly progressIntegrationStatus = signal<'healthy'|'degraded'|'not_configured'|null>(null);
+  readonly progressIntegrationErrorCode = signal('');
+  readonly progressError = signal('');
+  readonly progressLoading = signal(false);
+  readonly traktStatus = signal<TraktStatus | null>(null);
+  readonly traktStatusPrevious = signal<PreviousTraktStatus | null>(null);
+  readonly traktStatusCheckedAt = signal<string | null>(null);
+  readonly traktStatusLoading = signal(true);
+  readonly traktStatusUnavailable = signal(false);
+  private readonly traktDeviceAuth = inject(TraktDeviceAuthService);
+  readonly traktDevice = this.traktDeviceAuth.device;
+  readonly traktBusy = signal(false);
+  readonly traktChecking = this.traktDeviceAuth.checking;
+  readonly traktError = this.traktDeviceAuth.error;
   readonly detailFor = signal<CatalogItem | null>(null);
+  readonly detailVersions = signal<CatalogItem[]>([]);
+  readonly versionPreference = signal<VersionPreference | null>(null);
+  readonly versionsLoading = signal(false);
+  readonly versionsDisclosureOpen = signal(false);
+  readonly versionsHasMore = signal(false);
+  readonly versionsPartial = signal(false);
+  readonly versionsError = signal('');
   readonly metadata = signal<MetadataResponse | null>(null);
   readonly metadataSeason = signal<MetadataResponse | null>(null);
   readonly episodesFor = signal<CatalogItem | null>(null);
   readonly episodes = signal<Episode[]>([]);
   readonly episodesLoading = signal(false);
+  readonly episodesError = signal('');
   readonly selectedSeason = signal<number | null>(null);
   readonly seasons = computed(() => [...new Set(this.episodes().map(episode => episode.season))].sort((a, b) => a - b));
   readonly filteredEpisodes = computed(() => this.episodes().filter(episode => episode.season === this.selectedSeason()));
-  readonly aceChannels = signal<AceChannel[]>([]);
-  aceId = '';
   private searchTimer?: ReturnType<typeof setTimeout>;
+  private progressArtworkRetryTimer?: ReturnType<typeof setTimeout>;
+  private progressArtworkRetried = false;
   private categoryRequest?: Subscription;
+  private favoritesRequest?: Subscription;
+  private facetGeneration = 0;
+  private preferencesRequest?: Subscription;
+  private traktStatusRequest?: Subscription;
+  private homeRequest?: Subscription;
+  private homeCategoryRequest?: Subscription;
+  private homeFeaturedRequest?: Subscription;
+  private progressRequest?: Subscription;
+  private runtimeVersionRequest?: Subscription;
+  private liveSavedRequest?: Subscription;
+  private liveRequestGeneration = 0;
+  private homeRequestGeneration = 0;
+  private homeLoadingSourceId: string | null = null;
+  private homeLoadedSourceId: string | null = null;
+  private homeLoadedAt = 0;
+  private homeLoadedLanguage = '';
+  private homeLoadedCatalogVersion = '';
   private itemsRequest?: Subscription;
+  private liveGuideRequest?: Subscription;
+  private liveGuideGeneration = 0;
   private episodesRequest?: Subscription;
+  private versionsRequest?: Subscription;
+  private versionSelectionGeneration = 0;
   private metadataRequest?: Subscription;
   private metadataSeasonRequest?: Subscription;
   private catalogWatch?: Subscription;
   private routeResolveGeneration = 0;
   private resolvedRouteKey = '';
   private detailTrigger: HTMLElement | null = null;
+  private detailScrollStyles: { body: string; root: string } | null = null;
+  private libraryConfirmTrigger: HTMLElement | null = null;
   private deleteTrigger: HTMLElement | null = null;
+  private pendingFocusKey: string | null = null;
+  private pendingCatalogUrl: string | null = null;
+  private pendingCatalogNeedsLoad = false;
+  private catalogNavigationGeneration = 0;
+  private lastAppliedCatalogRoute = '';
+  private destroyed = false;
+  private verifiedCatalogOriginRoute = '';
+  private checkingCatalogOriginRoute = '';
+  private catalogLinkRejected = false;
 
   constructor() {
-    this.destroyRef.onDestroy(() => { if (this.searchTimer) clearTimeout(this.searchTimer); });
+    this.destroyRef.onDestroy(() => { this.destroyed = true; this.restoreDetailScroll(); if (this.searchTimer) clearTimeout(this.searchTimer); if (this.progressArtworkRetryTimer) clearTimeout(this.progressArtworkRetryTimer); this.traktStatusRequest?.unsubscribe(); this.versionsRequest?.unsubscribe(); this.liveGuideRequest?.unsubscribe(); });
+    effect(() => {
+      const outcome = this.traktDeviceAuth.outcome();
+      if (!outcome) return;
+      this.traktDeviceAuth.clearOutcome(outcome.at);
+      if (outcome.status === 'connected') {
+        this.notice.set('Cuenta Trakt conectada.');
+        this.setTraktConnectedStatus();
+        this.loadTraktStatus(false);
+        if (this.traktDeviceAuth.hasPreferenceRequest()) {
+          this.traktDeviceAuth.clearPreferenceRequest();
+          this.saveProgressSource('trakt');
+        }
+      } else {
+        this.cancelTraktPreference();
+      }
+    });
   }
 
   private focusAfterRender(focus: () => void): void {
-    afterNextRender(focus, { injector: this.injector });
+    if (this.destroyed) return;
+    try { afterNextRender(focus, { injector: this.injector }); } catch { /* The route replaced this view before the hook registered. */ }
   }
 
   private restoreFocus(trigger: HTMLElement | null): void {
     this.focusAfterRender(() => {
       if (trigger?.isConnected && !(trigger instanceof HTMLButtonElement && trigger.disabled)) trigger.focus();
       else this.mainContent?.nativeElement.focus();
+    });
+  }
+
+  private restoreDetailFocus(trigger: HTMLElement | null, focusKey?: string): void {
+    this.focusAfterRender(() => {
+      const target = trigger?.isConnected && !(trigger instanceof HTMLButtonElement && trigger.disabled)
+        ? trigger
+        : this.focusTargetForKey(focusKey);
+      if (target?.isConnected) {
+        target.focus({ preventScroll: true });
+        if (document.activeElement === target) { this.pendingFocusKey = null; return; }
+      }
+      if (focusKey) {
+        this.restoreFocusKey(focusKey);
+        this.tryRestorePendingFocus();
+      } else this.mainContent?.nativeElement.focus({ preventScroll: true });
     });
   }
 
@@ -331,14 +403,239 @@ export class LibraryComponent implements OnInit {
   ngOnInit(): void {
     const legacyNotice = (window.history.state as { notice?: unknown })?.notice;
     if (typeof legacyNotice === 'string') this.notice.set(legacyNotice);
-    this.loadLibrary();
-    this.route.paramMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.handleContentRoute());
-    this.route.queryParamMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => { this.handleContentRoute(); this.syncSeasonFromRoute(); });
-    this.loadSources();
+    // A single route handler replaces the separate paramMap and queryParamMap
+    // subscriptions, so a navigation that changes both runs the route
+    // resolution once instead of twice. It also covers the initial route even
+    // if NavigationEnd was emitted before this component's ngOnInit ran.
+    const applyRoute = () => {
+      this.handleContentRoute();
+      this.syncSeasonFromRoute();
+      if (this.section() !== 'live') this.clearLiveGuide();
+    };
+    let skipInitialNavigationEndUrl: string | null = this.router.url;
+    applyRoute();
+    setTimeout(() => { skipInitialNavigationEndUrl = null; }, 0);
+    this.router.events.pipe(
+      filter((event): event is NavigationEnd => event instanceof NavigationEnd),
+      takeUntilDestroyed(this.destroyRef),
+    ).subscribe(event => {
+      if (skipInitialNavigationEndUrl !== null && event.urlAfterRedirects === skipInitialNavigationEndUrl) {
+        skipInitialNavigationEndUrl = null;
+        return;
+      }
+      skipInitialNavigationEndUrl = null;
+      applyRoute();
+    });
+    this.runtimeVersionRequest = this.api.runtimeVersion().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: version => {
+        this.runtimeVersionChecked.set(true);
+        if (!Number.isInteger(version?.contractVersion) || !Array.isArray(version?.capabilities) || !version.capabilities.every(value => typeof value === 'string')) {
+          this.runtimeCompatibilityError.set('La respuesta de versión de la API no es válida. Actualiza la API para usar las funciones nuevas.');
+          this.loadLibrary();
+          this.loadAccountPreferences(() => this.loadSources());
+          return;
+        }
+        this.runtimeCapabilities.set(version.capabilities);
+        if (version.contractVersion < 1) {
+          this.runtimeCompatibilityError.set('La API usa un contrato antiguo. Actualiza API y web como una unidad para habilitar las funciones nuevas.');
+          this.loadLibrary();
+          this.loadAccountPreferences(() => this.loadSources());
+          return;
+        }
+        this.loadLibrary();
+        this.loadTraktStatus();
+        this.loadAccountPreferences(() => this.loadSources());
+      },
+      error: () => {
+        this.runtimeVersionChecked.set(true);
+        this.runtimeCapabilities.set([]);
+        this.runtimeCompatibilityError.set('La API no expone la versión de contrato requerida. Actualízala para usar funciones nuevas; los errores de compatibilidad no se mostrarán como listas vacías.');
+        this.loadLibrary();
+        this.loadAccountPreferences(() => this.loadSources());
+      },
+    });
+  }
+
+  runtimeSupports(capability: string): boolean { return this.runtimeVersionChecked() && this.runtimeCapabilities().includes(capability); }
+
+  runtimeCompatibilityNotice(): string {
+    const error = this.runtimeCompatibilityError();
+    if (error) return error;
+    if (!this.runtimeVersionChecked()) return '';
+    const required = ['admin-users', 'cinemeta-discovery', 'library-item-state', 'live-playback-diagnostics', 'series-follows', 'unified-vod-catalog'];
+    const missing = required.filter(capability => !this.runtimeSupports(capability));
+    if (!missing.length) return '';
+    const labels: Record<string, string> = {
+      'admin-users': 'administración', 'cinemeta-discovery': 'Explorar Cinemeta', 'library-item-state': 'estado de biblioteca',
+      'live-playback-diagnostics': 'diagnóstico de reproducción', 'series-follows': 'seguimiento de series', 'unified-vod-catalog': 'catálogo unificado',
+    };
+    return `La API necesita actualizarse para habilitar: ${missing.map(capability => labels[capability] || capability).join(', ')}.`;
+  }
+
+  private loadAccountPreferences(onReady: () => void): void {
+    this.preferencesRequest?.unsubscribe();
+    this.languageLoading.set(true);
+    this.preferencesRequest = this.api.accountPreferences().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: preferences => {
+        this.accountLanguages.set(preferences.languages);
+        this.accountLanguage.set(preferences.language);
+        this.languageDraft.set(preferences.language);
+        this.progressPreference.set(preferences.progressSource ?? null);
+        this.progressPreferenceDraft.set(preferences.progressSource ?? null);
+        this.languageError.set('');
+        this.languageLoading.set(false);
+        onReady();
+      },
+      error: () => {
+        this.accountLanguage.set('es-ES');
+        this.languageDraft.set('es-ES');
+        this.progressPreference.set(null);
+        this.progressPreferenceDraft.set(null);
+        this.progressSourceError.set('No se pudieron cargar las preferencias de progreso. Elige una opción para guardarla.');
+        this.languageError.set('No se pudo cargar el idioma. Se usa Español (España).');
+        this.languageLoading.set(false);
+        onReady();
+      },
+    });
+  }
+
+  chooseAccountLanguage(language: string): void {
+    this.languageDraft.set(language);
+    this.languageError.set('');
+    this.languageNotice.set('');
+  }
+
+  saveAccountLanguage(): void {
+    const nextLanguage = this.languageDraft();
+    if (this.languageSaving() || nextLanguage === this.accountLanguage()) return;
+    this.languageSaving.set(true);
+    this.languageError.set('');
+    this.languageNotice.set('');
+    this.api.saveAccountLanguage(nextLanguage).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: result => {
+        const changed = result.language !== this.accountLanguage();
+        this.accountLanguage.set(result.language);
+        this.languageDraft.set(result.language);
+        this.languageSaving.set(false);
+        this.languageNotice.set('Idioma guardado.');
+        if (changed) {
+          this.resetHomeForSource();
+          if (this.source() && this.section() === 'home') this.loadHome(false, false);
+        }
+      },
+      error: () => {
+        this.languageSaving.set(false);
+        this.languageError.set('No se pudo guardar el idioma.');
+      },
+    });
+  }
+
+  chooseProgressSource(value: 'trakt'|'local'): void {
+    if (this.progressSourceSaving()) return;
+    this.progressSourceError.set('');
+    this.progressSourceNotice.set('');
+    this.progressPreferenceDraft.set(value);
+    if (value === 'trakt' && !this.traktStatus()?.connected) {
+      this.traktDeviceAuth.requestPreferenceAfterAuthorization();
+      this.connectTrakt();
+      return;
+    }
+    if (value === 'local') this.traktDeviceAuth.clearPreferenceRequest();
+    this.saveProgressSource(value);
+  }
+
+  private saveProgressSource(value: 'trakt'|'local'): void {
+    if (this.progressSourceSaving() || value === this.progressPreference()) return;
+    this.progressSourceSaving.set(true);
+    this.progressSourceError.set('');
+    this.progressSourceNotice.set('');
+    this.api.saveProgressSource(value).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: result => {
+        this.progressPreference.set(result.progressSource || value);
+        this.progressPreferenceDraft.set(result.progressSource || value);
+        this.progressSourceSaving.set(false);
+        this.progressSourceNotice.set(value === 'trakt' ? 'Progreso sincronizado con Trakt.' : 'Progreso guardado en WalacTV.');
+        this.loadProgress();
+      },
+      error: () => {
+        this.progressPreferenceDraft.set(this.progressPreference());
+        this.progressSourceSaving.set(false);
+        this.progressSourceError.set('No se pudo guardar el proveedor de progreso.');
+      },
+    });
+  }
+
+  homeText(key: string): string { return HOME_COPY[this.accountLanguage()]?.[key] || HOME_COPY['es-ES'][key] || key; }
+
+  private homeCatalogLanguage(): string {
+    return this.accountLanguages().find(option => option.code === this.accountLanguage())?.catalogLanguage || 'es-es';
+  }
+
+  homeKindName(kind: PlaybackKind): string {
+    if (kind === 'episode') return this.homeText('seriesSingular');
+    return this.homeText(kind === 'movie' ? 'movie' : 'seriesSingular');
+  }
+
+  homeLanguageName(id: string): string {
+    const normalized = id.trim().replaceAll('_', '-').toLowerCase();
+    if (normalized === 'es') return this.accountLanguage() === 'en-US' ? 'Spanish (unspecified)' : 'Español (sin especificar)';
+    const known: Record<string, string> = {
+      und: 'unknown', 'es-es': 'spanishSpain', 'es-419': 'latinSpanish', en: 'english',
+    };
+    const key = known[normalized];
+    if (key === 'unknown') return this.accountLanguage() === 'en-US' ? 'Unspecified language' : 'Idioma no especificado';
+    if (key) return this.homeText(key);
+    try {
+      const language = new Intl.DisplayNames([this.accountLanguage()], { type: 'language' }).of(normalized);
+      if (language && language.toLowerCase() !== normalized) return language;
+    } catch { /* A provider may use an unrecognized language tag. */ }
+    return this.accountLanguage() === 'en-US' ? 'Unidentified language' : `Idioma no identificado (${normalized})`;
+  }
+
+  homeRecommendationTitle(row: HomeRecommendationRow): string {
+    if (row.id === 'cinemeta-movies') return this.homeText('popularMovies');
+    if (row.id === 'cinemeta-series') return this.homeText('popularSeries');
+    if (row.id === 'trending') return this.homeText('trending');
+    return row.title;
+  }
+
+  homeRecommendationKicker(row: HomeRecommendationRow): string {
+    if (row.id.startsWith('cinemeta-')) return this.homeText('cinemetaAvailable');
+    if (row.id.startsWith('year-')) return this.homeText('yearReleases');
+    return this.homeText('providerCategory');
+  }
+  homeItemCategory(item: CatalogItem): string {
+    const genre = (item.genres || []).map(value => value.replace(/\s+/g, ' ').trim()).find(Boolean);
+    if (genre) return HOME_GENRE_NAMES[genre.toLocaleLowerCase()] || genre;
+    const category = (item.categoryName || this.categories().find(value => value.id === item.categoryId)?.name || '')
+      .replace(/\s*\[[A-Za-z0-9-]{2,8}\]\s*$/, '')
+      .replace(/\s*\|\s*/g, ' · ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const generic = /^(spain|españa|latino|latinoam[eé]rica|english(?:\s+us)?|spanish|pel[ií]culas?|series?|movies?|tv\s*shows?)$/i.test(category);
+    if (category && !generic) return category;
+    if (item.kind === 'movie') return this.homeText('movie');
+    if (item.kind === 'series') return this.homeText('seriesSingular');
+    return this.homeText('providerCategory');
+  }
+  homeItemRating(item: CatalogItem): string {
+    const rating = item.rating;
+    if (typeof rating !== 'number' || !Number.isFinite(rating) || rating <= 0) return '';
+    return rating.toFixed(1).replace('.', ',');
+  }
+  homeRecommendationAria(item: CatalogItem): string {
+    const kind = item.kind === 'series' ? this.homeText('seriesSingular') : this.homeText('movie');
+    const category = this.homeItemCategory(item);
+    const parts = [this.displayTitle(item.title, item.kind), kind];
+    if (category && category.toLocaleLowerCase() !== kind.toLocaleLowerCase()) parts.push(category);
+    const rating = this.homeItemRating(item);
+    if (rating) parts.push(`${rating} sobre 10`);
+    return parts.join(', ');
   }
 
   loadSources(): void {
     if (this.sourcesLoading()) return;
+    this.cancelSavedLiveChannels();
     this.sourcesLoading.set(true); this.sourcesFailed.set(false); this.error.set('');
     this.api.sources().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({ next: async ({ sources }) => {
       const requestUrl = this.router.url;
@@ -348,35 +645,48 @@ export class LibraryComponent implements OnInit {
       const legacy = this.route.snapshot.data['legacy'] === true;
       const requestedOrigin = this.route.snapshot.queryParamMap.get('o');
       const requestedSourceId = legacy ? routeSourceId : null;
+      const catalogRoute = this.contentRoutes.parseCatalogRoute(requestUrl);
+      const isCatalogRoute = !!catalogRoute && ['live', 'movie', 'series'].includes(catalogRoute.section);
       let nextSource: Source | null = null;
       if (routeScreen === 'detail') {
         if (sources.length !== 1) {
-          this.error.set(sources.length ? 'La cuenta tiene más de una fuente activa y no se puede resolver este enlace.' : 'La fuente de este enlace ya no está disponible. Vuelve al catálogo para generar un enlace actual.');
+        this.error.set(sources.length ? 'El enlace no identifica una de tus fuentes.' : 'La fuente del enlace ya no está disponible.');
         } else if (legacy) {
           nextSource = sources[0].id === requestedSourceId ? sources[0] : null;
         } else if (this.contentRoutes.validOrigin(requestedOrigin) && await this.contentRoutes.origin(sources[0].id) === requestedOrigin) {
           nextSource = sources[0];
         }
-        if (!nextSource && !this.error()) this.error.set('El origen del enlace no coincide con la fuente activa. Vuelve al catálogo para generar un enlace actual.');
+      if (!nextSource && !this.error()) this.error.set('El enlace no coincide con la fuente activa.');
+      } else if (isCatalogRoute && catalogRoute) {
+        if (catalogRoute.invalidOrigin) this.error.set('El enlace no es válido.');
+        else if (catalogRoute.origin) {
+          const matched = await Promise.all(sources.map(async source => ({ source, origin: await this.contentRoutes.origin(source.id) })));
+          nextSource = matched.find(entry => entry.origin === catalogRoute.origin)?.source || null;
+          if (!nextSource) this.error.set('El enlace no coincide con tus fuentes.');
+        } else if (sources.length === 1) nextSource = sources[0];
+        else if (sources.length > 1) this.error.set('El enlace necesita una fuente concreta.');
       } else nextSource = sources.length === 1 ? sources[0] : null;
       if (requestUrl !== this.router.url) return;
       const historyContext = (window.history.state as { catalogContext?: { sourceId?: unknown; userId?: unknown } })?.catalogContext;
       const contextSourceId = !!historyContext && historyContext.userId === this.auth.user()?.id && typeof historyContext.sourceId === 'string' ? historyContext.sourceId : null;
-      if (routeScreen !== 'detail' && contextSourceId) nextSource = sources.find(source => source.id === contextSourceId) || nextSource;
+      if (routeScreen !== 'detail' && !isCatalogRoute && contextSourceId) nextSource = sources.find(source => source.id === contextSourceId) || nextSource;
+      const sourceChanged = this.source()?.id !== nextSource?.id;
+      if (sourceChanged) this.cancelSavedLiveChannels();
       if (this.viewState.setSourceId(nextSource?.id ?? null)) {
-        this.languages.set([]); this.catalogStatus.set(null); this.contentUrls.set({});
+        this.languages.set([]); this.catalogStatus.set(null); this.contentUrls.set({}); this.resetHomeForSource();
       }
       this.sources.set(sources); this.source.set(nextSource);
       this.handleContentRoute();
-      if (this.section() === 'acestream') this.loadAceChannels();
     }, error: () => {
-      this.sourcesLoading.set(false); this.sourcesFailed.set(true); this.sourcesLoaded.set(true); this.source.set(null); this.sources.set([]);
+      this.cancelSavedLiveChannels();
+      this.sourcesLoading.set(false); this.sourcesFailed.set(true); this.sourcesLoaded.set(true); this.source.set(null); this.sources.set([]); this.resetHomeForSource();
     } });
   }
 
   private isContentDetailRoute(): boolean { return this.route.snapshot.data['screen'] === 'detail'; }
 
   private handleContentRoute(): void {
+    if (this.searchTimer) { clearTimeout(this.searchTimer); this.searchTimer = undefined; }
     const screen = this.route.snapshot.data['screen'];
     const legacy = this.route.snapshot.data['legacy'] === true;
     const sourceId = this.source()?.id;
@@ -388,10 +698,10 @@ export class LibraryComponent implements OnInit {
       const requestedOrigin = this.route.snapshot.queryParamMap.get('o');
       if (!active || this.sources().length !== 1 || legacy && this.route.snapshot.paramMap.get('sourceId') !== active.id || !legacy && !this.contentRoutes.validOrigin(requestedOrigin)) {
         const reason = this.sources().length > 1
-          ? 'La cuenta tiene más de una fuente activa y no se puede resolver este enlace.'
+          ? 'El enlace requiere una fuente concreta.'
           : this.sources().length === 0
-            ? 'La fuente de este enlace ya no está disponible. Vuelve al catálogo para generar un enlace actual.'
-            : 'El origen del enlace no coincide con la fuente activa. Vuelve al catálogo para generar un enlace actual.';
+            ? 'La fuente del enlace ya no está disponible.'
+            : 'El enlace no coincide con la fuente activa.';
         this.invalidateContentRoute(reason); return;
       }
       if (legacy ? !this.validLegacyQuery() : !this.validCanonicalQuery()) { this.invalidateContentRoute('La URL de contenido no es válida.'); return; }
@@ -403,34 +713,123 @@ export class LibraryComponent implements OnInit {
       };
       void sourceCheck().then(valid => {
         if (this.router.url !== routeUrl) return;
-        if (!valid) this.invalidateContentRoute('El origen del enlace no coincide con la fuente activa. Vuelve al catálogo para generar un enlace actual.');
+        if (!valid) this.invalidateContentRoute('El enlace no coincide con la fuente activa.');
         else {
           if (this.source()?.id !== active.id) {
-            this.source.set(active); this.viewState.setSourceId(active.id); this.catalogStatus.set(null); this.languages.set([]); this.contentUrls.set({});
+            this.cancelSavedLiveChannels();
+            this.source.set(active); this.viewState.setSourceId(active.id); this.resetHomeForSource(); this.catalogStatus.set(null); this.languages.set([]); this.contentUrls.set({});
           }
           this.resolveDetailRoute(active.id, legacy, userId);
         }
       });
       return;
     }
-    if (sourceId) {
-      const navState = window.history.state as { catalogContext?: unknown };
-      if (userId) restoredContext = this.viewState.restoreContext(navState?.catalogContext, userId, sourceId);
-    }
     this.resolvedRouteKey = '';
     this.routeResolveGeneration++;
     this.clearDetail();
     const navState = window.history.state as { catalogContext?: unknown };
     const activeSourceId = this.source()?.id;
-    if (userId && activeSourceId) this.viewState.restoreContext(navState?.catalogContext, userId, activeSourceId);
+    if (userId && activeSourceId) restoredContext = this.viewState.restoreContext(navState?.catalogContext, userId, activeSourceId);
+    const catalogRoute = this.contentRoutes.parseCatalogRoute(this.router.url);
+    const context = navState?.catalogContext as Partial<CatalogNavigationContext> | undefined;
+    let routeSection = this.route.snapshot.data['librarySection'] as LibrarySection | undefined;
+    if (catalogRoute?.invalidOrigin) {
+      this.catalogLinkRejected = true;
+      this.error.set('El enlace no es válido.');
+      this.items.set([]); this.total.set(0); this.busy.set(false);
+      return;
+    }
+    const activeSource = this.source();
+    if (catalogRoute?.origin && activeSource) {
+      this.section.set(catalogRoute.section);
+      this.items.set([]); this.total.set(0); this.busy.set(false);
+      const routeKey = `${this.router.url}|${activeSource.id}|${catalogRoute.origin}`;
+      if (routeKey !== this.verifiedCatalogOriginRoute) {
+        if (routeKey !== this.checkingCatalogOriginRoute) {
+          this.checkingCatalogOriginRoute = routeKey;
+          const requestedUrl = this.router.url;
+          void this.contentRoutes.origin(activeSource.id).then(origin => {
+            if (this.router.url !== requestedUrl || this.checkingCatalogOriginRoute !== routeKey) return;
+            this.checkingCatalogOriginRoute = '';
+            if (origin !== catalogRoute.origin) {
+              this.catalogLinkRejected = true;
+              this.error.set('El enlace no coincide con la fuente activa.');
+              this.items.set([]); this.total.set(0); this.busy.set(false);
+              return;
+            }
+            this.catalogLinkRejected = false;
+            this.verifiedCatalogOriginRoute = routeKey;
+            this.handleContentRoute();
+          }).catch(() => {
+            if (this.router.url !== requestedUrl || this.checkingCatalogOriginRoute !== routeKey) return;
+            this.checkingCatalogOriginRoute = '';
+            this.catalogLinkRejected = true;
+            this.error.set('No se pudo validar el enlace.');
+          });
+        }
+        return;
+      }
+    }
+    if (catalogRoute) {
+      this.catalogLinkRejected = false;
+      let discoveryPageReset = false;
+      const canonicalizingCatalogUrl = this.pendingCatalogUrl === this.router.url;
+      const contextMatches = restoredContext && context?.section === catalogRoute.section && context.search === catalogRoute.search
+        && context.languageId === catalogRoute.languageId && context.categoryId === catalogRoute.categoryId && context.page === catalogRoute.page
+        && context.otherContent === catalogRoute.otherContent && context.discoveryGenre === catalogRoute.discoveryGenre
+        && context.discoverySearch === catalogRoute.discoverySearch;
+      if (!contextMatches) {
+        this.viewState.discoveryCursors.set([]); this.viewState.discoveryNextCursor.set(''); this.viewState.discoveryHasMore.set(false);
+        this.viewState.discoveryPartial.set(false); this.viewState.discoveryStatus.set('ready');
+      }
+      this.section.set(catalogRoute.section);
+      this.search.set(catalogRoute.search);
+      this.searchDraft.set(catalogRoute.search);
+      this.languageId.set(catalogRoute.languageId);
+      this.categoryId.set(catalogRoute.categoryId);
+      this.otherContent.set(catalogRoute.otherContent);
+      this.liveView.set(contextMatches && context?.liveView ? context.liveView : catalogRoute.liveView);
+      this.viewState.discoveryGenre.set(catalogRoute.discoveryGenre);
+      this.viewState.discoverySearch.set(catalogRoute.discoverySearch);
+      this.viewState.discoverySearchDraft.set(catalogRoute.discoverySearch);
+      // Cinemeta is opt-in in the URL. Emptying a local search must never change catalogs.
+      const discovery = (catalogRoute.section === 'movie' || catalogRoute.section === 'series') && catalogRoute.discoveryMode && !catalogRoute.otherContent;
+      this.viewState.discoveryMode.set(discovery);
+      this.page.set(catalogRoute.page);
+      if (catalogRoute.invalidParameters) this.catalogNavigationNotice.set('Se omitieron parámetros no válidos.');
+      else if (!canonicalizingCatalogUrl) this.catalogNavigationNotice.set('');
+      if (discovery && catalogRoute.page > 1 && (!contextMatches || !this.viewState.discoveryCursors()[catalogRoute.page - 1])) {
+        this.page.set(1);
+        discoveryPageReset = true;
+        this.catalogNavigationNotice.set('No se pudo recuperar la página. Se reinició desde la primera; filtros conservados.');
+      }
+      routeSection = catalogRoute.section;
+      if ((catalogRoute.invalidParameters || discoveryPageReset) && !this.sourcesFailed()) void this.navigateCatalogRoute(true);
+    } else if (screen === 'home') {
+      this.section.set('home'); this.search.set(''); this.searchDraft.set(''); this.categoryId.set(''); this.languageId.set(''); this.page.set(1); this.otherContent.set(false);
+      this.viewState.discoveryMode.set(false); this.viewState.discoveryGenre.set(''); this.viewState.discoverySearch.set(''); this.viewState.discoverySearchDraft.set('');
+      this.viewState.discoveryCursors.set([]); this.viewState.discoveryNextCursor.set(''); this.viewState.discoveryHasMore.set(false); this.viewState.discoveryPartial.set(false);
+      routeSection = 'home';
+    }
     this.restoreFocusKey((navState?.catalogContext as { focusKey?: string } | undefined)?.focusKey);
-    if (this.source() && ['live', 'movie', 'series'].includes(this.section())) this.loadCatalog();
-    else if (this.section() === 'favorites') this.loadFavorites();
+    const routeKey = `${this.router.url}|${this.source()?.id || ''}`;
+    const isPendingNavigation = this.pendingCatalogUrl === this.router.url;
+    const pendingNeedsLoad = isPendingNavigation && this.pendingCatalogNeedsLoad;
+    if (isPendingNavigation) { this.pendingCatalogUrl = null; this.pendingCatalogNeedsLoad = false; }
+    if (routeKey === this.lastAppliedCatalogRoute) return;
+    this.lastAppliedCatalogRoute = routeKey;
+    if (isPendingNavigation && !pendingNeedsLoad) return;
+    if (routeSection === 'settings') {
+      this.loadTraktStatus();
+    }
+    if (this.source() && routeSection === 'home') this.loadHome();
+    else if (this.source() && routeSection && ['live', 'movie', 'series'].includes(routeSection)) this.loadCatalog();
+    else if (routeSection === 'favorites') this.loadFavorites();
   }
 
   private invalidateContentRoute(message: string): void {
     this.resolvedRouteKey = ''; this.error.set(message); this.clearDetail();
-    this.source.set(null); this.viewState.setSourceId(null); this.catalogStatus.set(null); this.languages.set([]); this.items.set([]); this.total.set(0);
+    this.source.set(null); this.viewState.setSourceId(null); this.resetHomeForSource(); this.catalogStatus.set(null); this.languages.set([]); this.items.set([]); this.total.set(0);
   }
 
   private routeRef(): { kind: CatalogKind; id: string } | null {
@@ -465,7 +864,14 @@ export class LibraryComponent implements OnInit {
     if (!ref) { this.invalidateContentRoute('La ruta de contenido no es válida.'); return; }
     const context = window.history.state as { catalogContext?: unknown };
     const restored = !!userId && this.viewState.restoreContext(context?.catalogContext, userId, sourceId);
-    if (!restored) this.viewState.section.set(ref.kind);
+    if (restored) this.searchDraft.set(this.search());
+    if (!restored) {
+      this.viewState.section.set(ref.kind);
+      this.categoryId.set(''); this.languageId.set(''); this.search.set(''); this.searchDraft.set(''); this.page.set(1);
+      this.viewState.discoveryMode.set(false); this.viewState.discoveryGenre.set(''); this.viewState.discoverySearch.set(''); this.viewState.discoverySearchDraft.set('');
+      this.viewState.discoveryCursors.set([]); this.viewState.discoveryNextCursor.set(''); this.viewState.discoveryHasMore.set(false); this.viewState.discoveryPartial.set(false); this.viewState.discoveryStatus.set('ready');
+      this.viewState.categories.set([]); this.items.set([]); this.total.set(0);
+    }
     this.resolveRouteSelection(sourceId, ref.kind, ref.id, legacy);
   }
 
@@ -475,6 +881,7 @@ export class LibraryComponent implements OnInit {
     const current = existing?.catalogContext as { userId?: string; sourceId?: string | null; focusKey?: string } | undefined;
     const reusableFocus = !!current && current.userId === userId && current.sourceId === this.source()?.id ? current.focusKey : undefined;
     const context = userId ? this.viewState.captureContext(userId, focusKey ?? reusableFocus) : null;
+    if (context) context.liveView = this.liveView();
     return context ? { catalogContext: context } : {};
   }
 
@@ -486,21 +893,40 @@ export class LibraryComponent implements OnInit {
   }
 
   private restoreFocusKey(key?: string): void {
+    this.pendingFocusKey = key || null;
+  }
+
+  private tryRestorePendingFocus(): void {
+    const key = this.pendingFocusKey;
     if (!key) return;
-    this.focusAfterRender(() => {
+    let attempts = 0;
+    const restore = () => {
+      if (this.pendingFocusKey !== key) return;
       const target = this.focusTargetForKey(key);
-      if (target?.isConnected) target.focus();
-    });
+      if (!target?.isConnected) return;
+      if (document.activeElement !== target) target.focus();
+      requestAnimationFrame(() => {
+        if (this.pendingFocusKey !== key) return;
+        const currentTarget = this.focusTargetForKey(key);
+        if (currentTarget?.isConnected && document.activeElement === currentTarget) {
+          this.pendingFocusKey = null;
+          return;
+        }
+        if (++attempts < 6) restore();
+      });
+    };
+    this.focusAfterRender(() => requestAnimationFrame(() => requestAnimationFrame(restore)));
   }
 
   private resolveRouteSelection(sourceId: string, kind: CatalogKind, itemId: string, legacy = false): void {
     const key = `${sourceId}:${kind}:${itemId}:${this.router.url.split('?')[0]}`;
     if (key === this.resolvedRouteKey) return;
     this.resolvedRouteKey = key;
+    this.versionSelectionGeneration++;
     const generation = ++this.routeResolveGeneration;
     this.itemsRequest?.unsubscribe();
-    this.episodesRequest?.unsubscribe(); this.metadataRequest?.unsubscribe(); this.metadataSeasonRequest?.unsubscribe();
-    this.detailFor.set(null); this.episodesFor.set(null); this.episodes.set([]);
+    this.episodesRequest?.unsubscribe(); this.metadataRequest?.unsubscribe(); this.metadataSeasonRequest?.unsubscribe(); this.versionsRequest?.unsubscribe();
+    this.detailFor.set(null); this.episodesFor.set(null); this.episodes.set([]); this.versionsCursorValue = '';
     this.api.item(sourceId, kind, itemId).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: item => {
         if (generation !== this.routeResolveGeneration || this.source()?.id !== sourceId || this.routeRef()?.id !== item.id) return;
@@ -510,11 +936,11 @@ export class LibraryComponent implements OnInit {
       error: err => {
         if (generation !== this.routeResolveGeneration || this.source()?.id !== sourceId) return;
         if (err instanceof HttpErrorResponse && err.status === 503 && err.error?.error?.code === 'CATALOG_NOT_READY') {
-          this.error.set('El catálogo se está preparando. Espera un momento e inténtalo de nuevo.');
+          this.error.set('El catálogo se está preparando.');
           return;
         }
         if (err instanceof HttpErrorResponse && err.status === 404) this.error.set('Este contenido o la fuente solicitada ya no están disponibles.');
-        else this.error.set('No se pudo resolver el contenido. Comprueba tu conexión e inténtalo de nuevo.');
+        else this.error.set('No se pudo cargar el contenido.');
       },
     });
   }
@@ -539,6 +965,10 @@ export class LibraryComponent implements OnInit {
     if (this.isContentDetailRoute()) {
       this.resolvedRouteKey = '';
       this.handleContentRoute();
+    } else if (this.catalogLinkRejected) {
+      this.catalogLinkRejected = false;
+      this.lastAppliedCatalogRoute = '';
+      this.handleContentRoute();
     } else this.loadItems();
   }
 
@@ -548,35 +978,242 @@ export class LibraryComponent implements OnInit {
     return title.replace(/#{2,}/g, ' ').replace(/\s+/g, ' ').trim() || 'Canal sin nombre';
   }
 
+  openHome(event: MouseEvent): void {
+    if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    this.selectSection('home');
+  }
+
+  private async currentCatalogUrl(section = this.section()): Promise<string> {
+    const state = {
+      section,
+      search: this.search(),
+      languageId: this.languageId(),
+      categoryId: this.categoryId(),
+      page: this.page(),
+      otherContent: this.otherContent(),
+      discoveryMode: this.viewState.discoveryMode(),
+      discoveryGenre: this.viewState.discoveryGenre(),
+      discoverySearch: this.viewState.discoverySearch(),
+      liveView: this.liveView(),
+    };
+    const source = this.source();
+    const origin = source && ['live', 'movie', 'series'].includes(section) ? await this.contentRoutes.origin(source.id) : null;
+    return this.contentRoutes.catalogUrl(state, origin);
+  }
+
+  private async navigateCatalogRoute(replaceUrl = false, loadAfterNavigation = false): Promise<boolean> {
+    const generation = ++this.catalogNavigationGeneration;
+    const target = await this.currentCatalogUrl();
+    if (generation !== this.catalogNavigationGeneration) return false;
+    if (target === this.router.url) {
+      if (loadAfterNavigation) this.loadSelectedSection();
+      return false;
+    }
+    this.pendingCatalogUrl = target;
+    this.pendingCatalogNeedsLoad = loadAfterNavigation;
+    const navigated = await this.router.navigateByUrl(target, { replaceUrl, state: this.catalogHistoryState() });
+    if (!navigated && this.pendingCatalogUrl === target) { this.pendingCatalogUrl = null; this.pendingCatalogNeedsLoad = false; }
+    return navigated;
+  }
+
+  private catalogHistoryState(): Record<string, unknown> {
+    const userId = this.auth.user()?.id;
+    const context = userId ? this.viewState.captureContext(userId) : null;
+    if (context) context.liveView = this.liveView();
+    return context ? { catalogContext: context } : {};
+  }
+
+  private loadSelectedSection(): void {
+    const section = this.section();
+    if (section === 'settings') this.loadTraktStatus();
+    if (section === 'home' && this.source()) this.loadHome();
+    else if (['live', 'movie', 'series'].includes(section) && this.source()) this.loadCatalog();
+    else if (section === 'favorites') this.loadFavorites();
+  }
+
   selectSection(section: LibrarySection): void {
+    this.catalogFiltersOpen.set(false);
+    this.clearLiveGuide();
+    if (this.searchTimer) { clearTimeout(this.searchTimer); this.searchTimer = undefined; }
     if (section !== this.section()) {
+      this.cancelSavedLiveChannels();
+      this.facetGeneration++;
+      this.categoryRequest?.unsubscribe();
+      this.itemsRequest?.unsubscribe();
+      this.catalogWatch?.unsubscribe();
+      this.categoriesLoading.set(false);
+      if (this.busy() && ['live', 'movie', 'series'].includes(this.section())) this.busy.set(false);
+      this.otherContent.set(false);
       const wasDiscoveryType = this.section() === 'movie' || this.section() === 'series';
       const isDiscoveryType = section === 'movie' || section === 'series';
-      this.search.set(''); this.categoryId.set(''); this.languageId.set(''); this.page.set(1);
+      this.search.set(''); this.searchDraft.set(''); this.categoryId.set(''); this.languageId.set(''); this.page.set(1);
       if (wasDiscoveryType && isDiscoveryType) {
         this.viewState.discoveryCursors.set([]); this.viewState.discoveryNextCursor.set(''); this.viewState.discoveryHasMore.set(false); this.viewState.discoveryPartial.set(false); this.items.set([]);
       }
     }
     if (section !== 'movie' && section !== 'series') {
-      this.viewState.discoveryMode.set(false); this.viewState.discoveryCursors.set([]); this.viewState.discoveryNextCursor.set(''); this.viewState.discoveryHasMore.set(false); this.viewState.discoveryPartial.set(false);
+      this.viewState.discoveryMode.set(false); this.viewState.discoveryGenre.set(''); this.viewState.discoverySearch.set(''); this.viewState.discoverySearchDraft.set(''); this.viewState.discoveryCursors.set([]); this.viewState.discoveryNextCursor.set(''); this.viewState.discoveryHasMore.set(false); this.viewState.discoveryPartial.set(false);
     }
     this.section.set(section); this.error.set('');
-    if (this.isContentDetailRoute()) {
-      void this.router.navigateByUrl('/', { state: this.contentNavigationState() });
-      return;
+    this.catalogNavigationNotice.set('');
+    this.catalogRecoveryAvailable.set(false);
+    void this.navigateCatalogRoute(false, true);
+  }
+
+  loadTraktStatus(refresh = false): void {
+    const current = this.traktStatus();
+    if (current) this.traktStatusPrevious.set({ status: current, checkedAt: this.traktStatusCheckedAt() || new Date().toISOString() });
+    // Keep the last known status on screen while a refresh is in flight so the
+    // settings card does not collapse and then redraw after connecting.
+    if (!current) this.traktStatusUnavailable.set(false);
+    this.traktStatusLoading.set(true);
+    this.traktStatusRequest?.unsubscribe();
+    this.traktStatusRequest = this.api.traktStatus(refresh).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: status => {
+        this.traktStatus.set(status);
+        this.traktStatusCheckedAt.set(new Date().toISOString());
+        this.traktStatusUnavailable.set(false);
+        this.traktStatusLoading.set(false);
+        if (this.traktError().startsWith('No se pudo comprobar Trakt')) this.traktError.set('');
+      },
+      error: () => {
+        this.traktStatusUnavailable.set(!this.traktStatus());
+        this.traktStatusLoading.set(false);
+        if (this.traktStatus() && refresh) this.traktError.set('No se pudo comprobar Trakt; se muestra el último estado conocido.');
+      },
+    });
+  }
+
+  traktStateLabel(status: TraktStatus): string {
+    switch (status.state) {
+      case 'not_configured': return 'No configurado';
+      case 'configuration_required': return 'Configuración pendiente';
+      case 'disconnected': return 'Sin vincular';
+      case 'authorization_in_progress': return 'Autorización pendiente';
+      case 'connected': return 'Vinculado';
+      case 'sync_pending': return 'Sincronización pendiente';
+      case 'degraded': return 'Error de sincronización';
+      case 'reauthorization_required': return 'Nueva autorización';
+      default: return 'Estado no disponible';
     }
-    if (section === 'acestream') { this.itemsRequest?.unsubscribe(); this.categoryRequest?.unsubscribe(); this.categoriesLoading.set(false); this.loadAceChannels(); }
-    else if (section === 'favorites') this.loadFavorites();
-    else if (this.source()) this.loadCatalog();
+  }
+
+  traktHealthDescription(status: TraktStatus): string {
+    if (status.state === 'not_configured') return 'Configura Trakt para sincronizar el progreso.';
+    if (status.state === 'configuration_required') return 'Falta configuración; el progreso local se conserva.';
+    if (status.state === 'disconnected') return 'Conecta Trakt para sincronizar el progreso.';
+    if (status.state === 'authorization_in_progress') return 'Introduce el código en Trakt.';
+    if (status.health === 'reauthorization_required') return 'Vuelve a vincular Trakt. El progreso local se conserva.';
+    if (status.health === 'degraded') return `Trakt: ${this.traktHealthCauseLabel(status.healthCause)}. Progreso guardado.`;
+    if (status.syncState === 'pending') return 'Progreso pendiente de envío; se conserva localmente.';
+    if (status.syncState === 'failed') return 'Falló el envío. El progreso se conserva localmente.';
+    if (status.health === 'healthy') return 'Sin errores recientes.';
+    return 'Sin comprobación reciente.';
+  }
+
+  private traktHealthCauseLabel(cause: string): string {
+    switch (cause) {
+      case 'network_error': return 'error de red';
+      case 'rate_limited': return 'límite de solicitudes';
+      case 'remote_unavailable': return 'servicio remoto no disponible';
+      case 'authorization_required': return 'autorización requerida';
+      case 'remote_rejected': return 'rechazo remoto';
+      case 'invalid_response': return 'respuesta no válida';
+      case 'token_unavailable': return 'token no disponible';
+      case 'storage_unavailable': return 'almacenamiento temporal no disponible';
+      case 'none': return 'sin errores conocidos';
+      default: return 'sin observación disponible';
+    }
+  }
+
+  formatTraktDate(value: string): string {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? 'fecha no disponible' : date.toLocaleString('es-ES', { dateStyle: 'medium', timeStyle: 'short' });
+  }
+
+  private setTraktDisconnectedStatus(): void {
+    const status = this.traktStatus() || this.traktStatusPrevious()?.status;
+    if (!status) return;
+    const disconnected: TraktStatus = {
+      ...status,
+      connected: false,
+      state: status.configured ? 'disconnected' : 'not_configured',
+      health: 'unknown',
+      healthCause: 'unknown',
+      healthObservedAt: null,
+      healthExpiresAt: null,
+      syncState: 'idle',
+    };
+    this.traktStatus.set(disconnected);
+    this.traktStatusCheckedAt.set(new Date().toISOString());
+    this.traktStatusUnavailable.set(false);
+  }
+
+  connectTrakt(): void {
+    if (this.traktBusy() || !this.traktStatus()?.configured) return;
+    this.traktBusy.set(true);
+    void this.traktDeviceAuth.start().then(ok => {
+      this.traktBusy.set(false);
+      if (!ok) this.cancelTraktPreference();
+    });
+  }
+
+  cancelTraktConnect(): void {
+    if (this.traktBusy()) return;
+    this.traktBusy.set(true);
+    void this.traktDeviceAuth.cancel().then(ok => {
+      this.traktBusy.set(false);
+      if (ok) { this.cancelTraktPreference(); this.loadTraktStatus(true); }
+    });
+  }
+
+  disconnectTrakt(): void {
+    if (this.traktBusy()) return;
+    this.traktBusy.set(true); this.traktError.set('');
+    this.api.disconnectTrakt().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: () => { this.traktDeviceAuth.reset(); this.setTraktDisconnectedStatus(); this.traktBusy.set(false); this.cancelTraktPreference(); this.progressPreference.set('local'); this.progressPreferenceDraft.set('local'); this.progressSourceNotice.set('Progreso guardado en WalacTV.'); this.loadProgress(); },
+      error: () => { this.traktBusy.set(false); this.traktError.set('No se pudo desconectar Trakt.'); },
+    });
+  }
+
+  private cancelTraktPreference(): void {
+    if (!this.traktDeviceAuth.hasPreferenceRequest()) return;
+    this.traktDeviceAuth.clearPreferenceRequest();
+    this.progressPreferenceDraft.set(this.progressPreference());
+  }
+
+  checkTraktNow(): void {
+    if (!this.traktDevice() || this.traktChecking() || this.traktBusy()) return;
+    this.traktDeviceAuth.checkNow();
+  }
+
+  private setTraktConnectedStatus(): void {
+    const current = this.traktStatus() || this.traktStatusPrevious()?.status;
+    const degraded = current?.health === 'degraded';
+    this.traktStatus.set({
+      configured: current?.configured ?? true,
+      connected: true,
+      state: 'connected',
+      health: degraded ? 'degraded' : 'unknown',
+      healthCause: degraded ? current!.healthCause : 'unknown',
+      healthObservedAt: null,
+      healthExpiresAt: null,
+      syncState: 'idle',
+    });
+    this.traktStatusCheckedAt.set(new Date().toISOString());
+    this.traktStatusUnavailable.set(false);
+    this.traktStatusLoading.set(false);
   }
 
   connect(): void {
-    const submitted = this.playlistUrl.trim();
-    if (!submitted || this.busy()) return;
+    const username = this.providerUsername;
+    const password = this.providerPassword;
+    if (!username || !password || this.busy()) return;
     this.busy.set(true); this.error.set('');
-    this.api.connect(submitted).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-      next: source => { this.playlistUrl = ''; this.viewState.setSourceId(source.id); this.languages.set([]); this.catalogStatus.set(null); this.contentUrls.set({}); this.source.set(source); this.sources.set([source]); this.notice.set('Lista conectada. Ya puedes explorar el catálogo.'); this.loadCatalog(); },
-      error: err => { this.playlistUrl = ''; this.error.set(this.safeMessage(err, 'No se pudo conectar la lista. Comprueba la URL e inténtalo de nuevo.')); this.busy.set(false); },
+    this.api.connect(username, password).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: source => { this.cancelSavedLiveChannels(); this.providerUsername = ''; this.providerPassword = ''; this.viewState.setSourceId(source.id); this.resetHomeForSource(); this.languages.set([]); this.catalogStatus.set(null); this.contentUrls.set({}); this.favorites.set([]); this.progress.set([]); this.libraryStates.set({}); this.seriesFollows.set([]); this.seriesFollowsLoaded.set(false); this.source.set(source); this.sources.set([source]); this.notice.set('Cuenta conectada.'); if (this.section() === 'home') { this.loadHome(); this.loadFavorites(); } else { this.loadCatalog(); this.loadLibrary(); } },
+      error: err => { this.providerPassword = ''; this.error.set(err?.error?.error?.code === 'PROVIDER_NOT_CONFIGURED' ? 'Proveedor sin configurar. Contacta con administración.' : this.safeMessage(err, 'No se pudo conectar. Revisa los datos.')); this.busy.set(false); },
       complete: () => this.busy.set(false),
     });
   }
@@ -584,10 +1221,77 @@ export class LibraryComponent implements OnInit {
   disconnect(): void {
     const source = this.source(); if (!source || this.busy()) return;
     this.busy.set(true); this.api.removeSource(source.id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-      next: () => { this.confirmDeleteSource.set(false); this.deleteTrigger = null; this.focusAfterRender(() => this.mainContent?.nativeElement.focus()); this.error.set(''); this.source.set(null); this.sources.set([]); this.viewState.setSourceId(null); this.languages.set([]); this.catalogStatus.set(null); this.notice.set('Fuente guardada eliminada.'); },
-      error: err => { this.error.set(this.safeMessage(err, 'No se pudo desconectar la fuente.')); this.busy.set(false); },
+      next: () => {
+        this.confirmDeleteSource.set(false); this.deleteTrigger = null; this.focusAfterRender(() => this.mainContent?.nativeElement.focus()); this.error.set('');
+        const removedFollowIDs = this.seriesFollows().filter(follow => follow.sourceId === source.id).map(follow => follow.id);
+        this.seriesFollows.update(follows => follows.filter(follow => follow.sourceId !== source.id));
+        this.seriesContinuations.update(values => { const next = { ...values }; for (const id of removedFollowIDs) delete next[id]; return next; });
+        this.cancelSavedLiveChannels(); this.source.set(null); this.sources.set([]); this.viewState.setSourceId(null); this.resetHomeForSource(); this.languages.set([]); this.catalogStatus.set(null);
+        this.favorites.set([]); this.progress.set([]); this.libraryStates.set({}); this.libraryActionErrors.set({}); this.libraryStateErrors.set({}); this.seriesFollows.set([]); this.seriesFollowsLoaded.set(false); this.contentUrls.set({});
+        this.notice.set('Fuente guardada eliminada.');
+      },
+      error: err => { this.error.set(this.safeMessage(err, 'No se pudo eliminar la fuente.')); this.busy.set(false); },
       complete: () => this.busy.set(false),
     });
+  }
+
+  isLiveGuideOpen(item: CatalogItem): boolean {
+    const selection = this.liveGuideSelection();
+    return !!selection && selection.sourceId === this.source()?.id && selection.channelId === item.id;
+  }
+
+  toggleLiveGuide(item: CatalogItem): void {
+    if (this.isLiveGuideOpen(item)) {
+      this.clearLiveGuide();
+      return;
+    }
+    const source = this.source();
+    if (!source || this.section() !== 'live') return;
+    this.clearLiveGuide();
+    this.liveGuideSelection.set({ sourceId: source.id, channelId: item.id });
+    this.loadLiveGuide(item);
+  }
+
+  loadLiveGuide(item: CatalogItem): void {
+    const source = this.source();
+    if (!source || this.section() !== 'live' || this.liveGuideLoading()) return;
+    if (!this.isLiveGuideOpen(item)) this.liveGuideSelection.set({ sourceId: source.id, channelId: item.id });
+    const generation = this.liveGuideGeneration;
+    this.liveGuideData.set(null);
+    this.liveGuideError.set('');
+    this.liveGuideLoading.set(true);
+    this.liveGuideRequest = this.api.liveGuide(source.id, item.id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: guide => {
+        if (generation !== this.liveGuideGeneration || this.source()?.id !== source.id || this.section() !== 'live' || !this.items().some(candidate => candidate.id === item.id)) return;
+        this.liveGuideData.set(guide);
+        this.liveGuideLoading.set(false);
+      },
+      error: err => {
+        if (generation !== this.liveGuideGeneration || this.source()?.id !== source.id || this.section() !== 'live') return;
+        const code = err instanceof HttpErrorResponse ? err.error?.error?.code : '';
+        this.liveGuideError.set(err instanceof HttpErrorResponse && err.status === 429
+          ? code === 'GUIDE_BUSY' ? 'La guía ya se está consultando.' : 'Límite de consultas alcanzado. Reintenta en un minuto.'
+          : err instanceof HttpErrorResponse && err.status === 404 ? 'Este canal ya no está disponible en la fuente actual.'
+            : 'No se pudo consultar la guía.');
+        this.liveGuideLoading.set(false);
+      },
+    });
+  }
+
+  liveGuideTime(program: LiveGuideProgram): string {
+    const locale = this.accountLanguage() || undefined;
+    const format = (value: string) => new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value));
+    return `${format(program.startsAt)} – ${format(program.endsAt)}`;
+  }
+
+  private clearLiveGuide(): void {
+    this.liveGuideGeneration++;
+    this.liveGuideRequest?.unsubscribe();
+    this.liveGuideRequest = undefined;
+    this.liveGuideSelection.set(null);
+    this.liveGuideData.set(null);
+    this.liveGuideError.set('');
+    this.liveGuideLoading.set(false);
   }
 
   loadCatalog(): void {
@@ -601,7 +1305,7 @@ export class LibraryComponent implements OnInit {
         if (status.status === 'empty') this.beginCatalogRefresh(source.id);
         else if (status.status === 'syncing') { this.loadCatalogFacets(source.id, section as CatalogKind); this.watchCatalog(source.id); }
         else if (status.status === 'ready' || status.status === 'error') {
-          if (status.status === 'error') this.error.set('No se pudo completar la sincronización. Se conserva la última copia disponible.');
+          if (status.status === 'error') this.error.set('Falló la sincronización. Se conserva la última copia.');
           this.loadCatalogFacets(source.id, section as CatalogKind);
         }
       }, error: err => this.error.set(this.safeMessage(err, 'No se pudo consultar el estado del catálogo.')),
@@ -619,7 +1323,11 @@ export class LibraryComponent implements OnInit {
     this.catalogStatus.update(status => status ? { ...status, status: 'syncing' } : null);
     this.api.refreshCatalog(sourceId).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: status => { this.catalogStatus.set(status); this.watchCatalog(sourceId); },
-      error: err => { this.catalogStatus.update(status => status ? { ...status, status: 'error' } : null); this.error.set(this.safeMessage(err, 'No se pudo iniciar la sincronización.')); },
+      error: err => {
+        this.catalogStatus.update(status => status ? { ...status, status: 'error' } : null);
+        const message = this.safeMessage(err, 'No se pudo iniciar la sincronización.');
+        this.error.set(message);
+      },
     });
   }
 
@@ -634,34 +1342,52 @@ export class LibraryComponent implements OnInit {
         this.catalogStatus.set(status);
         if (status.status === 'ready') {
           const section = this.section();
-          if (['live', 'movie', 'series'].includes(section)) this.loadCatalogFacets(sourceId, section as CatalogKind);
-        } else if (status.status === 'error') this.error.set('No se pudo completar la sincronización. La copia guardada, si existe, sigue disponible.');
-      }, error: err => this.error.set(this.safeMessage(err, 'Se perdió la conexión durante la sincronización.')),
+          if (section === 'home') this.loadHome(true);
+          else if (['live', 'movie', 'series'].includes(section)) this.loadCatalogFacets(sourceId, section as CatalogKind);
+        } else if (status.status === 'error') this.error.set('Falló la sincronización. Se conserva la última copia.');
+      }, error: err => {
+        this.catalogStatus.update(status => status ? { ...status, status: 'error', errorCode: 'sync_unreachable' } : status);
+        const message = this.safeMessage(err, 'Se perdió la conexión durante la sincronización.');
+        this.error.set(message);
+      },
     });
   }
 
   private loadCatalogFacets(sourceId: string, type: CatalogKind): void {
+    const generation = ++this.facetGeneration;
+    const language = this.languageId();
     this.busy.set(true);
     this.categoriesLoading.set(true);
     this.categoryRequest?.unsubscribe();
     this.categoryRequest = forkJoin({
-      categories: this.api.categories(sourceId, type, this.languageId()),
+      categories: this.api.categories(sourceId, type, language),
       languages: this.api.languages(sourceId, type),
     }).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: ({ categories, languages }) => {
+        if (generation !== this.facetGeneration || this.source()?.id !== sourceId || this.section() !== type || this.languageId() !== language) return;
         this.categoriesLoading.set(false);
         this.languages.set(languages.languages);
         const selectedLanguage = this.languageId();
         if (selectedLanguage && !languages.languages.some(language => language.id === selectedLanguage)) {
           this.languageId.set('');
           this.categoryId.set('');
+          this.catalogNavigationNotice.set('Idioma no disponible; se omitió. Filtros conservados.');
+          void this.navigateCatalogRoute(true);
           this.loadCategoriesForLanguage(sourceId, type, '');
         } else {
           this.categories.set(categories.categories);
-          if (!categories.categories.some(category => category.id === this.categoryId())) this.categoryId.set('');
+          if (this.categoryId() && !categories.categories.some(category => category.id === this.categoryId())) {
+            this.categoryId.set('');
+            this.catalogNavigationNotice.set('Categoría no disponible; se omitió. Filtros conservados.');
+            void this.navigateCatalogRoute(true);
+          }
         }
         this.loadItems();
-      }, error: err => { this.categoriesLoading.set(false); this.error.set(this.safeMessage(err, 'No se pudieron cargar los filtros.')); this.busy.set(false); },
+      }, error: err => {
+        if (generation !== this.facetGeneration || this.source()?.id !== sourceId || this.section() !== type) return;
+        this.categoriesLoading.set(false); this.items.set([]); this.total.set(0);
+        this.error.set(this.safeMessage(err, 'No se pudieron cargar los filtros.')); this.busy.set(false);
+      },
     });
   }
 
@@ -673,12 +1399,18 @@ export class LibraryComponent implements OnInit {
       next: result => {
         if (this.source()?.id !== sourceId || this.section() !== type || this.languageId() !== language) return;
         this.categories.set(result.categories);
-        if (!result.categories.some(category => category.id === this.categoryId())) this.categoryId.set('');
+        if (this.categoryId() && !result.categories.some(category => category.id === this.categoryId())) {
+          this.categoryId.set('');
+          void this.navigateCatalogRoute(true);
+        }
         this.categoriesLoading.set(false);
+        this.loadItems();
       },
       error: err => {
         if (this.source()?.id !== sourceId || this.section() !== type || this.languageId() !== language) return;
         this.categoriesLoading.set(false);
+        this.items.set([]); this.total.set(0);
+        this.busy.set(false);
         this.error.set(this.safeMessage(err, 'No se pudieron cargar las categorías de este idioma.'));
       },
     });
@@ -687,95 +1419,346 @@ export class LibraryComponent implements OnInit {
   loadItems(): void {
     const source = this.source(), section = this.section();
     if (!source || !['live','movie','series'].includes(section)) return;
+    this.clearLiveGuide();
+    const vod = section === 'movie' || section === 'series';
+    if (!vod || this.otherContent()) this.viewState.discoveryMode.set(false);
+    if (vod && !this.runtimeSupports('unified-vod-catalog')) {
+      this.items.set([]); this.total.set(0); this.busy.set(false);
+      this.error.set('La API no ofrece el catálogo unificado requerido. Actualiza la API; no se puede interpretar este error como un catálogo vacío.');
+      return;
+    }
+    if (section === 'live' && this.liveView() !== 'all') {
+      this.loadSavedLiveChannels(source.id);
+      return;
+    }
+    this.liveSavedRequest?.unsubscribe(); this.liveSavedRequest = undefined; this.liveRequestGeneration++;
     if (this.viewState.discoveryMode() && (section === 'movie' || section === 'series')) { this.loadDiscovery(this.viewState.discoveryCursors()[this.page()-1] || ''); return; }
     this.busy.set(true); this.error.set('');
     this.itemsRequest?.unsubscribe();
-    this.itemsRequest = this.api.items(source.id, section as CatalogKind, this.categoryId(), this.languageId(), this.page(), this.search()).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+    this.itemsRequest = this.api.items(source.id, section as CatalogKind, this.categoryId(), this.languageId(), this.page(), this.search(), vod, vod ? this.viewState.discoveryGenre() : '', vod && this.otherContent()).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: result => {
-        this.items.set(result.items); this.total.set(result.total); this.page.set(result.page); this.busy.set(false);
+        this.items.set(result.items); this.total.set(result.total); this.otherHasMore.set(result.hasMore === true); this.page.set(result.page); this.busy.set(false);
+        this.catalogRecoveryAvailable.set(false);
+        this.tryRestorePendingFocus();
         const resolvedSource = this.source();
         if (resolvedSource) {
           void Promise.all(result.items.map(async item => [item.kind + ':' + item.id, await this.contentRoutes.item(resolvedSource, item)] as const)).then(entries => {
             if (this.source()?.id === resolvedSource.id) this.contentUrls.update(urls => ({ ...urls, ...Object.fromEntries(entries) }));
-          });
+          }).catch(() => undefined);
         }
       },
-      error: err => { this.items.set([]); this.error.set(this.safeMessage(err, 'No se pudo cargar el catálogo.')); this.busy.set(false); },
+      error: err => { this.items.set([]); this.total.set(0); this.error.set(this.safeMessage(err, 'No se pudo cargar el catálogo.')); this.busy.set(false); },
     });
   }
 
-  chooseCategory(id: string): void { this.categoryId.set(id); this.page.set(1); this.viewState.discoveryCursors.set([]); this.viewState.discoveryNextCursor.set(''); this.viewState.discoveryHasMore.set(false); if (this.viewState.discoveryMode()) this.items.set([]); this.loadItems(); }
+  private commitSearchDraft(): void {
+    if (this.searchTimer) clearTimeout(this.searchTimer);
+    this.searchTimer = undefined;
+    this.search.set(this.searchDraft().slice(0, 150));
+  }
+
+  chooseCategory(id: string): void { this.commitSearchDraft(); this.categoryId.set(id); this.page.set(1); this.viewState.discoveryCursors.set([]); this.viewState.discoveryNextCursor.set(''); this.viewState.discoveryHasMore.set(false); if (this.viewState.discoveryMode()) this.items.set([]); void this.navigateCatalogRoute(false, true); }
   chooseLanguage(id: string): void {
+    this.commitSearchDraft();
+    this.facetGeneration++;
+    this.categoryRequest?.unsubscribe();
+    this.itemsRequest?.unsubscribe();
+    this.busy.set(false);
     this.languageId.set(id);
     this.categoryId.set('');
     this.page.set(1);
+    this.items.set([]); this.total.set(0);
     this.viewState.discoveryCursors.set([]); this.viewState.discoveryNextCursor.set(''); this.viewState.discoveryHasMore.set(false);
-    if (this.viewState.discoveryMode()) this.items.set([]);
-    const source = this.source(), section = this.section();
-    if (source && ['live','movie','series'].includes(section)) this.loadCategoriesForLanguage(source.id, section as CatalogKind, id);
-    this.loadItems();
+    void this.navigateCatalogRoute(false, true);
   }
-  setPage(page: number): void { this.page.set(page); this.loadItems(); }
+  setPage(page: number): void { this.commitSearchDraft(); this.page.set(page); void this.navigateCatalogRoute(false, true); }
+  hasNextCatalogPage(): boolean {
+    if (this.viewState.discoveryMode()) return this.page() < this.viewState.discoveryCursors().length || !!this.viewState.discoveryNextCursor();
+    return this.total() < 0 ? this.otherHasMore() : this.page() < this.pageCount();
+  }
+  paginationLastPage(): number {
+    if (this.viewState.discoveryMode()) return Math.max(this.page(), this.viewState.discoveryCursors().length, this.page() + (this.hasNextCatalogPage() ? 1 : 0));
+    return this.total() < 0 ? this.page() + (this.otherHasMore() ? 1 : 0) : this.pageCount();
+  }
+  paginationPages(): (number | null)[] {
+    const current = this.page(), last = this.paginationLastPage();
+    const pages = new Set([1, last]);
+    for (let number = Math.max(1, current - 1); number <= Math.min(last, current + 1); number++) pages.add(number);
+    const sorted = [...pages].sort((a, b) => a - b), output: (number | null)[] = [];
+    for (const number of sorted) {
+      const previous = output[output.length - 1];
+      if (typeof previous === 'number' && number - previous > 1) output.push(null);
+      output.push(number);
+    }
+    return output;
+  }
+  goToCatalogPage(page: number): void {
+    if (page === this.page() || page < 1 || page > this.paginationLastPage()) return;
+    if (!this.viewState.discoveryMode()) { this.setPage(page); return; }
+    const cursor = this.viewState.discoveryCursors()[page - 1];
+    if (cursor !== undefined) { this.page.set(page); void this.navigateCatalogRoute(false, true); return; }
+    if (page === this.page() + 1) this.continueDiscovery();
+  }
   onSearch(value: string): void {
-    this.search.set(value);
-    if (this.viewState.discoveryMode()) return;
-    this.itemsRequest?.unsubscribe();
+    this.searchDraft.set(value.slice(0, 150));
     if (this.searchTimer) clearTimeout(this.searchTimer);
-    this.searchTimer = setTimeout(() => { this.page.set(1); this.loadItems(); }, 280);
+    this.searchTimer = setTimeout(() => {
+      this.searchTimer = undefined;
+      this.search.set(this.searchDraft());
+      this.otherContent.set(false);
+      this.itemsRequest?.unsubscribe();
+      this.busy.set(true);
+      this.page.set(1); this.viewState.discoveryCursors.set([]); this.viewState.discoveryNextCursor.set('');
+      void this.navigateCatalogRoute(true, true);
+    }, 280);
   }
 
+  toggleOtherContent(): void {
+    this.commitSearchDraft();
+    this.otherContent.update(value => !value);
+    this.search.set(''); this.searchDraft.set(''); this.viewState.discoveryGenre.set(''); this.page.set(1);
+    this.viewState.discoveryCursors.set([]); this.items.set([]);
+    void this.navigateCatalogRoute(false, true);
+  }
+
+  setCatalogMode(mode: 'library' | 'explore'): void {
+    if (this.section() !== 'movie' && this.section() !== 'series') return;
+    this.catalogFiltersOpen.set(false);
+    this.commitSearchDraft();
+    const exploring = mode === 'explore';
+    this.viewState.discoveryMode.set(exploring);
+    this.otherContent.set(false);
+    this.search.set('');
+    this.searchDraft.set('');
+    this.viewState.discoverySearch.set(exploring ? this.viewState.discoverySearch() : '');
+    this.viewState.discoverySearchDraft.set(exploring ? this.viewState.discoverySearchDraft() : '');
+    this.viewState.discoveryCursors.set([]);
+    this.viewState.discoveryNextCursor.set('');
+    this.viewState.discoveryHasMore.set(false);
+    this.viewState.discoveryPartial.set(false);
+    this.viewState.discoveryGenre.set(exploring ? this.viewState.discoveryGenre() : '');
+    this.page.set(1);
+    this.items.set([]);
+    this.total.set(0);
+    this.error.set('');
+    this.catalogNavigationNotice.set('');
+    this.catalogRecoveryAvailable.set(false);
+    void this.navigateCatalogRoute(false, true);
+  }
+
+  activeCatalogFilterCount(): number {
+    return Number(!!this.languageId()) + Number(!!this.categoryId())
+      + Number(this.viewState.discoveryMode() && !!this.viewState.discoveryGenre());
+  }
+
+  discoveryGenreName(): string {
+    return this.discoveryGenres.find(genre => genre.id === this.viewState.discoveryGenre())?.label || 'Género';
+  }
+
+  clearCatalogFilters(): void {
+    this.commitSearchDraft();
+    this.languageId.set('');
+    this.categoryId.set('');
+    this.viewState.discoveryGenre.set('');
+    this.page.set(1);
+    this.viewState.discoveryCursors.set([]);
+    this.viewState.discoveryNextCursor.set('');
+    this.viewState.discoveryHasMore.set(false);
+    this.items.set([]);
+    void this.navigateCatalogRoute(false, true);
+  }
+
+  setLiveView(mode: 'all' | 'favorites' | 'recent'): void {
+    if (this.section() !== 'live' || mode === this.liveView()) return;
+    this.liveView.set(mode);
+    this.liveSavedVisibleCount.set(20);
+    this.page.set(1);
+    this.items.set([]);
+    void this.navigateCatalogRoute(false, true);
+  }
+
+  visibleCatalogItems(): CatalogItem[] {
+    const values = this.items();
+    if (this.section() !== 'live' || this.liveView() === 'all') return values;
+    return values;
+  }
+
+  private liveRecentStorageKey(userId: string, sourceId: string): string | null {
+    return this.storage.key('live-recent', userId, sourceId);
+  }
+
+  private readLiveRecentIds(userId: string, sourceId: string): string[] {
+    const ids = this.storage.readJson(this.liveRecentStorageKey(userId, sourceId), (value): string[] | null => {
+      if (!Array.isArray(value)) return null;
+      const valid = value.filter((id): id is string => typeof id === 'string' && /^[0-9]{1,32}$/.test(id));
+      return [...new Set(valid)].slice(0, 20);
+    });
+    return ids ?? [];
+  }
+
+  rememberLiveRecent(item: CatalogItem): void {
+    if (item.kind !== 'live' || !/^[0-9]{1,32}$/.test(item.id)) return;
+    const userId = this.auth.user()?.id, sourceId = this.source()?.id;
+    if (!userId || !sourceId) return;
+    const ids = [item.id, ...this.readLiveRecentIds(userId, sourceId).filter(id => id !== item.id)].slice(0, 20);
+    this.storage.writeJson(this.liveRecentStorageKey(userId, sourceId), ids);
+  }
+
+  loadMoreSavedLiveChannels(): void {
+    if (this.busy() || this.section() !== 'live' || this.liveView() !== 'favorites' || !this.otherHasMore()) return;
+    this.liveSavedVisibleCount.update(count => count + 20);
+    this.loadItems();
+  }
+
+  private cancelSavedLiveChannels(): void {
+    this.liveRequestGeneration++;
+    this.liveSavedRequest?.unsubscribe();
+    this.liveSavedRequest = undefined;
+    this.otherHasMore.set(false);
+  }
+
+  private loadSavedLiveChannels(sourceId: string): void {
+    const userId = this.auth.user()?.id;
+    if (!userId) return;
+    const expectedSection = this.section();
+    const expectedView = this.liveView();
+    const expectedCategory = this.categoryId();
+    const expectedLanguage = this.languageId();
+    const expectedSearch = this.search();
+    const expectedPage = this.page();
+    const expectedSearchDraft = this.searchDraft();
+    const expectedCount = this.liveSavedVisibleCount();
+    const allIds = expectedView === 'recent'
+      ? this.readLiveRecentIds(userId, sourceId)
+      : this.favorites().filter(item => item.kind === 'live' && (!item.sourceId || item.sourceId === sourceId))
+        .map(item => item.itemId || this.contentKeyItemId(item.contentKey)).filter((id): id is string => !!id && /^[0-9]{1,32}$/.test(id));
+    const uniqueIds = [...new Set(allIds)];
+    const ids = uniqueIds.slice(0, expectedView === 'recent' ? 20 : expectedCount);
+    const generation = ++this.liveRequestGeneration;
+    this.liveSavedRequest?.unsubscribe();
+    this.busy.set(true); this.error.set(''); this.items.set([]);
+    this.otherHasMore.set(expectedView === 'favorites' && uniqueIds.length > ids.length);
+    if (!ids.length) { this.total.set(0); this.busy.set(false); return; }
+    const isCurrent = () => generation === this.liveRequestGeneration && this.source()?.id === sourceId && this.section() === expectedSection
+      && this.section() === 'live' && this.liveView() === expectedView && this.categoryId() === expectedCategory
+      && this.languageId() === expectedLanguage && this.search() === expectedSearch && this.page() === expectedPage
+      && this.searchDraft() === expectedSearchDraft
+      && this.liveSavedVisibleCount() === expectedCount;
+    this.liveSavedRequest = forkJoin(ids.map(id => this.api.item(sourceId, 'live', id).pipe(catchError(() => of(null))))).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: values => {
+        if (!isCurrent()) return;
+        const query = expectedSearch.trim().toLocaleLowerCase();
+        const matches = values.filter((item): item is CatalogItem => !!item && item.kind === 'live')
+          .filter(item => (!expectedCategory || item.categoryId === expectedCategory) && (!expectedLanguage || item.language === expectedLanguage) && (!query || item.title.toLocaleLowerCase().includes(query)));
+        this.items.set(matches); this.total.set(matches.length); this.busy.set(false);
+        const source = this.source();
+        if (source?.id === sourceId) void Promise.all(matches.map(async item => [item.kind + ':' + item.id, await this.contentRoutes.item(source, item)] as const)).then(entries => {
+          if (isCurrent()) this.contentUrls.update(urls => ({ ...urls, ...Object.fromEntries(entries) }));
+        }).catch(() => undefined);
+      }, error: () => { if (isCurrent()) { this.items.set([]); this.error.set('No se pudieron recuperar los canales guardados.'); this.busy.set(false); } },
+    });
+  }
+
+  private contentKeyItemId(contentKey: string): string | null {
+    const match = /^live:([0-9]{1,32})$/.exec(contentKey);
+    return match?.[1] || null;
+  }
+
+  toggleCatalogFilters(): void { this.catalogFiltersOpen.update(open => !open); }
+  closeCatalogFilters(): void { this.catalogFiltersOpen.set(false); }
+
   toggleDiscovery(): void {
+    this.commitSearchDraft();
+    this.catalogFiltersOpen.set(false);
     const enabled = !this.viewState.discoveryMode();
     this.viewState.discoveryMode.set(enabled);
     this.viewState.discoveryCursors.set([]); this.viewState.discoveryNextCursor.set(''); this.viewState.discoveryHasMore.set(false); this.viewState.discoveryGenre.set(''); this.viewState.discoverySearchDraft.set(''); this.viewState.discoverySearch.set('');
     this.page.set(1); this.items.set([]); this.total.set(0); this.error.set('');
-    if (enabled) this.loadDiscovery(''); else this.loadItems();
+    void this.navigateCatalogRoute(false, true);
   }
   onDiscoverySearch(value: string): void { this.viewState.discoverySearchDraft.set(value.slice(0, 150)); }
-  submitDiscoverySearch(): void { this.viewState.discoverySearch.set(this.viewState.discoverySearchDraft().slice(0,150)); this.viewState.discoveryCursors.set([]); this.viewState.discoveryNextCursor.set(''); this.viewState.discoveryHasMore.set(false); this.page.set(1); this.items.set([]); this.loadDiscovery(''); }
-  chooseDiscoveryGenre(value: string): void { this.viewState.discoveryGenre.set(value); this.viewState.discoveryCursors.set([]); this.viewState.discoveryNextCursor.set(''); this.viewState.discoveryHasMore.set(false); this.page.set(1); this.items.set([]); this.loadDiscovery(''); }
+  submitDiscoverySearch(): void { this.search.set(''); this.searchDraft.set(''); this.viewState.discoverySearch.set(this.viewState.discoverySearchDraft().slice(0,150)); this.viewState.discoveryCursors.set([]); this.viewState.discoveryNextCursor.set(''); this.viewState.discoveryHasMore.set(false); this.page.set(1); this.items.set([]); void this.navigateCatalogRoute(true, true); }
+  chooseDiscoveryGenre(value: string): void { this.commitSearchDraft(); this.viewState.discoveryGenre.set(value); this.viewState.discoveryCursors.set([]); this.viewState.discoveryNextCursor.set(''); this.viewState.discoveryHasMore.set(false); this.page.set(1); this.items.set([]); void this.navigateCatalogRoute(false, true); }
   continueDiscovery(): void {
-    const cursor = this.viewState.discoveryNextCursor(); if (!cursor) return;
+    if (!this.viewState.discoveryNextCursor()) return;
     const currentPage = this.page();
-    this.viewState.discoveryCursors.update(values => [...values.slice(0,currentPage), cursor]); this.page.set(currentPage + 1); this.loadDiscovery(cursor);
+    const cursor = this.viewState.discoveryNextCursor();
+    this.viewState.discoveryCursors.update(values => values[currentPage] === cursor ? values : [...values.slice(0,currentPage), cursor]); this.page.set(currentPage + 1); void this.navigateCatalogRoute(false, true);
   }
   previousDiscovery(): void {
     const page = this.page(); if (page <= 1) return;
-    const cursor = this.viewState.discoveryCursors()[page - 2] ?? '';
-    this.page.set(page - 1); this.loadDiscovery(cursor);
+    this.page.set(page - 1); void this.navigateCatalogRoute(false, true);
   }
   private loadDiscovery(cursor: string): void {
     const source = this.source(), section = this.section();
     if (!source || (section !== 'movie' && section !== 'series')) return;
+    if (!this.runtimeSupports('cinemeta-discovery')) {
+      this.busy.set(false); this.items.set([]); this.error.set('La API no ofrece Explorar Cinemeta. Actualiza la API o vuelve a Biblioteca.');
+      this.catalogRecoveryAvailable.set(true);
+      return;
+    }
     this.itemsRequest?.unsubscribe(); this.busy.set(true); this.error.set('');
     const expectedSource = source.id, expectedSection = section, expectedPage = this.page();
     this.itemsRequest = this.api.discovery(source.id, section, this.viewState.discoveryGenre(), this.categoryId(), this.languageId(), this.viewState.discoverySearch(), cursor).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: result => {
         if (this.source()?.id !== expectedSource || this.section() !== expectedSection || this.page() !== expectedPage) return;
+        this.catalogRecoveryAvailable.set(false);
         this.items.set(result.items); this.total.set(result.items.length); this.busy.set(false);
-        if (expectedPage === 1) this.viewState.discoveryCursors.set([result.cursor || cursor]);
+        this.tryRestorePendingFocus();
+        if (expectedPage === 1) this.viewState.discoveryCursors.update(values => values[0] === (result.cursor || cursor) ? values : [result.cursor || cursor]);
         this.viewState.discoveryNextCursor.set(result.nextCursor || ''); this.viewState.discoveryHasMore.set(result.hasMore); this.viewState.discoveryPartial.set(result.partial); this.viewState.discoveryStatus.set(result.status);
-        if (result.status === 'restart_required') { this.page.set(1); this.error.set('La búsqueda caducó o cambió el catálogo. Reiníciala para continuar.'); this.viewState.discoveryCursors.set([]); this.viewState.discoveryNextCursor.set(''); }
+        if (result.status === 'restart_required') {
+          this.page.set(1);
+          this.error.set('');
+          this.catalogNavigationNotice.set('El catálogo cambió. Se reinició desde la primera página.');
+          this.viewState.discoveryCursors.set([]);
+          this.viewState.discoveryNextCursor.set('');
+          this.viewState.discoveryHasMore.set(false);
+          void this.navigateCatalogRoute(true, true);
+          return;
+        }
         const resolvedSource = this.source();
-        if (resolvedSource) void Promise.all(result.items.map(async item => [item.kind + ':' + item.id, await this.contentRoutes.item(resolvedSource, item)] as const)).then(entries => { if (this.source()?.id === resolvedSource.id) this.contentUrls.update(urls => ({ ...urls, ...Object.fromEntries(entries) })); });
-      }, error: err => { if (this.source()?.id !== expectedSource) return; this.busy.set(false); if (err?.error?.status === 'unavailable') this.viewState.discoveryStatus.set('unavailable'); this.error.set(this.safeMessage(err, 'Cinemeta no está disponible temporalmente. El catálogo IPTV sigue disponible.')); },
+        if (resolvedSource) void Promise.all(result.items.map(async item => [item.kind + ':' + item.id, await this.contentRoutes.item(resolvedSource, item)] as const)).then(entries => { if (this.source()?.id === resolvedSource.id) this.contentUrls.update(urls => ({ ...urls, ...Object.fromEntries(entries) })); }).catch(() => undefined);
+      }, error: err => {
+        if (this.source()?.id !== expectedSource || this.section() !== expectedSection) return;
+        this.busy.set(false);
+        this.items.set([]);
+        this.viewState.discoveryStatus.set('unavailable');
+        const detail = err?.status === 429 ? 'Cinemeta ha limitado las consultas.' : 'Cinemeta no está disponible temporalmente.';
+        this.error.set('');
+        this.catalogNavigationNotice.set(`${detail} Puedes volver a tu biblioteca IPTV; la búsqueda local sigue disponible.`);
+        this.catalogRecoveryAvailable.set(true);
+      },
     });
   }
 
   private presentDetail(item: CatalogItem, trigger: HTMLElement | null = null): void {
+    this.lockDetailScroll();
+    this.versionSelectionGeneration++;
+    this.loadVersionPreference();
     this.detailTrigger = trigger;
-    this.metadataRequest?.unsubscribe(); this.metadataSeasonRequest?.unsubscribe();
+    this.metadataRequest?.unsubscribe(); this.metadataSeasonRequest?.unsubscribe(); this.versionsRequest?.unsubscribe();
     this.metadata.set({ status: 'loading' }); this.metadataSeason.set(null);
-    this.detailFor.set(item);
-    this.focusAfterRender(() => this.detailClose?.nativeElement.focus());
+    this.detailFor.set(item); this.detailVersions.set([item]); this.versionsDisclosureOpen.set(false); this.versionsCursorValue = ''; this.versionsLoading.set(false); this.versionsHasMore.set(false); this.versionsPartial.set(false); this.versionsError.set('');
+    this.focusAfterRender(() => this.detailDialogElement()?.querySelector<HTMLButtonElement>('.detail-close')?.focus());
     this.error.set('');
     const source = this.source();
-    if (source) void this.contentRoutes.item(source, item).then(url => { if (this.source()?.id === source.id) this.contentUrls.update(urls => ({ ...urls, [`${item.kind}:${item.id}`]: url })); });
+    if (source) void this.contentRoutes.item(source, item).then(url => { if (this.source()?.id === source.id) this.contentUrls.update(urls => ({ ...urls, [`${item.kind}:${item.id}`]: url })); }).catch(() => undefined);
+    if (item.kind === 'movie' && item.contentKey) this.loadLibraryItemState(item.contentKey);
+    if (item.kind === 'series') this.loadSeriesFollows();
+    if (source && (item.kind === 'movie' || item.kind === 'series')) this.loadItemVersions(item, '', false);
     if (source) this.metadataRequest = this.api.metadata(source.id, item.kind as 'movie'|'series', item.id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({ next: value => this.metadata.set(value), error: () => this.metadata.set({ status: 'unavailable' }) });
     if (item.kind === 'series') {
       if (!source) return;
+      this.loadEpisodes(item);
+    } else this.episodesFor.set(null);
+  }
+
+  private loadEpisodes(item: CatalogItem): void {
+      const source = this.source();
+      if (!source || item.kind !== 'series') return;
       const sourceId = source.id;
-      this.episodesFor.set(item); this.episodes.set([]); this.selectedSeason.set(null); this.episodesLoading.set(true);
+      this.episodesFor.set(item); this.episodesError.set(''); this.episodes.set([]); this.selectedSeason.set(null); this.episodesLoading.set(true);
       this.episodesRequest?.unsubscribe();
       this.episodesRequest = this.api.episodes(sourceId, item.id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
         next: ({ episodes }) => {
@@ -787,15 +1770,206 @@ export class LibraryComponent implements OnInit {
           const requested = rawSeason === null ? Number.NaN : Number(rawSeason);
           const season = seasons.includes(requested) ? requested : seasons[0] ?? null;
           this.selectedSeason.set(season); this.episodesLoading.set(false);
-          for (const episode of episodes) void this.contentRoutes.episode(source, item, episode, season).then(url => { if (this.source()?.id === sourceId && this.detailFor()?.id === item.id) this.contentUrls.update(urls => ({ ...urls, [`episode:${item.id}:${episode.id}`]: url })); });
+          for (const episode of episodes) void this.contentRoutes.episode(source, item, episode, season).then(url => { if (this.source()?.id === sourceId && this.detailFor()?.id === item.id) this.contentUrls.update(urls => ({ ...urls, [`episode:${item.id}:${episode.id}`]: url })); }).catch(() => undefined);
           if (season !== null) {
             this.loadSeasonMetadata(item, season);
             if (rawSeason !== null && requested !== season) void this.replaceSeasonInUrl(item, season);
           }
         },
-        error: err => { this.error.set(this.safeMessage(err, 'No se pudieron cargar los episodios.')); this.episodesLoading.set(false); },
+        error: err => { if (this.source()?.id !== sourceId || this.detailFor()?.id !== item.id) return; this.episodesError.set(this.safeMessage(err, 'No se pudieron cargar los episodios.')); this.episodesLoading.set(false); },
       });
-    } else this.episodesFor.set(null);
+  }
+
+  retryEpisodes(): void { const item = this.episodesFor(); if (item) this.loadEpisodes(item); }
+
+  private loadItemVersions(item: CatalogItem, cursor: string, append: boolean): void {
+    const source = this.source();
+    if (!source || (item.kind !== 'movie' && item.kind !== 'series')) return;
+    const sourceId = source.id, itemId = item.id, kind = item.kind;
+    this.versionsRequest?.unsubscribe(); this.versionsLoading.set(true); this.versionsError.set('');
+    this.versionsRequest = this.api.itemVersions(sourceId, kind, itemId, this.categoryId(), this.languageId(), cursor).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: result => {
+        if (this.source()?.id !== sourceId || this.detailFor()?.id !== itemId || this.detailFor()?.kind !== kind) return;
+        const anchor = this.detailFor();
+        const current = append ? this.detailVersions() : [];
+        const seen = new Set<string>(), deduplicated: CatalogItem[] = [];
+        for (const version of [...(anchor ? [anchor] : [item]), ...current, ...result.items]) {
+          if (seen.has(version.id)) continue;
+          seen.add(version.id); deduplicated.push(version);
+        }
+        this.detailVersions.set(deduplicated);
+        if (!append) this.versionsDisclosureOpen.set(deduplicated.length > 1);
+        this.versionsCursorValue = result.nextCursor || ''; this.versionsHasMore.set(result.hasMore); this.versionsPartial.set(result.partial); this.versionsLoading.set(false);
+        if (result.status === 'restart_required') this.versionsError.set('El catálogo cambió. Vuelve a abrir la ficha para cargar versiones actuales.');
+      },
+      error: () => {
+        if (this.source()?.id !== sourceId || this.detailFor()?.id !== itemId || this.detailFor()?.kind !== kind) return;
+        this.versionsLoading.set(false); this.versionsError.set('No se pudieron cargar las versiones IPTV. La reproducción de esta versión sigue disponible.');
+      },
+    });
+  }
+
+  loadMoreItemVersions(): void {
+    const item = this.detailFor();
+    if (item && this.versionsHasMore() && !this.versionsLoading()) {
+      const nextCursor = this.versionsCursor();
+      if (nextCursor) this.loadItemVersions(item, nextCursor, true);
+    }
+  }
+
+  setVersionsDisclosureOpen(event: Event): void {
+    this.versionsDisclosureOpen.set((event.currentTarget as HTMLDetailsElement).open);
+  }
+
+  private versionsCursorValue = '';
+  private versionsCursor(): string { return this.versionsCursorValue; }
+
+  versionAttributesSummary(item: CatalogItem): string {
+    return [
+      this.languageName(item.language || 'und'),
+      this.versionResolution(item) || 'Resolución N/D',
+      this.versionFormat(item),
+    ].filter(Boolean).join(' · ');
+  }
+
+  versionLabel(item: CatalogItem): string {
+    const category = this.categoryName(item.categoryId);
+    const language = this.languageName(item.language || 'und');
+    const resolution = this.versionResolution(item);
+    const attributes = `${category} · ${language} · ${resolution || 'Resolución sin indicar'} · ${this.versionFormat(item)} · ${item.title}`;
+    const equivalent = this.detailVersions().filter(version => this.versionLabelAttributes(version) === this.versionLabelAttributes(item));
+    if (equivalent.length < 2) return attributes;
+    const ordered = equivalent.slice().sort((left, right) => left.id.localeCompare(right.id, 'en', { numeric: true }));
+    const alternative = ordered.findIndex(version => version.id === item.id) + 1;
+    return `${attributes} · Alternativa ${alternative || 1}`;
+  }
+
+  private versionLabelAttributes(item: CatalogItem): string {
+    return [item.categoryId || '', this.normalizeVersionLanguage(item.language || 'und'), this.versionResolutionCode(item) || '', this.versionFormat(item), item.title].join('\u0000');
+  }
+
+  versionOptionLabel(item: CatalogItem): string {
+    const language = this.languageName(item.language || 'und');
+    const resolution = (this.versionResolution(item) || 'Resolución N/D').replace(' (indicado)', '');
+    const format = this.versionFormat(item);
+    const base = [language, resolution, format === 'Formato sin indicar' ? '' : format].filter(Boolean).join(' · ');
+    const key = this.versionOptionKey(item);
+    const equivalent = this.detailVersions().filter(version => this.versionOptionKey(version) === key);
+    if (equivalent.length < 2) return base;
+    const ordered = equivalent.slice().sort((left, right) => left.id.localeCompare(right.id, 'en', { numeric: true }));
+    const alternative = ordered.findIndex(version => version.id === item.id) + 1;
+    return `${base} · Alternativa ${alternative || 1}`;
+  }
+
+  private versionOptionKey(item: CatalogItem): string {
+    return [this.normalizeVersionLanguage(item.language || 'und'), this.versionResolutionCode(item) || '', this.versionFormat(item)].join('\u0000');
+  }
+
+  private versionLanguageRank(item: CatalogItem): number {
+    switch (this.normalizeVersionLanguage(item.language || 'und')) {
+      case 'es-es': return 0;
+      case 'es-419': return 1;
+      case 'es': return 2;
+      case 'en': return 3;
+      case 'und': return 5;
+      default: return 4;
+    }
+  }
+
+  orderedVersionOptions(): CatalogItem[] {
+    const preference = this.versionPreference();
+    return this.detailVersions().map((item, index) => ({
+      item, index,
+      preferred: preference !== null && this.matchesVersionPreference(item, preference),
+      languageRank: this.versionLanguageRank(item),
+    })).sort((a, b) => Number(b.preferred) - Number(a.preferred) || a.languageRank - b.languageRank || a.index - b.index)
+      .map(entry => entry.item);
+  }
+
+  isPreferredVersion(item: CatalogItem): boolean {
+    const preference = this.versionPreference();
+    return preference !== null && this.matchesVersionPreference(item, preference);
+  }
+
+  versionPreferenceLabel(): string {
+    const preference = this.versionPreference();
+    if (!preference) return '';
+    const language = this.languageName(preference.language);
+    const resolution = preference.resolution ? ` · ${preference.resolution}` : '';
+    return `${language}${resolution}`;
+  }
+
+  private versionResolution(item: CatalogItem): string | null {
+    const match = /(?:^|[^a-z0-9])(8k|4k|2k|7680|4320|2160|1440|1080|720|576|540|480|360|240)(p|i)?(?:[^a-z0-9]|$)/i.exec(item.title);
+    if (!match) return null;
+    const token = match[1].toLowerCase();
+    const suffix = (match[2] || '').toLowerCase();
+    return `${/^\d+$/.test(token) ? `${token}${suffix}` : token.toUpperCase()} (indicado)`;
+  }
+
+  private versionResolutionCode(item: CatalogItem): string | null {
+    const match = /(?:^|[^a-z0-9])(8k|4k|2k|7680|4320|2160|1440|1080|720|576|540|480|360|240)(p|i)?(?:[^a-z0-9]|$)/i.exec(item.title);
+    if (!match) return null;
+    return `${match[1].toLowerCase()}${(match[2] || '').toLowerCase()}`;
+  }
+
+  private versionFormat(item: CatalogItem): string {
+    const extension = item.containerExtension?.trim().replace(/^\./, '').toLowerCase();
+    return extension && /^[a-z0-9]{1,10}$/.test(extension) ? `.${extension}` : 'Formato sin indicar';
+  }
+
+  private normalizeVersionLanguage(value: string): string {
+    return value.trim().replaceAll('_', '-').toLowerCase() || 'und';
+  }
+
+  private versionPreferenceStorageKey(userId: string): string | null {
+    return this.storage.key('version-preference', userId);
+  }
+
+  private loadVersionPreference(): void {
+    const userId = this.auth.user()?.id;
+    if (!userId) {
+      this.versionPreference.set(null);
+      return;
+    }
+    const preference = this.storage.readJson(this.versionPreferenceStorageKey(userId), (value): VersionPreference | null => {
+      if (!value || typeof value !== 'object') return null;
+      const parsed = value as Partial<VersionPreference>;
+      const language = typeof parsed.language === 'string' ? this.normalizeVersionLanguage(parsed.language) : '';
+      const resolution = parsed.resolution === null ? null : typeof parsed.resolution === 'string' && /^(?:\d{3,4}[pi]?|[248]k)$/i.test(parsed.resolution) ? parsed.resolution.toLowerCase() : undefined;
+      return language && resolution !== undefined ? { language, resolution } : null;
+    });
+    this.versionPreference.set(preference);
+  }
+
+  private rememberVersionPreference(item: CatalogItem): void {
+    const userId = this.auth.user()?.id;
+    if (!userId) return;
+    const preference: VersionPreference = {
+      language: this.normalizeVersionLanguage(item.language || 'und'),
+      resolution: this.versionResolutionCode(item),
+    };
+    this.versionPreference.set(preference);
+    this.storage.writeJson(this.versionPreferenceStorageKey(userId), preference);
+  }
+
+  private matchesVersionPreference(item: CatalogItem, preference: VersionPreference): boolean {
+    return this.normalizeVersionLanguage(item.language || 'und') === preference.language &&
+      (preference.resolution === null || this.versionResolutionCode(item) === preference.resolution);
+  }
+
+  selectItemVersion(id: string): void {
+    const selectionGeneration = ++this.versionSelectionGeneration;
+    const item = this.detailVersions().find(version => version.id === id), source = this.source();
+    if (!item || !source || item.id === this.detailFor()?.id) return;
+    this.rememberVersionPreference(item);
+    const sourceId = source.id, anchorId = this.detailFor()?.id, anchorKind = this.detailFor()?.kind;
+    this.versionsRequest?.unsubscribe(); this.episodesRequest?.unsubscribe(); this.metadataRequest?.unsubscribe(); this.metadataSeasonRequest?.unsubscribe();
+    if (item.kind === 'series') { this.episodesFor.set(null); this.episodes.set([]); this.selectedSeason.set(null); this.metadataSeason.set(null); this.episodesLoading.set(false); }
+    void this.contentRoutes.item(source, item).then(destination => {
+      if (this.versionSelectionGeneration !== selectionGeneration || this.source()?.id !== sourceId || this.detailFor()?.id !== anchorId || this.detailFor()?.kind !== anchorKind) return;
+      void this.router.navigateByUrl(destination, { replaceUrl: true, state: this.contentNavigationState() });
+    });
   }
 
   itemUrl(item: CatalogItem): UrlTree | null { return this.urlTree(this.contentUrls()[`${item.kind}:${item.id}`]); }
@@ -854,30 +2028,48 @@ export class LibraryComponent implements OnInit {
   }
   metadataStatusText(): string {
     const value = this.metadata();
-    if (!value || value.status === 'loading') return 'Abriendo ficha · la reproducción sigue disponible.';
-    if (value.status === 'ready' || value.status === 'stale') return `Metadatos TMDB · ${value.language || 'es-ES'} · texto e imágenes consultados externamente.${value.status === 'stale' ? ' Mostrando copia guardada.' : ''}`;
-    if (value.status === 'unresolved') return 'No se encontró una coincidencia verificable; se muestran los datos IPTV.';
-    if (value.status === 'ambiguous') return 'Hay varias coincidencias posibles; se muestran los datos IPTV.';
-    if (value.status === 'disabled') return 'Metadatos en español desactivados; se muestran los datos IPTV.';
-    return 'Metadatos temporalmente no disponibles; la reproducción IPTV sigue disponible.';
+    if (!value || value.status === 'loading') return 'Cargando metadatos…';
+    if (value.status === 'ready') return '';
+    if (value.status === 'stale') return 'Metadatos · copia guardada';
+    if (value.status === 'unresolved') return 'Sin coincidencia TMDB.';
+    if (value.status === 'ambiguous') return 'Varias coincidencias TMDB.';
+    if (value.status === 'disabled') return 'TMDB desactivado.';
+    return 'Metadatos no disponibles.';
   }
   metadataEpisodeTitle(episode: Episode): string { return this.metadataSeason()?.season?.episodes?.find(item => item.number === episode.episode)?.name || episode.title; }
+  metadataEpisodeStill(episode: Episode): string { return this.metadataSeason()?.season?.episodes?.find(item => item.number === episode.episode)?.stillUrl || ''; }
   metadataGenreText(): string { return this.metadata()?.metadata?.genres?.map(genre => genre.name).join(' · ') || ''; }
   metadataCreditText(): string { return this.metadata()?.metadata?.credits?.map(person => person.character ? `${person.name} (${person.character})` : person.name).join(' · ') || ''; }
-  metadataSeasonStatusText(): string { const value = this.metadataSeason(); if (!value || value.status === 'loading') return 'Consultando detalles de esta temporada…'; if (value.status === 'ready' || value.status === 'stale') return ''; return 'Detalles de temporada no disponibles; episodios IPTV conservados.'; }
-  handleDetailKeydown(event: KeyboardEvent, kind: 'detail' | 'delete'): void {
-    const dialog = kind === 'detail' ? this.detailDialog?.nativeElement : this.deleteDialog?.nativeElement;
+  metadataSeasonStatusText(): string { const value = this.metadataSeason(); if (!value || value.status === 'loading') return 'Cargando detalles…'; if (value.status === 'ready' || value.status === 'stale') return ''; return 'Detalles no disponibles.'; }
+  private lockDetailScroll(): void {
+    if (this.detailScrollStyles || typeof document === 'undefined') return;
+    this.detailScrollStyles = { body: document.body.style.overflow, root: document.documentElement.style.overflow };
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+  }
+  private restoreDetailScroll(): void {
+    if (!this.detailScrollStyles || typeof document === 'undefined') return;
+    document.body.style.overflow = this.detailScrollStyles.body;
+    document.documentElement.style.overflow = this.detailScrollStyles.root;
+    this.detailScrollStyles = null;
+  }
+  private detailDialogElement(): HTMLElement | null {
+    return typeof document === 'undefined' ? null : document.querySelector<HTMLElement>('.detail-dialog');
+  }
+  handleDetailKeydown(event: KeyboardEvent, kind: 'detail' | 'delete' | 'library'): void {
+    const dialog = kind === 'detail' ? this.detailDialogElement() : kind === 'delete' ? this.deleteDialog?.nativeElement : this.libraryConfirmDialog?.nativeElement;
     if (!dialog) return;
     if (event.key === 'Escape') {
       event.preventDefault(); event.stopPropagation();
       if (this.busy()) return;
       if (kind === 'detail') this.closeDetail();
-      else this.closeDeleteConfirmation();
+      else if (kind === 'delete') this.closeDeleteConfirmation();
+      else this.cancelLibraryAction();
       return;
     }
     if (event.key !== 'Tab') return;
     event.stopPropagation();
-    const controls = Array.from(dialog.querySelectorAll<HTMLElement>('button:not([disabled]), select:not([disabled]), input:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'))
+    const controls = Array.from(dialog.querySelectorAll<HTMLElement>('button:not([disabled]), summary, select:not([disabled]), input:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'))
       .filter(control => control.getClientRects().length > 0);
     if (!controls.length) { event.preventDefault(); dialog.focus(); return; }
     const first = controls[0], last = controls[controls.length - 1];
@@ -885,68 +2077,869 @@ export class LibraryComponent implements OnInit {
     else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) { event.preventDefault(); first.focus(); }
   }
   private clearDetail(): void {
+    this.restoreDetailScroll();
     this.routeResolveGeneration++;
-    this.episodesRequest?.unsubscribe(); this.metadataRequest?.unsubscribe(); this.metadataSeasonRequest?.unsubscribe(); this.episodesLoading.set(false); this.detailFor.set(null); this.episodesFor.set(null); this.episodes.set([]); this.selectedSeason.set(null); this.metadata.set(null); this.metadataSeason.set(null); this.detailTrigger = null;
+    this.versionSelectionGeneration++;
+    this.episodesRequest?.unsubscribe(); this.metadataRequest?.unsubscribe(); this.metadataSeasonRequest?.unsubscribe(); this.versionsRequest?.unsubscribe(); this.versionsCursorValue = ''; this.detailVersions.set([]); this.versionsLoading.set(false); this.versionsHasMore.set(false); this.versionsPartial.set(false); this.versionsError.set(''); this.episodesLoading.set(false); this.detailFor.set(null); this.episodesFor.set(null); this.episodes.set([]); this.selectedSeason.set(null); this.metadata.set(null); this.metadataSeason.set(null); this.detailTrigger = null;
   }
-  closeDetail(restoreFocus = true): void {
+  async closeDetail(restoreFocus = true): Promise<void> {
     if (restoreFocus && this.busy()) return;
-    this.clearDetail();
     const historyContext = (window.history.state as { catalogContext?: { focusKey?: string } })?.catalogContext;
     const trigger = this.detailTrigger; this.detailTrigger = null;
+    const currentUrl = this.router.url;
     const returningToCatalog = /^\/(?:sources\/[^/]+\/(?:movies|series)\/[^/]+|peliculas\/[^/]+|series\/[^/]+)/.test(this.router.url);
-    if (returningToCatalog) void this.router.navigateByUrl('/', { replaceUrl: true, state: this.contentNavigationState() });
-    else if (restoreFocus) this.restoreFocus(trigger?.isConnected ? trigger : this.focusTargetForKey(historyContext?.focusKey));
+    this.clearDetail();
+    if (returningToCatalog) {
+      const destination = await this.currentCatalogUrl();
+      if (this.router.url === currentUrl) {
+        await this.router.navigateByUrl(destination, { replaceUrl: true, state: this.contentNavigationState(historyContext?.focusKey) });
+      }
+    }
+    if (restoreFocus && !this.destroyed) this.restoreDetailFocus(trigger, historyContext?.focusKey);
   }
+
+  private resetHomeForSource(): void {
+    this.homeRequestGeneration++;
+    this.homeRequest?.unsubscribe();
+    this.homeCategoryRequest?.unsubscribe();
+    this.homeFeaturedRequest?.unsubscribe();
+    this.homeLoadingSourceId = null;
+    this.homeLoadedSourceId = null;
+    this.homeLoadedAt = 0;
+    this.homeLoadedLanguage = '';
+    this.homeLoadedCatalogVersion = '';
+    this.homeRecommendations.set([]);
+    this.homeFeaturedMetadata.set(null);
+    this.homeFeaturedBackdropFailed.set(false);
+    this.homeLoadError.set('');
+    this.homeLoadWarning.set('');
+    this.homeLoading.set(false);
+  }
+
+  private checkHomeCatalogStatus(sourceId: string): void {
+    this.catalogWatch?.unsubscribe();
+    this.catalogWatch = this.api.catalogStatus(sourceId).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: status => {
+        if (this.source()?.id !== sourceId) return;
+        this.catalogStatus.set(status);
+        if (status.status === 'empty') this.beginCatalogRefresh(sourceId);
+        else if (status.status === 'syncing') this.watchCatalog(sourceId);
+      },
+      error: () => undefined,
+    });
+  }
+
+  private loadHome(force = false, refreshProgress = true): void {
+    const source = this.source();
+    if (!source) { this.resetHomeForSource(); return; }
+    if (refreshProgress) this.loadProgress();
+    const language = this.homeCatalogLanguage();
+    const catalogVersion = this.catalogStatus()?.lastSucceededAt || this.catalogStatus()?.updatedAt || '';
+    const fresh = this.homeLoadedSourceId === source.id && this.homeLoadedLanguage === language
+      && this.homeLoadedCatalogVersion === catalogVersion && Date.now() - this.homeLoadedAt < 15 * 60 * 1000;
+    if (!force && (this.homeLoadingSourceId === source.id || fresh)) return;
+    if (!force && !this.catalogStatus()) this.checkHomeCatalogStatus(source.id);
+    if (force) this.homeLoadedSourceId = null;
+
+    this.homeRequest?.unsubscribe();
+    this.homeCategoryRequest?.unsubscribe();
+    this.homeFeaturedRequest?.unsubscribe();
+    this.homeFeaturedMetadata.set(null);
+    this.homeFeaturedBackdropFailed.set(false);
+    this.homeLoadError.set('');
+    this.homeLoadWarning.set('');
+    const generation = ++this.homeRequestGeneration;
+    this.homeLoadingSourceId = source.id;
+    this.homeLoading.set(true);
+    let recommendationFailures = 0;
+    const emptyCategories = { categories: [] as Category[] };
+    const catalogLanguage = language;
+    const currentYear = new Date().getFullYear();
+    const requests = forkJoin({
+      movies: this.api.discovery(source.id, 'movie', '', '', catalogLanguage, '').pipe(catchError(() => { recommendationFailures++; return of(null); })),
+      series: this.api.discovery(source.id, 'series', '', '', catalogLanguage, '').pipe(catchError(() => { recommendationFailures++; return of(null); })),
+      yearMovies: this.api.items(source.id, 'movie', '', '', 1, '', true, '', false, currentYear).pipe(catchError(() => { recommendationFailures++; return of(null); })),
+      yearSeries: this.api.items(source.id, 'series', '', '', 1, '', true, '', false, currentYear).pipe(catchError(() => { recommendationFailures++; return of(null); })),
+      movieCategories: this.api.categories(source.id, 'movie', catalogLanguage).pipe(catchError(() => { recommendationFailures++; return of(emptyCategories); })),
+      seriesCategories: this.api.categories(source.id, 'series', catalogLanguage).pipe(catchError(() => { recommendationFailures++; return of(emptyCategories); })),
+    });
+    this.homeRequest = requests.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: data => {
+        if (generation !== this.homeRequestGeneration || this.source()?.id !== source.id) return;
+        if (data.movies?.status === 'unavailable') recommendationFailures++;
+        if (data.series?.status === 'unavailable') recommendationFailures++;
+        const rows: HomeRecommendationRow[] = [];
+        if (data.movies?.items.length) rows.push({ id: 'cinemeta-movies', kicker: 'CINEMETA · DISPONIBLES EN TU IPTV', title: 'Películas populares', items: data.movies.items.slice(0, 12) });
+        if (data.series?.items.length) rows.push({ id: 'cinemeta-series', kicker: 'CINEMETA · DISPONIBLES EN TU IPTV', title: 'Series populares', items: data.series.items.slice(0, 12) });
+        if (data.yearMovies?.items.length) rows.push({ id: 'year-movies', kicker: 'ESTRENOS DEL AÑO', title: `${this.homeText('movies')} ${currentYear}`, items: data.yearMovies.items.slice(0, 12) });
+        if (data.yearSeries?.items.length) rows.push({ id: 'year-series', kicker: 'ESTRENOS DEL AÑO', title: `${this.homeText('series')} ${currentYear}`, items: data.yearSeries.items.slice(0, 12) });
+
+        const yearCategoryMatch = new RegExp(`\\b${currentYear}\\b|\\b(?:estrenos?|novedades|recientes?|nuev[oa]s?|[uú]ltim[oa]s|lanzamientos?)\\b`, 'i');
+        const definitions: Array<{ id: string; title: string; match: RegExp; types: readonly ('movie' | 'series')[] }> = [
+          { id: 'netflix', title: 'Netflix', match: /\bnetflix\b/i, types: ['movie', 'series'] },
+          { id: 'hbo-max', title: 'HBO / Max', match: /\bhbo\b|\bmax\b/i, types: ['movie', 'series'] },
+          { id: 'trending', title: this.homeText('trending'), match: /\btrending\b|\btendencias?\b/i, types: ['movie', 'series'] },
+          { id: 'year-movies', title: `${this.homeText('movies')} ${currentYear}`, match: yearCategoryMatch, types: ['movie'] },
+          { id: 'year-series', title: `${this.homeText('series')} ${currentYear}`, match: yearCategoryMatch, types: ['series'] },
+        ];
+        const matches = definitions.flatMap(definition => definition.types.flatMap(type => {
+          const categories = type === 'movie' ? data.movieCategories.categories : data.seriesCategories.categories;
+          const category = categories.find(candidate => definition.match.test(candidate.name));
+          return category ? [{ definition, type, category }] : [];
+        }));
+        const categoryRequests = matches.map(({ definition, type, category }) => this.api.items(source.id, type, category.id, definition.id.startsWith('year-') ? '' : catalogLanguage, 1, '', true).pipe(catchError(() => { recommendationFailures++; return of({ items: [] as CatalogItem[] }); })));
+        const providerRows = (categoryResults: Array<{ items: CatalogItem[] }>) => {
+          const combined = new Map<string, HomeRecommendationRow>();
+          matches.forEach((match, index) => {
+            const items = categoryResults[index]?.items || [];
+            if (!items.length) return;
+            const row = combined.get(match.definition.id) || { id: match.definition.id, kicker: 'CATEGORÍA VERIFICADA DEL PROVEEDOR', title: match.definition.title, items: [] };
+            row.items.push(...items.slice(0, 8));
+            combined.set(match.definition.id, row);
+          });
+          return [...combined.values()].map(row => ({ ...row, items: [...new Map(row.items.map(item => [item.kind + ':' + item.id, item])).values()].slice(0, 12) })).filter(row => row.items.length);
+        };
+        const finish = (provider: HomeRecommendationRow[]) => {
+          const merged = [...rows];
+          for (const row of provider) {
+            const existing = merged.find(candidate => candidate.id === row.id);
+            if (!existing) { merged.push(row); continue; }
+            existing.items = [...new Map([...existing.items, ...row.items].map(item => [item.kind + ':' + item.id, item])).values()].slice(0, 12);
+          }
+          const freshRows = merged;
+          const allRows = freshRows.length || !recommendationFailures ? freshRows : this.homeRecommendations();
+          void Promise.all(allRows.flatMap(row => row.items).map(async item => [item.kind + ':' + item.id, await this.contentRoutes.item(source, item)] as const)).then(entries => {
+            if (generation !== this.homeRequestGeneration || this.source()?.id !== source.id) return;
+            this.contentUrls.update(urls => ({ ...urls, ...Object.fromEntries(entries) }));
+            this.homeRecommendations.set(allRows);
+            this.tryRestorePendingFocus();
+            this.homeLoadedSourceId = source.id;
+            this.homeLoadedAt = recommendationFailures > 0 && freshRows.length === 0 ? 0 : Date.now();
+            this.homeLoadedLanguage = catalogLanguage;
+            this.homeLoadedCatalogVersion = this.catalogStatus()?.lastSucceededAt || this.catalogStatus()?.updatedAt || '';
+            this.homeLoadingSourceId = null;
+            this.homeLoading.set(false);
+            this.updateHomeRequestStatus(allRows, recommendationFailures);
+            const featured = this.homeFeatured();
+            if (featured) this.loadHomeFeaturedMetadata(source, featured, generation);
+          }).catch(() => {
+            if (generation !== this.homeRequestGeneration || this.source()?.id !== source.id) return;
+            this.homeRecommendations.set(allRows);
+            this.tryRestorePendingFocus();
+            this.homeLoadedSourceId = source.id;
+            this.homeLoadedAt = recommendationFailures > 0 && freshRows.length === 0 ? 0 : Date.now();
+            this.homeLoadedLanguage = catalogLanguage;
+            this.homeLoadedCatalogVersion = this.catalogStatus()?.lastSucceededAt || this.catalogStatus()?.updatedAt || '';
+            this.homeLoadingSourceId = null;
+            this.homeLoading.set(false);
+            this.updateHomeRequestStatus(allRows, recommendationFailures + 1);
+          });
+        };
+        if (!matches.length) { finish([]); return; }
+        this.homeCategoryRequest = forkJoin(categoryRequests).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+          next: categoryResults => finish(providerRows(categoryResults)),
+          error: () => finish([]),
+        });
+      },
+      error: () => {
+        if (generation !== this.homeRequestGeneration || this.source()?.id !== source.id) return;
+        this.homeLoadedSourceId = null; this.homeLoadedAt = 0; this.homeLoadingSourceId = null; this.homeLoading.set(false);
+        this.homeLoadError.set('Comprueba la conexión.');
+      },
+    });
+  }
+
+  private updateHomeRequestStatus(rows: HomeRecommendationRow[], failures: number): void {
+    if (!failures) { this.homeLoadError.set(''); this.homeLoadWarning.set(''); return; }
+    if (rows.length) {
+      this.homeLoadError.set('');
+      this.homeLoadWarning.set('No se cargaron algunas recomendaciones.');
+    } else {
+      this.homeLoadWarning.set('');
+      this.homeLoadError.set('Comprueba la conexión.');
+    }
+  }
+
+  private loadHomeFeaturedMetadata(source: Source, item: CatalogItem, generation: number): void {
+    this.homeFeaturedRequest?.unsubscribe();
+    this.homeFeaturedMetadata.set(null);
+    this.homeFeaturedBackdropFailed.set(false);
+    this.homeFeaturedRequest = this.api.recommendationMetadata(source.id, item.kind as 'movie' | 'series', item.id)
+      .pipe(catchError(() => of(null)), takeUntilDestroyed(this.destroyRef))
+      .subscribe(metadata => {
+        const current = this.homeFeatured();
+        if (generation !== this.homeRequestGeneration || this.source()?.id !== source.id || current?.kind !== item.kind || current?.id !== item.id) return;
+        this.homeFeaturedMetadata.set(metadata?.metadata || null);
+      });
+  }
+
+  markHomeBackdropFailed(): void { this.homeFeaturedBackdropFailed.set(true); }
+  hasFeaturedPoster(featured: CatalogItem): boolean { return !!(featured.imageUrl || this.homeFeaturedMetadata()?.posterUrl || featured.fallbackImageUrl); }
+  retryHome(): void { this.loadHome(true, true); }
 
   loadLibrary(): void {
     this.loadFavorites();
-    this.api.progress().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({ next: ({ progress }) => this.progress.set(progress), error: () => this.progress.set([]) });
+    this.loadProgress();
   }
-  loadFavorites(): void { this.api.favorites().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({ next: ({ favorites }) => this.favorites.set(favorites), error: () => this.favorites.set([]) }); }
+  private loadProgress(): void {
+    this.progressRequest?.unsubscribe();
+    if (this.progressArtworkRetryTimer) clearTimeout(this.progressArtworkRetryTimer);
+    this.progressArtworkRetryTimer = undefined;
+    this.progressArtworkRetried = false;
+    this.progressError.set('');
+    this.progressLoading.set(true);
+    this.progressRequest = this.api.progress().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: payload => {
+        this.progressLoading.set(false);
+        this.applyProgressPayload(payload);
+      },
+      error: err => { this.progressLoading.set(false); this.progressIntegrationStatus.set('degraded'); this.progressError.set(this.safeMessage(err, 'No se pudo sincronizar el progreso de Trakt.')); },
+    });
+  }
+  private applyProgressPayload(payload: ProgressResponse): void {
+    this.progress.set(payload.progress); this.progressSource.set(payload.source || 'local'); this.progressError.set('');
+    this.progressIntegrationStatus.set(payload.integrationStatus || null);
+    this.progressIntegrationErrorCode.set(payload.integrationErrorCode || '');
+    const missingArtwork = payload.progress.some(entry => !entry.posterUrl && !entry.backdropUrl && !entry.imageUrl);
+    if (!missingArtwork || this.progressArtworkRetried || this.destroyed) return;
+    // The API fills missing Trakt artwork from TMDB right after responding.
+    // Re-read once quietly so the first visit also ends up with real images.
+    this.progressArtworkRetried = true;
+    this.progressArtworkRetryTimer = setTimeout(() => {
+      this.progressArtworkRetryTimer = undefined;
+      if (this.destroyed) return;
+      this.api.progress().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+        next: payload => {
+          this.progress.set(payload.progress);
+          this.progressSource.set(payload.source || 'local');
+          this.progressIntegrationStatus.set(payload.integrationStatus || null);
+          this.progressIntegrationErrorCode.set(payload.integrationErrorCode || '');
+        },
+        error: () => undefined,
+      });
+    }, 2200);
+  }
+  progressIntegrationMessage(): string {
+    if (this.progressError()) return this.progress().length
+      ? 'No se pudo actualizar el progreso; se muestran los últimos datos disponibles.'
+      : 'No se pudo cargar el progreso; inténtalo de nuevo.';
+    const status = this.progressIntegrationStatus();
+    if (!status || status === 'healthy') return '';
+    if (status === 'not_configured') return 'Trakt no está configurado; este progreso procede de tu biblioteca local.';
+    const cause = this.progressIntegrationErrorCode();
+    const reason = cause === 'rate_limited' ? 'Trakt ha limitado las solicitudes'
+      : cause === 'authorization_required' ? 'Trakt requiere una nueva autorización'
+      : cause === 'remote_unavailable' ? 'Trakt no está disponible'
+      : cause === 'network_error' ? 'No se pudo conectar con Trakt'
+      : 'No se pudo sincronizar con Trakt';
+    return `${reason}; se muestra el progreso local.`;
+  }
+  retryProgress(): void { this.loadProgress(); }
+  loadFavorites(): void {
+    this.favoritesRequest?.unsubscribe();
+    this.favoritesLoading.set(true); this.favoritesError.set('');
+    this.loadSeriesFollows(true);
+    this.favoritesRequest = this.api.favorites().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: ({ favorites }) => { this.favorites.set(favorites); this.favoritesError.set(''); this.favoritesLoading.set(false); if (this.section() === 'live' && this.liveView() === 'favorites') this.loadItems(); },
+      error: err => { this.favoritesError.set(this.safeMessage(err, 'No se pudo cargar Mi lista.')); this.favoritesLoading.set(false); },
+    });
+  }
+  loadSeriesFollows(force = false): void {
+    if (!this.runtimeSupports('series-follows')) { this.seriesFollowsError.set('La API necesita actualizarse para mostrar el seguimiento de series.'); this.seriesFollowsLoaded.set(false); this.seriesFollowsLoading.set(false); return; }
+    if (this.seriesFollowsLoading() || (!force && this.seriesFollowsLoaded())) return;
+    this.seriesFollowsLoading.set(true);
+    this.seriesFollowsError.set('');
+    this.api.seriesFollows().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: ({ follows }) => { this.seriesFollows.set(follows); this.seriesFollowsLoaded.set(true); this.seriesFollowsError.set(''); },
+      error: err => {
+        this.seriesFollowsError.set(this.safeMessage(err, 'No se pudo cargar el seguimiento de series.'));
+        this.seriesFollowsLoading.set(false);
+      },
+      complete: () => this.seriesFollowsLoading.set(false),
+    });
+  }
+  private seriesFollowKey(value: CatalogItem | SeriesFollow): string {
+    const sourceId = 'sourceId' in value ? value.sourceId : this.source()?.id || '';
+    const seriesId = 'seriesId' in value ? value.seriesId : value.id;
+    return `${sourceId}:${seriesId}`;
+  }
+  seriesFollowFor(item: CatalogItem): SeriesFollow | null {
+    if (item.kind !== 'series') return null;
+    const sourceId = this.source()?.id;
+    return sourceId ? this.seriesFollows().find(follow => follow.sourceId === sourceId && follow.seriesId === item.id) || null : null;
+  }
+  seriesFollowBusy(value: CatalogItem | SeriesFollow): boolean { return !!this.seriesFollowBusyKeys()[this.seriesFollowKey(value)]; }
+  seriesFollowActionError(value: CatalogItem | SeriesFollow): string { return this.seriesFollowActionErrors()[this.seriesFollowKey(value)] || ''; }
+  seriesFollowAvailabilityLabel(follow: SeriesFollow): string {
+    switch (follow.availability) {
+      case 'source_unavailable': return 'Fuente no disponible';
+      case 'catalog_unavailable': return 'Disponibilidad no confirmada';
+      case 'series_unavailable': return 'Serie no disponible';
+      default: return 'Disponible en el catálogo';
+    }
+  }
+  toggleSeriesFollow(item: CatalogItem): void {
+    if (!this.runtimeSupports('series-follows')) {
+      const key = this.seriesFollowKey(item);
+      this.seriesFollowActionErrors.update(values => ({ ...values, [key]: 'Actualiza la API para seguir series.' }));
+      return;
+    }
+    const source = this.source();
+    if (!source || item.kind !== 'series' || this.seriesFollowBusy(item)) return;
+    const key = this.seriesFollowKey(item);
+    const current = this.seriesFollowFor(item);
+    this.seriesFollowBusyKeys.update(values => ({ ...values, [key]: true }));
+    this.seriesFollowActionErrors.update(values => ({ ...values, [key]: '' }));
+    const fail = (err: unknown) => {
+      this.seriesFollowActionErrors.update(values => ({ ...values, [key]: this.safeMessage(err, current ? 'No se pudo dejar de seguir la serie.' : 'No se pudo seguir la serie.') }));
+      this.seriesFollowBusyKeys.update(values => ({ ...values, [key]: false }));
+    };
+    const complete = () => this.seriesFollowBusyKeys.update(values => ({ ...values, [key]: false }));
+    if (current) {
+      this.api.unfollowSeries(current.id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+        next: () => {
+          this.seriesFollows.update(follows => follows.filter(follow => follow.id !== current.id));
+          this.seriesContinuations.update(values => { const next = { ...values }; delete next[current.id]; return next; });
+          this.seriesFollowsLoaded.set(true);
+        },
+        error: fail,
+        complete,
+      });
+      return;
+    }
+    this.api.followSeries(source.id, item.id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: follow => {
+        this.seriesFollows.update(follows => [...follows.filter(existing => existing.id !== follow.id && this.seriesFollowKey(existing) !== key), follow]);
+        this.seriesFollowsLoaded.set(true);
+      },
+      error: fail,
+      complete,
+    });
+  }
+  unfollowSeries(follow: SeriesFollow): void {
+    if (!this.runtimeSupports('series-follows')) return;
+    const key = this.seriesFollowKey(follow);
+    if (this.seriesFollowBusy(follow)) return;
+    this.seriesFollowBusyKeys.update(values => ({ ...values, [key]: true }));
+    this.seriesFollowActionErrors.update(values => ({ ...values, [key]: '' }));
+    this.api.unfollowSeries(follow.id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: () => {
+        this.seriesFollows.update(follows => follows.filter(item => item.id !== follow.id));
+        this.seriesContinuations.update(values => { const next = { ...values }; delete next[follow.id]; return next; });
+      },
+      error: err => {
+        this.seriesFollowActionErrors.update(values => ({ ...values, [key]: this.safeMessage(err, 'No se pudo dejar de seguir la serie.') }));
+        this.seriesFollowBusyKeys.update(values => ({ ...values, [key]: false }));
+      },
+      complete: () => this.seriesFollowBusyKeys.update(values => ({ ...values, [key]: false })),
+    });
+  }
+  sourceForFollow(follow: SeriesFollow): Source | null {
+    return this.sources().find(source => source.id === follow.sourceId)
+      || (this.source()?.id === follow.sourceId ? this.source() : null);
+  }
+  followOpening(follow: SeriesFollow): boolean { return !!this.seriesOpeningKeys()[this.seriesFollowKey(follow)]; }
+  private activateFollowSource(follow: SeriesFollow): Source | null {
+    const source = this.sourceForFollow(follow);
+    if (!source) return null;
+    if (this.source()?.id !== source.id) {
+      this.source.set(source);
+      this.viewState.setSourceId(source.id);
+      this.resetHomeForSource();
+      this.catalogStatus.set(null);
+      this.languages.set([]);
+      this.contentUrls.set({});
+    }
+    return source;
+  }
+  async openFollowedSeries(follow: SeriesFollow): Promise<void> {
+    const key = this.seriesFollowKey(follow);
+    if (this.followOpening(follow)) return;
+    const source = this.activateFollowSource(follow);
+    if (!source) {
+      this.seriesFollowActionErrors.update(values => ({ ...values, [key]: 'Fuente no disponible.' }));
+      return;
+    }
+    this.seriesOpeningKeys.update(values => ({ ...values, [key]: true }));
+    this.seriesFollowActionErrors.update(values => ({ ...values, [key]: '' }));
+    try {
+      const series = await firstValueFrom(this.api.item(source.id, 'series', follow.seriesId));
+      if (series.kind !== 'series' || series.id !== follow.seriesId || series.contentKey !== follow.contentKey) throw new Error('FOLLOW_SERIES_MISMATCH');
+      const target = await this.contentRoutes.item(source, series);
+      await this.router.navigateByUrl(target, { state: this.contentNavigationState() });
+    } catch (err) {
+      this.seriesFollowActionErrors.update(values => ({ ...values, [key]: this.safeMessage(err, 'No se pudo abrir la serie.') }));
+      this.loadSeriesFollows(true);
+    } finally {
+      this.seriesOpeningKeys.update(values => ({ ...values, [key]: false }));
+    }
+  }
+  searchFollowedSeries(follow: SeriesFollow): void {
+    const source = this.activateFollowSource(follow);
+    if (!source) {
+      this.seriesFollowActionErrors.update(values => ({ ...values, [this.seriesFollowKey(follow)]: 'Fuente no disponible.' }));
+      return;
+    }
+    this.section.set('series');
+    this.search.set(follow.title); this.searchDraft.set(follow.title);
+    this.categoryId.set(''); this.languageId.set(''); this.page.set(1); this.otherContent.set(false);
+    this.viewState.discoveryMode.set(false); this.viewState.discoveryGenre.set(''); this.viewState.discoverySearch.set(''); this.viewState.discoverySearchDraft.set('');
+    this.viewState.discoveryCursors.set([]); this.viewState.discoveryNextCursor.set(''); this.viewState.discoveryHasMore.set(false); this.viewState.discoveryPartial.set(false);
+    this.notice.set('Busca la serie y elige una ficha.');
+    void this.navigateCatalogRoute(false, true);
+  }
+  seriesContinuationFor(followID: string): SeriesContinuation | null { return this.seriesContinuations()[followID] || null; }
+  seriesContinuationLoading(followID: string): boolean { return !!this.seriesContinuationLoadingKeys()[followID]; }
+  seriesContinuationError(followID: string): string { return this.seriesContinuationErrors()[followID] || ''; }
+  loadSeriesContinuation(follow: SeriesFollow, force = false): void {
+    if (this.seriesContinuationLoading(follow.id) || (!force && this.seriesContinuationFor(follow.id))) return;
+    this.seriesContinuationLoadingKeys.update(values => ({ ...values, [follow.id]: true }));
+    this.seriesContinuationErrors.update(values => ({ ...values, [follow.id]: '' }));
+    this.api.seriesContinuation(follow.sourceId, follow.seriesId).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: result => this.seriesContinuations.update(values => ({ ...values, [follow.id]: result })),
+      error: err => {
+        this.seriesContinuationErrors.update(values => ({ ...values, [follow.id]: this.safeMessage(err, 'No se pudo consultar la continuación.') }));
+        this.seriesContinuationLoadingKeys.update(values => ({ ...values, [follow.id]: false }));
+      },
+      complete: () => this.seriesContinuationLoadingKeys.update(values => ({ ...values, [follow.id]: false })),
+    });
+  }
+  seriesContinuationLabel(continuation: SeriesContinuation): string {
+    if (continuation.status === 'finished') return 'Sin siguiente episodio.';
+    if (continuation.status === 'ambiguous') return 'Varios episodios coinciden; elige uno en la ficha.';
+    if (continuation.reason === 'no_regular_episode') return 'Sin siguiente episodio regular.';
+    if (continuation.reason === 'special_episode_not_ordered') return 'Los especiales no tienen continuación automática.';
+    if (continuation.reason === 'catalog_changed') return 'El catálogo cambió. Vuelve a consultar.';
+    return 'Fuente o episodios no disponibles.';
+  }
+  async continueFollowedSeries(follow: SeriesFollow): Promise<void> {
+    const continuation = this.seriesContinuationFor(follow.id);
+    if (continuation?.status !== 'ready' || !continuation.episode) return;
+    const key = this.seriesFollowKey(follow);
+    const source = this.activateFollowSource(follow);
+    if (!source || this.followOpening(follow)) {
+      this.seriesFollowActionErrors.update(values => ({ ...values, [key]: 'Fuente no disponible.' }));
+      return;
+    }
+    this.seriesOpeningKeys.update(values => ({ ...values, [key]: true }));
+    this.seriesFollowActionErrors.update(values => ({ ...values, [key]: '' }));
+    try {
+      const series = await firstValueFrom(this.api.item(source.id, 'series', follow.seriesId));
+      if (series.kind !== 'series' || series.id !== follow.seriesId || series.contentKey !== follow.contentKey) throw new Error('FOLLOW_SERIES_MISMATCH');
+      const { episodes } = await firstValueFrom(this.api.episodes(source.id, follow.seriesId));
+      const selected = episodes.find(episode => episode.id === continuation.episode!.id
+        && episode.contentKey === continuation.episode!.contentKey
+        && episode.season === continuation.episode!.season && episode.episode === continuation.episode!.episode);
+      if (!selected) throw new Error('FOLLOW_EPISODE_MISMATCH');
+      const target = await this.contentRoutes.episode(source, series, selected, selected.season);
+      await this.router.navigateByUrl(target, { state: this.contentNavigationState() });
+    } catch (err) {
+      this.seriesFollowActionErrors.update(values => ({ ...values, [key]: this.safeMessage(err, 'No se pudo validar el episodio exacto. Vuelve a consultar la continuación o abre la ficha.') }));
+      this.loadSeriesContinuation(follow, true);
+    } finally {
+      this.seriesOpeningKeys.update(values => ({ ...values, [key]: false }));
+    }
+  }
+  favoriteItem(favorite: Favorite): CatalogItem | undefined {
+    if (!this.source()) return undefined;
+    return [...this.items(), ...this.homeRecommendations().flatMap(row => row.items)]
+      .find(item => item.contentKey === favorite.contentKey && item.kind === favorite.kind);
+  }
+  favoriteHasDestination(favorite: Favorite): boolean {
+    if (!favorite.sourceId || this.source()?.id !== favorite.sourceId || !favorite.itemId) return false;
+    if (favorite.kind !== 'episode') return true;
+    return !!favorite.seriesId && Number.isInteger(favorite.season) && Number.isInteger(favorite.episode);
+  }
+  async openFavorite(favorite: Favorite): Promise<void> {
+    const source = this.source();
+    if (this.favoriteOpening() || !source || !this.favoriteHasDestination(favorite) || source.id !== favorite.sourceId) {
+      this.favoriteActionError.set('Este favorito ya no coincide con la fuente activa. Puedes buscarlo o quitarlo de Mi lista.');
+      return;
+    }
+    this.favoriteOpening.set(favorite.id); this.favoriteActionError.set('');
+    try {
+      let destination: string;
+      if (favorite.kind === 'episode') {
+        const seriesId = favorite.seriesId!;
+        const series = await firstValueFrom(this.api.item(source.id, 'series', seriesId));
+        if (series.id !== seriesId || series.kind !== 'series') throw new Error('SERIES_MISMATCH');
+        const { episodes } = await firstValueFrom(this.api.episodes(source.id, seriesId));
+        const episode = episodes.find(candidate => candidate.id === favorite.itemId && candidate.contentKey === favorite.contentKey && candidate.season === favorite.season && candidate.episode === favorite.episode);
+        if (!episode) throw new Error('EPISODE_NOT_FOUND');
+        destination = await this.contentRoutes.episode(source, series, episode, favorite.season);
+      } else {
+        const item = await firstValueFrom(this.api.item(source.id, favorite.kind, favorite.itemId!));
+        if (item.id !== favorite.itemId || item.kind !== favorite.kind || item.contentKey !== favorite.contentKey) throw new Error('FAVORITE_MISMATCH');
+        destination = await this.contentRoutes.item(source, item);
+      }
+      await this.router.navigateByUrl(destination, { state: this.contentNavigationState() });
+    } catch (err) {
+      this.favoriteActionError.set(this.safeMessage(err, 'No se pudo abrir el contenido exacto. Puedes buscarlo en el catálogo o quitarlo de Mi lista.'));
+    } finally { this.favoriteOpening.set(''); }
+  }
+  searchFavorite(favorite: Favorite): void {
+    if (!this.source()) {
+      this.notice.set('Conecta una fuente IPTV para buscar este favorito.');
+      this.selectSection('home');
+      return;
+    }
+    this.clearLiveGuide();
+    if (this.searchTimer) { clearTimeout(this.searchTimer); this.searchTimer = undefined; }
+    this.facetGeneration++;
+    this.categoryRequest?.unsubscribe();
+    this.itemsRequest?.unsubscribe();
+    this.catalogWatch?.unsubscribe();
+    this.categoriesLoading.set(false);
+    this.section.set(favorite.kind === 'live' ? 'live' : favorite.kind === 'episode' ? 'series' : 'movie');
+    this.search.set(favorite.title); this.searchDraft.set(favorite.title); this.categoryId.set(''); this.languageId.set(''); this.page.set(1);
+    this.otherContent.set(false);
+    this.viewState.discoveryMode.set(false); this.viewState.discoveryGenre.set(''); this.viewState.discoverySearch.set(''); this.viewState.discoverySearchDraft.set('');
+    this.viewState.discoveryCursors.set([]); this.viewState.discoveryNextCursor.set(''); this.viewState.discoveryHasMore.set(false); this.viewState.discoveryPartial.set(false); this.viewState.discoveryStatus.set('ready');
+    this.items.set([]); this.total.set(0);
+    this.notice.set('Busca el título en el catálogo. Se abrirá únicamente si existe una coincidencia exacta.');
+    void this.navigateCatalogRoute(false, true);
+  }
+  favoriteImage(favorite: Favorite): string | undefined {
+    if (favorite.posterUrl) return favorite.posterUrl;
+    if (favorite.backdropUrl) return favorite.backdropUrl;
+    if (favorite.imageUrl) return favorite.imageUrl;
+    const item = this.favoriteItem(favorite);
+    return item?.imageUrl || item?.fallbackImageUrl;
+  }
+  favoriteFallbackImage(favorite: Favorite): string | undefined {
+    const primary = this.favoriteImage(favorite);
+    if (favorite.posterUrl && favorite.posterUrl !== primary) return favorite.posterUrl;
+    if (favorite.imageUrl && favorite.imageUrl !== primary) return favorite.imageUrl;
+    const item = this.favoriteItem(favorite);
+    return item?.imageUrl && item.imageUrl !== primary ? item.imageUrl : item?.fallbackImageUrl;
+  }
   isFavorite(contentKey?: string): boolean { return !!contentKey && this.favorites().some(f => f.contentKey === contentKey); }
+  favoriteBusy(contentKey?: string): boolean { return !!contentKey && !!this.favoriteBusyKeys()[contentKey]; }
+  private setFavoriteBusy(keys: string[], busy: boolean): void {
+    this.favoriteBusyKeys.update(values => {
+      const next = { ...values };
+      for (const key of keys) { if (busy) next[key] = true; else delete next[key]; }
+      return next;
+    });
+  }
   toggleFavorite(item: CatalogItem): void {
+    this.favoriteActionError.set('');
     if (item.kind === 'series') { this.notice.set('Abre un episodio para añadirlo a Mi lista.'); return; }
     const contentKey = item.contentKey;
     if (!contentKey) { this.notice.set('Este contenido todavía no tiene una clave de biblioteca disponible. Actualiza el catálogo.'); return; }
+    if (this.favoriteBusy(contentKey)) return;
     const current = this.favorites().find(f => f.contentKey === contentKey);
     if (current) { this.removeFavorite(current); return; }
-    this.api.addFavorite(contentKey, item.title, item.kind).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({ next: () => { this.notice.set('Añadido a Mi lista.'); this.loadFavorites(); }, error: err => this.error.set(this.safeMessage(err, 'No se pudo guardar el favorito.')) });
+    this.setFavoriteBusy([contentKey], true);
+    this.api.addFavorite(contentKey, item.title, item.kind).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: () => { this.notice.set('Añadido a Mi lista.'); this.loadFavorites(); },
+      error: err => { this.favoriteActionError.set(this.safeMessage(err, 'No se pudo guardar el favorito.')); this.error.set(this.favoriteActionError()); },
+      complete: () => this.setFavoriteBusy([contentKey], false),
+    });
   }
   toggleEpisodeFavorite(episode: Episode): void {
-    if (!episode.contentKey) return;
-    const current = this.favorites().find(f => f.contentKey === episode.contentKey);
+    this.favoriteActionError.set('');
+    const contentKey = episode.contentKey;
+    if (!contentKey || this.favoriteBusy(contentKey)) return;
+    const current = this.favorites().find(f => f.contentKey === contentKey);
     if (current) { this.removeFavorite(current); return; }
-    this.api.addFavorite(episode.contentKey, episode.title, 'episode').pipe(takeUntilDestroyed(this.destroyRef)).subscribe({ next: () => { this.notice.set('Episodio añadido a Mi lista.'); this.loadFavorites(); }, error: err => this.error.set(this.safeMessage(err, 'No se pudo guardar el favorito.')) });
+    this.setFavoriteBusy([contentKey], true);
+    this.api.addFavorite(contentKey, episode.title, 'episode').pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: () => { this.notice.set('Episodio añadido a Mi lista.'); this.loadFavorites(); },
+      error: err => { this.favoriteActionError.set(this.safeMessage(err, 'No se pudo guardar el favorito.')); this.error.set(this.favoriteActionError()); },
+      complete: () => this.setFavoriteBusy([contentKey], false),
+    });
   }
-  removeFavorite(favorite: Favorite): void { this.api.removeFavorite(favorite.id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({ next: () => { this.favorites.update(list => list.filter(f => f.id !== favorite.id)); this.notice.set('Quitado de Mi lista.'); }, error: err => this.error.set(this.safeMessage(err, 'No se pudo actualizar Mi lista.')) }); }
-  resume(entry: Progress): void {
-    const section: LibrarySection = entry.kind === 'episode' ? 'series' : entry.kind;
-    this.section.set(section); this.search.set(entry.title); this.categoryId.set(''); this.languageId.set(''); this.page.set(1);
-    this.notice.set(`Busca “${entry.title}” en el catálogo. El progreso se conserva al iniciar la reproducción.`);
-    this.loadCatalog();
+  removeFavorite(favorite: Favorite): void {
+    this.favoriteActionError.set('');
+    if (this.favoriteBusy(favorite.contentKey)) return;
+    this.setFavoriteBusy([favorite.contentKey], true);
+    this.api.removeFavorite(favorite.id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: () => {
+        this.favorites.update(list => list.filter(f => f.id !== favorite.id));
+        this.notice.set('Quitado de Mi lista.');
+        if (this.section() === 'live' && this.liveView() === 'favorites') this.loadItems();
+      },
+      error: err => { this.favoriteActionError.set(this.safeMessage(err, 'No se pudo actualizar Mi lista.')); this.error.set(this.favoriteActionError()); },
+      complete: () => this.setFavoriteBusy([favorite.contentKey], false),
+    });
+  }
+  loadLibraryStateOnToggle(event: Event, contentKey: string | undefined): void {
+    if ((event.currentTarget as HTMLDetailsElement | null)?.open && contentKey) this.loadLibraryItemState(contentKey);
+  }
+  loadLibraryItemState(contentKey: string, force = false): void {
+    if (!contentKey || this.libraryStateLoading(contentKey) || (!force && this.libraryStateFor(contentKey))) return;
+    if (!this.runtimeSupports('library-item-state')) {
+      this.libraryStateErrors.update(values => ({ ...values, [contentKey]: 'La API necesita actualizarse para consultar el estado de biblioteca.' }));
+      return;
+    }
+    this.libraryStateLoadingKeys.update(values => ({ ...values, [contentKey]: true }));
+    this.libraryStateErrors.update(values => ({ ...values, [contentKey]: '' }));
+    this.api.libraryItemState(contentKey).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: state => this.libraryStates.update(values => ({ ...values, [contentKey]: state })),
+      error: err => {
+        this.libraryStateErrors.update(values => ({ ...values, [contentKey]: this.safeMessage(err, 'No se pudo leer el estado de visionado.') }));
+        this.libraryStateLoadingKeys.update(values => ({ ...values, [contentKey]: false }));
+      },
+      complete: () => this.libraryStateLoadingKeys.update(values => ({ ...values, [contentKey]: false })),
+    });
+  }
+  libraryStateFor(contentKey?: string): LibraryItemState | null { return contentKey ? this.libraryStates()[contentKey] || null : null; }
+  libraryStateLoading(contentKey?: string): boolean { return !!contentKey && !!this.libraryStateLoadingKeys()[contentKey]; }
+  libraryStateError(contentKey?: string): string { return contentKey ? this.libraryStateErrors()[contentKey] || '' : ''; }
+  libraryActionBusy(contentKey?: string): boolean { return !!contentKey && !!this.libraryActionBusyKeys()[contentKey]; }
+  libraryActionError(contentKey?: string): string { return contentKey ? this.libraryActionErrors()[contentKey] || '' : ''; }
+  libraryStateLabel(state: LibraryItemState): string {
+    return `${state.watched ? this.homeText('stateWatched') : this.homeText('stateUnwatched')} · ${state.hidden ? this.homeText('stateHidden') : this.homeText('stateVisible')}`;
+  }
+  librarySyncDescription(state: LibraryItemState): string {
+    if (state.syncStatus === 'not_applicable' && state.sequence === 0 && !state.updatedAt) return this.homeText('noActions');
+    switch (state.syncStatus) {
+      case 'pending': return this.homeText('syncPending');
+      case 'synced': return this.homeText('syncComplete');
+      case 'failed': return this.homeText('syncFailed');
+      default: return this.homeText('localOnly');
+    }
+  }
+  requestLibraryAction(event: MouseEvent, contentKey: string | undefined, title: string, action: LibraryItemAction, trigger?: HTMLElement | null): void {
+    if (!contentKey || this.libraryActionBusy(contentKey)) return;
+    this.libraryConfirmTrigger = trigger ?? event.currentTarget as HTMLElement;
+    this.libraryActionErrors.update(values => ({ ...values, [contentKey]: '' }));
+    if (action === 'unwatched' || action === 'restart') {
+      this.pendingLibraryAction.set({ contentKey, title, action });
+      this.focusAfterRender(() => this.cancelLibraryActionButton?.nativeElement.focus());
+      return;
+    }
+    this.performLibraryAction(contentKey, title, action, false);
+  }
+  cancelLibraryAction(): void {
+    if (this.pendingLibraryAction() && this.libraryActionBusy(this.pendingLibraryAction()?.contentKey)) return;
+    if (!this.pendingLibraryAction()) return;
+    this.pendingLibraryAction.set(null);
+    const trigger = this.libraryConfirmTrigger;
+    this.libraryConfirmTrigger = null;
+    this.restoreFocus(trigger);
+  }
+  confirmLibraryAction(): void {
+    const pending = this.pendingLibraryAction();
+    if (!pending || this.libraryActionBusy(pending.contentKey)) return;
+    this.pendingLibraryAction.set(null);
+    this.performLibraryAction(pending.contentKey, pending.title, pending.action, pending.action === 'unwatched');
+  }
+  private performLibraryAction(contentKey: string, title: string, action: LibraryItemAction, confirmHistoryRemoval: boolean): void {
+    this.libraryActionBusyKeys.update(values => ({ ...values, [contentKey]: true }));
+    this.libraryActionErrors.update(values => ({ ...values, [contentKey]: '' }));
+    this.api.setLibraryItemState(contentKey, action, confirmHistoryRemoval).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: state => {
+        this.libraryStates.update(values => ({ ...values, [contentKey]: state }));
+        this.libraryStateErrors.update(values => ({ ...values, [contentKey]: '' }));
+        this.loadProgress();
+      },
+      error: err => {
+        this.libraryActionErrors.update(values => ({ ...values, [contentKey]: this.safeMessage(err, `No se pudo guardar el estado de «${title}».`) }));
+        this.libraryActionBusyKeys.update(values => ({ ...values, [contentKey]: false }));
+        const trigger = this.libraryConfirmTrigger;
+        this.libraryConfirmTrigger = null;
+        if (trigger) this.restoreFocus(trigger);
+      },
+      complete: () => {
+        this.libraryActionBusyKeys.update(values => ({ ...values, [contentKey]: false }));
+        const trigger = this.libraryConfirmTrigger;
+        this.libraryConfirmTrigger = null;
+        if (trigger) this.restoreFocus(trigger);
+      },
+    });
+  }
+  progressKey(entry: Progress): string { return entry.progressId || entry.contentKey || entry.title; }
+  progressFocusKey(entry: Progress): string { return `progress:${this.progressKey(entry)}`; }
+  progressCanResumeExact(entry: Progress): boolean { return entry.resolutionStatus === 'exact' && !!entry.destination && !!entry.contentKey; }
+  progressActionLabel(entry: Progress): string {
+    return this.homeText(this.progressCanResumeExact(entry) ? 'continueExact' : 'chooseVersion');
+  }
+
+  async resume(entry: Progress): Promise<void> {
+    if (this.progressOpening()) return;
+    const key = this.progressKey(entry);
+    const requestUrl = this.router.url;
+    this.progressOpening.set(key);
+    this.progressActionError.set('');
+    try {
+      if (!this.progressCanResumeExact(entry)) {
+        this.searchProgress(entry, entry.resolutionStatus === 'ambiguous'
+          ? 'Varias versiones coinciden. Elige una en el catálogo.'
+          : 'La versión original no está disponible. Busca y elige otra.');
+        return;
+      }
+      const destination = entry.destination!;
+      const source = this.sources().find(candidate => candidate.id === destination.sourceId);
+      if (!source) {
+        this.searchProgress(entry, 'La fuente original no está disponible. Elige otra fuente.');
+        return;
+      }
+
+      let target: string;
+      if (entry.kind === 'movie') {
+        const item = await firstValueFrom(this.api.item(source.id, 'movie', destination.itemId));
+        if (item.id !== destination.itemId || item.kind !== 'movie' || item.contentKey !== entry.contentKey) throw new Error('PROGRESS_DESTINATION_MISMATCH');
+        target = await this.contentRoutes.movie(source, item, true);
+      } else if (entry.kind === 'episode' && destination.seriesId && Number.isInteger(destination.season) && Number.isInteger(destination.episode)) {
+        const series = await firstValueFrom(this.api.item(source.id, 'series', destination.seriesId));
+        if (series.id !== destination.seriesId || series.kind !== 'series') throw new Error('PROGRESS_SERIES_MISMATCH');
+        const { episodes } = await firstValueFrom(this.api.episodes(source.id, destination.seriesId));
+        const episode = episodes.find(candidate => candidate.id === destination.itemId && candidate.contentKey === entry.contentKey
+          && candidate.season === destination.season && candidate.episode === destination.episode);
+        if (!episode) throw new Error('PROGRESS_EPISODE_MISMATCH');
+        target = await this.contentRoutes.episode(source, series, episode, episode.season);
+      } else {
+        throw new Error('PROGRESS_DESTINATION_UNAVAILABLE');
+      }
+      if (requestUrl !== this.router.url || this.progressOpening() !== key) return;
+      await this.router.navigateByUrl(target, { state: this.progressReturnState(source.id, this.progressFocusKey(entry)) });
+    } catch {
+      if (requestUrl !== this.router.url || this.progressOpening() !== key) return;
+      this.searchProgress(entry, 'No se pudo validar la referencia exacta. Busca el título y elige una versión disponible; no se abrió otro contenido.');
+    } finally {
+      if (this.progressOpening() === key) this.progressOpening.set('');
+    }
+  }
+
+  private progressReturnState(sourceId: string, focusKey: string): Record<string, unknown> {
+    const userId = this.auth.user()?.id;
+    if (!userId) return {};
+    const context = this.viewState.captureContext(userId, focusKey);
+    if (context?.sourceId === sourceId) return { catalogContext: context };
+    return { catalogContext: {
+      userId, sourceId, section: 'home', categoryId: '', languageId: '', page: 1, search: '',
+      otherContent: false, discoveryMode: false, discoveryGenre: '', discoverySearch: '', discoverySearchDraft: '',
+      discoveryCursors: [], discoveryNextCursor: '', discoveryHasMore: false, discoveryPartial: false, focusKey,
+    } satisfies CatalogNavigationContext };
+  }
+
+  private searchProgress(entry: Progress, message: string): void {
+    const desiredSourceId = entry.destination?.sourceId;
+    const source = (desiredSourceId ? this.sources().find(candidate => candidate.id === desiredSourceId) : undefined)
+      || this.source() || this.sources()[0] || null;
+    if (!source) {
+      this.progressActionError.set('Conecta una fuente IPTV para buscar este título.');
+      this.notice.set(message);
+      return;
+    }
+    if (this.source()?.id !== source.id) {
+      this.viewState.setSourceId(source.id);
+      this.source.set(source);
+      this.catalogStatus.set(null);
+      this.languages.set([]);
+      this.contentUrls.set({});
+      this.resetHomeForSource();
+    }
+    const section: LibrarySection = entry.kind === 'episode' ? 'series' : entry.kind === 'movie' ? 'movie' : 'live';
+    const searchTitle = entry.catalogTitle || entry.title;
+    if (this.section() !== section) {
+      this.facetGeneration++;
+      this.categoryRequest?.unsubscribe();
+      this.itemsRequest?.unsubscribe();
+      this.catalogWatch?.unsubscribe();
+      this.otherContent.set(false);
+      this.viewState.discoveryMode.set(false);
+      this.viewState.discoveryGenre.set('');
+      this.viewState.discoverySearch.set('');
+      this.viewState.discoverySearchDraft.set('');
+      this.viewState.discoveryCursors.set([]);
+      this.viewState.discoveryNextCursor.set('');
+      this.viewState.discoveryHasMore.set(false);
+      this.viewState.discoveryPartial.set(false);
+    }
+    this.section.set(section);
+    this.search.set(searchTitle);
+    this.searchDraft.set(searchTitle);
+    this.categoryId.set('');
+    this.languageId.set('');
+    this.page.set(1);
+    this.error.set('');
+    this.notice.set(`${message} Búsqueda preparada para “${searchTitle}”.`);
+    void this.navigateCatalogRoute(false, true);
+  }
+  progressPercent(entry: Progress): number {
+    if (entry.durationSeconds > 0) return Math.min(100, Math.max(0, entry.positionSeconds / entry.durationSeconds * 100));
+    return Math.min(100, Math.max(0, entry.progressPercent || 0));
+  }
+  progressRoundedPercent(entry: Progress): number { return Math.round(this.progressPercent(entry)); }
+  progressPercentText(entry: Progress): string {
+    const value = this.progressPercent(entry);
+    return value > 0 && value < 1 ? '<1%' : `${Math.round(value)}%`;
+  }
+  progressDescription(entry: Progress): string {
+    if (entry.durationSeconds > 0) return `${this.formatTime(entry.positionSeconds)} ${this.homeText('timeOf')} ${this.formatTime(entry.durationSeconds)}`;
+    if (entry.progressPercent !== undefined) return `${Math.round(this.progressPercent(entry))}% ${this.homeText('seen')}`;
+    return this.formatTime(entry.positionSeconds);
+  }
+  progressHeading(entry: Progress): string {
+    return entry.kind === 'episode' ? entry.catalogTitle || entry.title : entry.title;
+  }
+  progressEpisodeContext(entry: Progress): string {
+    if (entry.kind !== 'episode') return '';
+    const title = entry.title.trim();
+    const marker = /\b[TS]\s*(\d{1,2})\s*[.\- ]?\s*E\s*(\d{1,3})\b\s*(?:[·–—:\-]\s*(.+))?/i.exec(title);
+    if (marker) {
+      const code = `T${String(Number(marker[1])).padStart(2, '0')} E${String(Number(marker[2])).padStart(2, '0')}`;
+      const episodeTitle = marker[3]?.trim();
+      return episodeTitle ? `${code} · ${episodeTitle}` : code;
+    }
+    const series = entry.catalogTitle?.trim();
+    if (series && title.toLowerCase().startsWith(series.toLowerCase())) return title.slice(series.length).replace(/^\s*[·–—-]\s*/, '') || 'Episodio';
+    return title || 'Episodio';
+  }
+  progressArtwork(entry: Progress): string | undefined {
+    if (entry.backdropUrl) return entry.backdropUrl;
+    if (entry.posterUrl) return entry.posterUrl;
+    if (entry.imageUrl) return entry.imageUrl;
+    const kind: CatalogKind = entry.kind === 'episode' ? 'series' : entry.kind;
+    const catalog = [...this.items(), ...this.homeRecommendations().flatMap(row => row.items)];
+    const exact = catalog.find(item => item.contentKey && item.contentKey === entry.contentKey && item.kind === kind);
+    if (exact) return exact.imageUrl || exact.fallbackImageUrl;
+
+    const imdb = entry.identityKeys?.find(key => key.startsWith('imdb:'))?.slice(5).split(':')[0]?.toLowerCase();
+    if (imdb) {
+      const byIdentity = catalog.find(item => item.kind === kind && (item as CatalogItem & { externalId?: string }).externalId?.toLowerCase() === imdb);
+      if (byIdentity) return byIdentity.imageUrl || byIdentity.fallbackImageUrl;
+    }
+
+    const normalize = (value: string) => value.toLocaleLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    const title = normalize(entry.catalogTitle || entry.title);
+    const byTitle = catalog.find(item => item.kind === kind && normalize(item.title) === title);
+    return byTitle?.imageUrl || byTitle?.fallbackImageUrl;
+  }
+  progressArtworkFallback(entry: Progress): string | undefined {
+    const primary = this.progressArtwork(entry);
+    if (entry.posterUrl && entry.posterUrl !== primary) return entry.posterUrl;
+    if (entry.imageUrl && entry.imageUrl !== primary) return entry.imageUrl;
+    return undefined;
   }
   formatTime(seconds: number): string { const s = Math.max(0, Math.floor(seconds)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2,'0')}`; }
   formatDate(value: string): string { return new Intl.DateTimeFormat('es-ES', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)); }
   statusCount(status: CatalogStatus): number { return status.counts.live + status.counts.movie + status.counts.series; }
   categoryName(id: string): string { return this.categories().find(category => category.id === id)?.name || 'Sin categoría'; }
-  languageName(id: string): string { return this.languages().find(language => language.id === id)?.name || (id === 'und' ? 'Idioma desconocido' : id.toUpperCase()); }
-  hideBrokenImage(event: Event): void { (event.currentTarget as HTMLImageElement).hidden = true; }
-  kindName(kind: string): string { return kind === 'live' ? 'DIRECTO' : kind === 'episode' ? 'SERIE' : 'PELÍCULA'; }
-  private loadAceChannels(): void { this.busy.set(true); this.api.aceChannels().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({ next: ({ channels }) => { this.aceChannels.set(channels); this.busy.set(false); }, error: err => { this.error.set(this.safeMessage(err, 'No se pudo cargar Ace Stream.')); this.busy.set(false); } }); }
-  openAce(channel: AceChannel): void { this.openAceContent(channel.contentId); }
-  openAceId(): void { this.openAceContent(this.aceId.trim()); }
-  private openAceContent(raw: string): void {
-    const contentId = raw.toLowerCase().startsWith('acestream://') ? raw.slice(12) : raw;
-    if (!/^[a-f\d]{40}$/i.test(contentId)) { this.error.set('El ID debe tener exactamente 40 caracteres hexadecimales.'); return; }
-    this.error.set('');
-    const ua = navigator.userAgent;
-    if (/iPhone|iPad|iPod/i.test(ua)) { this.notice.set('Ace Stream no está disponible en iPhone o iPad. La reproducción IPTV sigue funcionando en Safari.'); return; }
-    const href = /Android/i.test(ua) ? `intent://${contentId}#Intent;scheme=acestream;package=org.acestream.media;end` : `acestream://${contentId}`;
-    window.location.assign(href);
-    this.notice.set('Si no se abre, instala Ace Stream y vuelve a tocar el canal.');
-    this.aceId = '';
+  languageName(id: string): string {
+    const normalized = id.trim().replaceAll('_', '-').toLowerCase();
+    const catalogName = this.languages().find(language => language.id.toLowerCase() === normalized)?.name;
+    if (catalogName) return catalogName;
+    const regionalSpanish: Record<string, string> = {
+      und: 'Idioma no especificado',
+      es: 'Español (sin especificar)',
+      'es-es': 'Castellano',
+      'es-419': 'Español latino',
+    };
+    if (regionalSpanish[normalized]) return regionalSpanish[normalized];
+    try {
+      const name = new Intl.DisplayNames(['es'], { type: 'language' }).of(normalized);
+      if (name && name.toLowerCase() !== normalized) return name;
+    } catch { /* Unknown or malformed provider language tag. */ }
+    return normalized ? `Idioma no identificado (${normalized})` : 'Idioma no especificado';
   }
-  async logout(): Promise<void> { try { await this.auth.signOut(); } finally { void this.router.navigateByUrl('/login'); } }
+  showPosterFallback(event: Event, fallback?: string): void { const img = event.currentTarget as HTMLImageElement; if (fallback && img.dataset['fallbackTried'] !== 'true') { img.dataset['fallbackTried'] = 'true'; img.src = fallback; } else img.hidden = true; }
+  hideBrokenImage(event: Event): void { (event.currentTarget as HTMLImageElement).hidden = true; }
+  kindName(kind: string): string { return kind === 'live' ? 'Directo' : kind === 'episode' ? 'Episodio' : 'Película'; }
+  async logout(): Promise<void> { this.traktDeviceAuth.reset(); try { await this.auth.signOut(); } finally { void this.router.navigateByUrl('/login'); } }
   private safeMessage(err: unknown, fallback: string): string {
     if (typeof err === 'object' && err !== null && 'error' in err) {
       const body = (err as { error?: { error?: { message?: string } } }).error;

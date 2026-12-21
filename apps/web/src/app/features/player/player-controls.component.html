@@ -1,0 +1,50 @@
+        @if (host.playbackState.kind() !== 'live' && !host.failed()) {
+          <div #controlsDock class="vod-controls-dock" [class.controls-hidden]="!host.controlsVisible()" [attr.inert]="host.controlsVisible() ? null : ''" role="group" aria-label="Controles del reproductor">
+            @if (host.seekDuration() > 0) { <label class="vod-timeline"><span>{{ host.formatTime(host.timelinePosition()) }}</span><input aria-label="Posición de reproducción" type="range" min="0" [max]="host.seekDuration()" step="1" [value]="host.timelinePosition()" [disabled]="host.transcodeBusy()" (input)="host.onTimelineInput($event)" (change)="host.onTimelineChange($event)" (pointercancel)="host.cancelTimelineScrub()" (blur)="host.cancelTimelineScrub()"><span>{{ host.formatTime(host.seekDuration()) }}</span></label> }
+            <div class="vod-control-bar">
+              <button type="button" [attr.aria-label]="host.isPlaying() ? 'Pausar' : 'Reproducir'" [disabled]="host.naturalEndState()" (click)="host.togglePlayback()"><svg class="player-icon" aria-hidden="true"><use [attr.href]="host.isPlaying() ? '/icons.svg#pause' : '/icons.svg#play'"/></svg></button>
+              <button type="button" aria-label="Retroceder 10 segundos" [disabled]="host.transcodeBusy() || host.seekDuration() <= 0" (click)="host.skipSeconds(-10)"><svg class="skip-icon" viewBox="0 0 32 32" aria-hidden="true"><path d="M10 6a11 11 0 1 1-3 17M10 6 4 6M10 6v6"/><text x="18" y="20">10</text></svg></button>
+              <button type="button" aria-label="Avanzar 10 segundos" [disabled]="host.transcodeBusy() || host.seekDuration() <= 0" (click)="host.skipSeconds(10)"><svg class="skip-icon" viewBox="0 0 32 32" aria-hidden="true"><path d="M22 6a11 11 0 1 0 3 17M22 6l6 0M22 6v6"/><text x="14" y="20">10</text></svg></button>
+              <button type="button" [attr.aria-label]="host.muted() ? 'Activar sonido' : 'Silenciar'" [attr.aria-pressed]="host.muted()" (click)="host.toggleMute()"><svg class="player-icon" aria-hidden="true"><use [attr.href]="host.muted() ? '/icons.svg#volume-off' : '/icons.svg#volume'"/></svg></button>
+              <label class="volume-control"><span class="visually-hidden">Volumen</span><input aria-label="Volumen" type="range" min="0" max="1" step="0.05" [value]="host.volume()" (input)="host.setVolume($event)"></label>
+              @if (host.hasTrackControls()) { <details class="track-picker" (toggle)="host.onTrackMenuToggle($event)">
+                <summary aria-label="Audio y subtítulos" title="Audio y subtítulos"><svg class="player-icon" aria-hidden="true"><use href="/icons.svg#subtitles"/></svg><span class="visually-hidden">Audio y subtítulos</span></summary>
+                <div class="track-options" (click)="$event.stopPropagation()">
+                  <strong class="track-options-title">Audio y subtítulos</strong>
+                  @if (host.isFilePlayback() && !host.transcoding() && !host.hasTrackChoices()) { <p class="track-hint">Analiza el archivo para ver sus pistas de audio y subtítulos disponibles.</p> }
+                  @if (host.hasAudioChoices()) { <label><span>Audio</span><select aria-label="Pista de audio" [value]="host.selectedAudio()" (change)="host.chooseAudio($event)">@for (track of host.audioChoices(); track track.key) { <option [value]="track.key" [disabled]="track.disabled">{{ track.label }}</option> }</select></label> }
+                  @if (host.subtitleChoices().length > 0) { <label><span>Subtítulos</span><select aria-label="Pista de subtítulos" [value]="host.selectedSubtitle()" (change)="host.chooseSubtitle($event)"><option value="off">Desactivados</option>@for (track of host.subtitleChoices(); track track.key) { <option [value]="track.key" [disabled]="track.disabled">{{ track.label }}</option> }</select></label> }
+                  @if (host.isFilePlayback() && !host.transcoding()) { <button type="button" class="track-scan" (click)="host.inspectTracks()" [disabled]="host.tracksBusy()"><svg class="player-icon" aria-hidden="true"><use href="/icons.svg#scan"/></svg>{{ host.tracksBusy() ? 'Buscando pistas…' : host.hasTrackChoices() ? 'Volver a buscar pistas' : 'Buscar pistas del archivo' }}</button> }
+                  @if (host.tracksMessage()) { <small role="status">{{ host.tracksMessage() }}</small> }
+                </div>
+              </details> }
+              @if (host.hasPlaybackVersions()) { <details class="version-picker" (toggle)="host.onVersionMenuToggle($event)">
+                <summary aria-label="Fuentes y versiones" title="Fuentes y versiones"><svg class="player-icon" aria-hidden="true"><use href="/icons.svg#layers"/></svg><span class="visually-hidden">Fuentes y versiones</span></summary>
+                <div class="version-options" (click)="$event.stopPropagation()">
+                  <strong class="version-options-title">Fuentes y versiones</strong>
+                  <p class="version-hint">Elige otra versión del mismo contenido. Se conservará tu posición.</p>
+                  @if (host.versionsError()) { <div class="version-error-row" role="alert"><span>{{ host.versionsError() }}</span>@if (host.versionsErrorRetryable()) { <button type="button" class="version-retry" (click)="host.retryPlaybackVersions()">Reintentar</button> }</div> }
+                  @if (host.versionsLoading() && !host.playbackVersions().length) { <small class="version-status" role="status" aria-live="polite">Cargando versiones…</small> }
+                  @if (host.playbackVersions().length) {
+                    <ul class="version-list">
+                      @for (version of host.playbackVersions(); track version.id) {
+                        <li>
+                          <button type="button" class="version-option" [class.is-current]="version.id === host.currentVersionId()" [attr.aria-current]="version.id === host.currentVersionId() ? 'true' : null" [disabled]="!!host.versionSwitching() || version.id === host.currentVersionId()" (click)="host.selectPlaybackVersion(version)">
+                            <span class="version-copy">
+                              <b>{{ host.playbackVersionOptionLabel(version) }}</b>
+                              <small [title]="version.title">{{ version.title }}</small>
+                            </span>
+                            @if (version.id === host.currentVersionId()) { <span class="version-state">En reproducción</span> }
+                            @else if (host.versionSwitching() === version.id) { <span class="version-state">Abriendo…</span> }
+                          </button>
+                        </li>
+                      }
+                    </ul>
+                    @if (host.versionsHasMore()) { <button type="button" class="version-retry version-more" (click)="host.loadPlaybackVersions(false)" [disabled]="host.versionsLoading()">{{ host.versionsLoading() ? 'Cargando más…' : 'Mostrar más versiones' }}</button> }
+                  } @else if (!host.versionsLoading() && !host.versionsError()) { <small class="version-status">No hay otras versiones disponibles.</small> }
+                </div>
+              </details> }
+              <button class="fullscreen-action" type="button" [attr.aria-label]="host.fullscreen() ? 'Salir de pantalla completa' : 'Pantalla completa'" [attr.aria-pressed]="host.fullscreen()" (click)="host.toggleFullscreen()"><svg class="player-icon" aria-hidden="true"><use [attr.href]="host.fullscreen() ? '/icons.svg#fullscreen-exit' : '/icons.svg#fullscreen'"/></svg></button>
+            </div>
+          </div>
+        }

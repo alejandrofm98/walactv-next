@@ -1,7 +1,7 @@
 import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
-import { AceChannel, CatalogKind, CatalogLanguage, CatalogPage, CatalogStatus, Category, DiscoveryPage, Episode, Favorite, MetadataResponse, Playback, PlaybackDiagnostic, PlaybackKind, Progress, Session, Source, TranscodePlayback, VodTracks } from '../models';
+import { AccountPreferences, CatalogKind, CatalogLanguage, CatalogPage, CatalogStatus, Category, DiscoveryPage, Episode, Favorite, ItemVersionsPage, LibraryItemAction, LibraryItemState, LiveChannelNavigation, LiveGuide, MetadataResponse, Playback, PlaybackDiagnostic, PlaybackKind, Progress, ProgressResponse, RuntimeVersion, SeriesContinuation, SeriesFollow, Session, Source, TraktDeviceAuthorization, TraktDevicePoll, TraktStatus, TranscodePlayback, VodTracks } from '../models';
 
 const BASE = '/api/v1';
 
@@ -13,16 +13,24 @@ export class ApiService {
   setCsrf(token: string): void { this.csrf = token; }
   clearCsrf(): void { this.csrf = ''; }
   private get writeHeaders(): HttpHeaders { return new HttpHeaders({ 'X-CSRF-Token': this.csrf }); }
+  runtimeVersion(): Observable<RuntimeVersion> { return this.http.get<RuntimeVersion>(`${BASE}/version`); }
 
   login(username: string, password: string): Observable<Session> {
     return this.http.post<Session>(`${BASE}/auth/login`, { username, password });
   }
   me(): Observable<Session> { return this.http.get<Session>(`${BASE}/auth/me`); }
   logout(): Observable<void> { return this.http.post<void>(`${BASE}/auth/logout`, {}, { headers: this.writeHeaders }); }
+  accountPreferences(): Observable<AccountPreferences> { return this.http.get<AccountPreferences>(`${BASE}/account/preferences`); }
+  saveAccountLanguage(language: string): Observable<{ language: string }> {
+    return this.http.put<{ language: string }>(`${BASE}/account/preferences`, { language }, { headers: this.writeHeaders });
+  }
+  saveProgressSource(progressSource: 'trakt'|'local'): Observable<{ progressSource: 'trakt'|'local' }> {
+    return this.http.put<{ progressSource: 'trakt'|'local' }>(`${BASE}/account/preferences`, { progressSource }, { headers: this.writeHeaders });
+  }
 
   sources(): Observable<{ sources: Source[] }> { return this.http.get<{ sources: Source[] }>(`${BASE}/sources`); }
-  connect(playlistUrl: string): Observable<Source> {
-    return this.http.post<Source>(`${BASE}/sources`, { playlistUrl }, { headers: this.writeHeaders });
+  connect(username: string, password: string): Observable<Source> {
+    return this.http.post<Source>(`${BASE}/sources`, { username, password }, { headers: this.writeHeaders });
   }
   removeSource(id: string): Observable<void> {
     return this.http.delete<void>(`${BASE}/sources/${encodeURIComponent(id)}`, { headers: this.writeHeaders });
@@ -35,17 +43,27 @@ export class ApiService {
   catalogStatus(sourceId: string): Observable<CatalogStatus> {
     return this.http.get<CatalogStatus>(`${BASE}/sources/${encodeURIComponent(sourceId)}/catalog`);
   }
+  liveGuide(sourceId: string, channelId: string): Observable<LiveGuide> {
+    return this.http.get<LiveGuide>(`${BASE}/sources/${encodeURIComponent(sourceId)}/live/${encodeURIComponent(channelId)}/guide`);
+  }
+  liveChannelNavigation(sourceId: string, channelId: string): Observable<LiveChannelNavigation> {
+    return this.http.get<LiveChannelNavigation>(`${BASE}/sources/${encodeURIComponent(sourceId)}/live/${encodeURIComponent(channelId)}/neighbors`);
+  }
   refreshCatalog(sourceId: string): Observable<CatalogStatus> {
     return this.http.post<CatalogStatus>(`${BASE}/sources/${encodeURIComponent(sourceId)}/catalog/refresh`, {}, { headers: this.writeHeaders });
   }
   languages(sourceId: string, type: CatalogKind): Observable<{ languages: CatalogLanguage[] }> {
     return this.http.get<{ languages: CatalogLanguage[] }>(`${BASE}/sources/${encodeURIComponent(sourceId)}/languages`, { params: { type } });
   }
-  items(sourceId: string, type: CatalogKind, categoryId: string, language: string, page: number, search: string): Observable<CatalogPage> {
+  items(sourceId: string, type: CatalogKind, categoryId: string, language: string, page: number, search: string, unified = false, genre = '', unidentified = false, year = 0): Observable<CatalogPage> {
     let params = new HttpParams().set('type', type).set('page', page).set('pageSize', 40);
     if (categoryId) params = params.set('categoryId', categoryId);
     if (language) params = params.set('language', language);
     if (search.trim()) params = params.set('search', search.trim());
+    if (unified) params = params.set('unified', '1');
+    if (genre) params = params.set('genre', genre);
+    if (unidentified) params = params.set('unidentified', '1');
+    if (year > 0) params = params.set('year', String(year));
     return this.http.get<CatalogPage>(`${BASE}/sources/${encodeURIComponent(sourceId)}/items`, { params });
   }
   discovery(sourceId: string, type: 'movie'|'series', genre: string, categoryId: string, language: string, search: string, cursor = ''): Observable<DiscoveryPage> {
@@ -60,11 +78,21 @@ export class ApiService {
   item(sourceId: string, kind: CatalogKind, itemId: string): Observable<import('../models').CatalogItem> {
     return this.http.get<import('../models').CatalogItem>(`${BASE}/sources/${encodeURIComponent(sourceId)}/items/${kind}/${encodeURIComponent(itemId)}`);
   }
+  itemVersions(sourceId: string, kind: 'movie'|'series', itemId: string, categoryId = '', language = '', cursor = ''): Observable<ItemVersionsPage> {
+    let params = new HttpParams();
+    if (categoryId) params = params.set('categoryId', categoryId);
+    if (language) params = params.set('language', language);
+    if (cursor) params = params.set('cursor', cursor);
+    return this.http.get<ItemVersionsPage>(`${BASE}/sources/${encodeURIComponent(sourceId)}/items/${kind}/${encodeURIComponent(itemId)}/versions`, { params });
+  }
   episodes(sourceId: string, seriesId: string): Observable<{ episodes: Episode[] }> {
     return this.http.get<{ episodes: Episode[] }>(`${BASE}/sources/${encodeURIComponent(sourceId)}/series/${encodeURIComponent(seriesId)}/episodes`);
   }
   metadata(sourceId: string, kind: 'movie'|'series', itemId: string): Observable<MetadataResponse> {
     return this.http.get<MetadataResponse>(`${BASE}/sources/${encodeURIComponent(sourceId)}/items/${kind}/${encodeURIComponent(itemId)}/metadata`);
+  }
+  recommendationMetadata(sourceId: string, kind: 'movie'|'series', itemId: string): Observable<MetadataResponse> {
+    return this.http.get<MetadataResponse>(`${BASE}/sources/${encodeURIComponent(sourceId)}/items/${kind}/${encodeURIComponent(itemId)}/metadata/recommendation`);
   }
   seasonMetadata(sourceId: string, itemId: string, season: number): Observable<MetadataResponse> {
     return this.http.get<MetadataResponse>(`${BASE}/sources/${encodeURIComponent(sourceId)}/items/series/${encodeURIComponent(itemId)}/seasons/${season}/metadata`);
@@ -81,7 +109,7 @@ export class ApiService {
   playbackTracks(id: string): Observable<VodTracks> {
     return this.http.post<VodTracks>(`${BASE}/playbacks/${encodeURIComponent(id)}/tracks`, {}, { headers: this.writeHeaders });
   }
-  transcodePlayback(id: string, offsetSeconds: number, selection?: { trackRevision?: string; audioTrackId?: string; subtitleTrackId?: string }): Observable<TranscodePlayback> {
+  transcodePlayback(id: string, offsetSeconds: number, selection?: { trackRevision?: string; audioTrackId?: string; subtitleTrackId?: string; durationSeconds?: number }): Observable<TranscodePlayback> {
     return this.http.post<TranscodePlayback>(`${BASE}/playbacks/${encodeURIComponent(id)}/transcode`, { offsetSeconds, ...selection }, { headers: this.writeHeaders });
   }
   cancelTranscode(id: string): Observable<void> {
@@ -95,9 +123,39 @@ export class ApiService {
     return this.http.post<Favorite>(`${BASE}/favorites`, { contentKey, title, kind }, { headers: this.writeHeaders });
   }
   removeFavorite(id: string): Observable<void> { return this.http.delete<void>(`${BASE}/favorites/${encodeURIComponent(id)}`, { headers: this.writeHeaders }); }
-  progress(): Observable<{ progress: Progress[] }> { return this.http.get<{ progress: Progress[] }>(`${BASE}/progress`); }
-  saveProgress(contentKey: string, title: string, kind: PlaybackKind, positionSeconds: number, durationSeconds: number): Observable<Progress> {
-    return this.http.put<Progress>(`${BASE}/progress`, { contentKey, title, kind, positionSeconds, durationSeconds }, { headers: this.writeHeaders });
+  progress(): Observable<ProgressResponse> { return this.http.get<ProgressResponse>(`${BASE}/progress`); }
+  saveProgress(contentKey: string, title: string, kind: PlaybackKind, positionSeconds: number, durationSeconds: number, playbackId?: string, sequence?: number): Observable<Progress> {
+    return this.http.put<Progress>(`${BASE}/progress`, { contentKey, title, kind, positionSeconds, durationSeconds, ...(playbackId ? { playbackId } : {}), ...(sequence !== undefined ? { sequence } : {}) }, { headers: this.writeHeaders });
   }
-  aceChannels(): Observable<{ channels: AceChannel[] }> { return this.http.get<{ channels: AceChannel[] }>(`${BASE}/acestream/channels`); }
+  setLibraryItemState(contentKey: string, action: LibraryItemAction, confirmHistoryRemoval = false): Observable<LibraryItemState> {
+    return this.http.put<LibraryItemState>(`${BASE}/library/items/${encodeURIComponent(contentKey)}/state`, { action, ...(confirmHistoryRemoval ? { confirmHistoryRemoval: true } : {}) }, { headers: this.writeHeaders });
+  }
+  libraryItemState(contentKey: string): Observable<LibraryItemState> {
+    return this.http.get<LibraryItemState>(`${BASE}/library/items/${encodeURIComponent(contentKey)}/state`);
+  }
+  seriesFollows(): Observable<{ follows: SeriesFollow[] }> { return this.http.get<{ follows: SeriesFollow[] }>(`${BASE}/series-follows`); }
+  followSeries(sourceId: string, seriesId: string): Observable<SeriesFollow> {
+    return this.http.post<SeriesFollow>(`${BASE}/series-follows`, { sourceId, seriesId }, { headers: this.writeHeaders });
+  }
+  unfollowSeries(id: string): Observable<void> {
+    return this.http.delete<void>(`${BASE}/series-follows/${encodeURIComponent(id)}`, { headers: this.writeHeaders });
+  }
+  seriesContinuation(sourceId: string, seriesId: string, afterEpisodeId?: string): Observable<SeriesContinuation> {
+    const params = afterEpisodeId ? { afterEpisodeId } : undefined;
+    return this.http.get<SeriesContinuation>(`${BASE}/sources/${encodeURIComponent(sourceId)}/series/${encodeURIComponent(seriesId)}/continuation`, { params });
+  }
+  traktStatus(refresh = false): Observable<TraktStatus> { return this.http.get<TraktStatus>(`${BASE}/integrations/trakt`, { params: refresh ? { refresh: 'true' } : {} }); }
+  startTraktDeviceAuthorization(): Observable<TraktDeviceAuthorization> {
+    return this.http.post<TraktDeviceAuthorization>(`${BASE}/integrations/trakt/device`, {}, { headers: this.writeHeaders });
+  }
+  cancelTraktDeviceAuthorization(): Observable<void> {
+    return this.http.delete<void>(`${BASE}/integrations/trakt/device`, { headers: this.writeHeaders });
+  }
+  pollTraktDeviceAuthorization(now = false): Observable<TraktDevicePoll> {
+    return this.http.post<TraktDevicePoll>(`${BASE}/integrations/trakt/device/poll`, {}, { headers: this.writeHeaders, params: now ? { now: 'true' } : {} });
+  }
+  disconnectTrakt(): Observable<void> { return this.http.delete<void>(`${BASE}/integrations/trakt`, { headers: this.writeHeaders }); }
+  scrobble(playbackId: string, event: 'start'|'pause'|'stop', positionSeconds: number, durationSeconds: number, sequence?: number): Observable<{ syncStatus?: 'sent'|'skipped'|'pending'|'failed'|'stale' } | null> {
+    return this.http.post<{ syncStatus?: 'sent'|'skipped'|'pending'|'failed'|'stale' } | null>(`${BASE}/playbacks/${encodeURIComponent(playbackId)}/scrobble`, { event, positionSeconds, durationSeconds, ...(sequence !== undefined ? { sequence } : {}) }, { headers: this.writeHeaders });
+  }
 }

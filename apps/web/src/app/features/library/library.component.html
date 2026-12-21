@@ -1,0 +1,87 @@
+    <div class="app-frame">
+      <a class="skip-link" href="#main-content">Saltar al contenido</a>
+      <aside class="sidebar">
+        <a class="brand" href="/" (click)="openHome($event)"><span class="brand-mark"><img src="/logo.png" alt="" width="36" height="19"></span><span>walac<span>tv</span></span></a>
+        <div class="sidebar-rule"></div>
+        <nav class="sidebar-nav" aria-label="Navegación principal">
+          @for (group of groups(); track group.name) {
+            <p class="nav-label">{{ group.name }}</p>
+            @for (item of group.items; track item.id) {
+              <button class="nav-link" [class.active]="section() === item.id" [attr.aria-current]="section() === item.id ? 'page' : null" (click)="selectSection(item.id)"><span class="nav-glyph"><svg aria-hidden="true"><use [attr.href]="'/icons.svg#' + item.glyph"/></svg></span>{{ item.label }} @if(item.id === 'live'){<i class="nav-live"></i>}</button>
+            }
+          }
+        </nav>
+        <div class="sidebar-bottom">
+          <div class="source-status" [class.connected]="source()"><span class="status-ring"></span><div><strong>{{ source() ? (source()?.saved ? 'Fuente guardada' : 'Fuente conectada') : 'Sin fuente IPTV' }}</strong><small>{{ source()?.label || 'Conectar lista IPTV' }}</small></div></div>
+          @if (source()) { <button class="source-delete-control" type="button" (click)="openDeleteConfirmation($event)"><svg aria-hidden="true"><use href="/icons.svg#trash"/></svg>Eliminar fuente IPTV</button> }
+          <div class="profile-line"><span class="avatar">{{ initials() }}</span><span class="profile-name">{{ auth.user()?.username }}</span><button class="logout" title="Cerrar sesión" aria-label="Cerrar sesión" (click)="logout()"><svg aria-hidden="true"><use href="/icons.svg#logout"/></svg></button></div>
+        </div>
+      </aside>
+
+      <main #mainContent id="main-content" class="main-area" tabindex="-1">
+        <header class="topbar">
+          <div class="mobile-brand"><span class="brand-mark"><img src="/logo.png" alt="" width="36" height="19"></span><span class="mobile-brand-word">walac<span>tv</span></span></div>
+          <div class="breadcrumb">{{ section() === 'home' ? 'WalacTV' : 'Inicio / ' + sectionLabel() }}</div>
+          <div class="topbar-right"><button class="user-pill" aria-label="Cerrar sesión" title="Cerrar sesión" (click)="logout()"><span>{{ initials() }}</span><svg aria-hidden="true"><use href="/icons.svg#logout"/></svg></button></div>
+        </header>
+
+        <nav class="mobile-nav" aria-label="Secciones">
+          @for (item of sections; track item.id) { <button [class.active]="section() === item.id" [attr.aria-current]="section() === item.id ? 'page' : null" (click)="selectSection(item.id)"><span><svg aria-hidden="true"><use [attr.href]="'/icons.svg#' + item.glyph"/></svg></span>{{ item.label }}</button> }
+        </nav>
+        @if (runtimeCompatibilityNotice()) { <div class="runtime-compatibility-notice" role="alert">{{ runtimeCompatibilityNotice() }}</div> }
+        @if (route.snapshot.data['screen'] === 'detail' && source() && !detailFor() && error()) {
+          <section class="source-recovery source-recovery-error" role="alert">
+            <span class="recovery-error-icon" aria-hidden="true"><svg><use href="/icons.svg#alert"/></svg></span>
+            <strong>{{ error() }}</strong>
+            <button class="lime-button" type="button" (click)="retryContent()">Reintentar</button>
+            <a class="outline-button" routerLink="/">Volver a Inicio</a>
+          </section>
+        } @else if (sourcesFailed() && section() !== 'favorites' && section() !== 'settings') {
+          <section class="source-recovery source-recovery-error"><span class="recovery-error-icon" aria-hidden="true"><svg><use href="/icons.svg#alert"/></svg></span><strong>No se pudo cargar la fuente.</strong><button class="lime-button" [disabled]="sourcesLoading()" (click)="loadSources()">{{ sourcesLoading() ? 'Cargando…' : 'Reintentar' }}</button></section>
+        } @else if (sourcesLoading() && section() !== 'favorites' && section() !== 'settings') {
+          <section class="source-recovery"><span class="loader"></span><strong>Cargando fuente…</strong></section>
+        } @else if (route.snapshot.data['screen'] === 'detail' && !source()) {
+          <section class="source-recovery source-recovery-error"><span class="recovery-error-icon" aria-hidden="true"><svg><use href="/icons.svg#alert"/></svg></span><strong>Este enlace no está disponible</strong><small>{{ error() || 'La fuente no coincide con este enlace.' }}</small><a class="lime-button" routerLink="/">Volver a Inicio</a></section>
+        } @else if (!source() && section() !== 'favorites' && section() !== 'settings') {
+          <section class="welcome-layout">
+            <form class="connect-card" (ngSubmit)="connect()">
+              <p class="eyebrow"><span class="eyebrow-line" aria-hidden="true"></span>Tu lista, en un solo lugar</p>
+              <h1>Conecta tu cuenta IPTV</h1>
+              <p class="connect-copy">Accede a tus canales en directo, películas y series. Solo necesitas las credenciales de tu proveedor.</p>
+              <label for="provider-user">Usuario IPTV</label>
+              <div class="url-field"><input id="provider-user" type="text" autocomplete="username" spellcheck="false" [(ngModel)]="providerUsername" name="providerUsername" required></div>
+              <label for="provider-password">Contraseña IPTV</label>
+              <div class="url-field"><input id="provider-password" type="password" autocomplete="current-password" [(ngModel)]="providerPassword" name="providerPassword" required></div>
+              <div class="privacy-note"><span aria-hidden="true"><svg><use href="/icons.svg#shield"/></svg></span><span>Tus datos se guardan cifrados.</span></div>
+              @if (error()) { <div class="inline-error" role="alert">{{ error() }}</div> }
+              <button class="lime-button connect-button" [disabled]="busy() || !providerUsername || !providerPassword">{{ busy() ? 'Comprobando cuenta…' : 'Conectar cuenta' }} <svg aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg></button>
+            </form>
+          </section>
+        } @else if (section() === 'home') {
+          <wtv-library-home [host]="self" />
+        } @else if (section() === 'favorites') {
+          <wtv-library-favorites [host]="self" />
+        } @else if (section() === 'settings') {
+          <wtv-library-settings [host]="self" />
+        } @else {
+          <wtv-library-catalog [host]="self" />
+        }
+        <footer class="data-attribution"><span>Datos de películas y series:</span><a href="https://www.themoviedb.org" target="_blank" rel="noopener noreferrer">TMDB</a><span>· WalacTV no está afiliada a Trakt.</span></footer>
+      </main>
+      <wtv-library-detail [host]="self" />
+      @if (pendingLibraryAction(); as pending) {
+        <div class="modal-backdrop library-confirm-backdrop" (click)="cancelLibraryAction()" (keydown)="handleDetailKeydown($event, 'library')">
+          <section #libraryConfirmDialog class="episode-modal library-confirm-modal" role="alertdialog" aria-modal="true" aria-labelledby="library-confirm-title" aria-describedby="library-confirm-description" (click)="$event.stopPropagation()" tabindex="-1">
+            <div class="modal-heading"><div><p class="eyebrow">Estado de visionado</p><h2 id="library-confirm-title">{{ pending.action === 'unwatched' ? '¿Marcar como no visto?' : '¿Empezar desde cero?' }}</h2></div><button class="cancel-delete-close" aria-label="Cancelar" (click)="cancelLibraryAction()"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button></div>
+            <p id="library-confirm-description" class="library-confirm-copy">
+              @if (pending.action === 'unwatched') { Se quitará la marca local de «{{ pending.title }}». Si Trakt está vinculado y se confirma la identidad, también se quitará su historial. El progreso se conserva. }
+              @else { Se borrará el progreso local de «{{ pending.title }}». Si Trakt está vinculado y se confirma la identidad, se quitará solo su progreso. El historial se conserva. }
+            </p>
+            @if (libraryActionError(pending.contentKey); as message) { <p class="library-state-error" role="alert">{{ message }}</p> }
+            <div class="confirm-actions"><button #cancelLibraryActionButton class="outline-button" type="button" (click)="cancelLibraryAction()">Cancelar</button><button class="delete-button" type="button" [disabled]="libraryActionBusy(pending.contentKey)" (click)="confirmLibraryAction()">{{ libraryActionBusy(pending.contentKey) ? 'Guardando…' : pending.action === 'unwatched' ? 'Quitar historial de Trakt' : 'Empezar desde cero' }}</button></div>
+          </section>
+        </div>
+      }
+      @if (confirmDeleteSource()) { <div class="modal-backdrop" (click)="closeDeleteConfirmation()" (keydown)="handleDetailKeydown($event, 'delete')"><section #deleteDialog class="episode-modal confirm-source-modal" role="alertdialog" aria-modal="true" aria-labelledby="delete-source-title" aria-describedby="delete-source-description" (click)="$event.stopPropagation()"><div class="modal-heading"><div><p class="eyebrow">Eliminar fuente</p><h2 id="delete-source-title">¿Eliminar la fuente guardada?</h2></div><button class="cancel-delete-close" aria-label="Cancelar" (click)="closeDeleteConfirmation()"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button></div><p id="delete-source-description">Se borrarán los datos cifrados del proveedor y el catálogo asociado. Para volver a conectarlo, tendrás que introducir de nuevo el usuario y la contraseña.</p>@if(error()){<div class="inline-error" role="alert">{{ error() }}</div>}<div class="confirm-actions"><button #cancelDelete class="outline-button" (click)="closeDeleteConfirmation()">Cancelar</button><button class="delete-button" [disabled]="busy()" (click)="disconnect()">{{ busy() ? 'Eliminando…' : 'Eliminar fuente' }}</button></div></section></div> }
+      @if (notice()) { <div class="toast" role="status">{{ notice() }}<button aria-label="Cerrar aviso" (click)="notice.set('')"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button></div> }
+    </div>

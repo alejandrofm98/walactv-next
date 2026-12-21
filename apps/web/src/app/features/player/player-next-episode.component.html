@@ -1,0 +1,34 @@
+        @if (host.nextEpisodeStatus() && host.nextEpisodeStatus() !== 'dismissed') {
+          <section #nextEpisodeOffer class="next-episode-offer" tabindex="-1" aria-live="polite" aria-labelledby="next-episode-heading">
+            <div class="next-episode-copy">
+              <p class="eyebrow">Episodio finalizado</p>
+              @if (host.nextEpisodeStatus() === 'ready' && host.nextEpisode(); as episode) {
+                <h2 id="next-episode-heading">Siguiente episodio</h2>
+                <p class="next-episode-title">T{{ episode.season }} · E{{ episode.episode }} — {{ episode.title }}</p>
+              } @else if (host.nextEpisodeStatus() === 'loading') {
+                <h2 id="next-episode-heading">Buscando el siguiente episodio</h2>
+              } @else if (host.nextEpisodeStatus() === 'finished') {
+                <h2 id="next-episode-heading">Has llegado al final de la serie</h2>
+                <small>No hay otro episodio regular disponible en esta fuente.</small>
+              } @else if (host.nextEpisodeStatus() === 'ambiguous') {
+                <h2 id="next-episode-heading">No se puede elegir un episodio con seguridad</h2>
+                <small>Vuelve a la ficha para elegir una versión o episodio manualmente.</small>
+              } @else if (host.nextEpisodeStatus() === 'unavailable') {
+                <h2 id="next-episode-heading">El siguiente episodio no está disponible</h2>
+                <small>La fuente o su catálogo cambiaron. Puedes volver a la ficha y buscarlo.</small>
+              } @else if (host.nextEpisodeStatus() === 'save_failed') {
+                <h2 id="next-episode-heading">No se pudo guardar el final del episodio</h2>
+                <small>Reintenta el guardado para continuar; no se abrirá otro episodio hasta confirmarlo.</small>
+              } @else {
+                <h2 id="next-episode-heading">No se pudo consultar la serie</h2>
+                <small>Comprueba la conexión y vuelve a intentarlo desde la ficha.</small>
+              }
+            </div>
+            <div class="next-episode-actions">
+              @if (host.nextEpisodeStatus() === 'ready') { <button class="next-episode-primary" type="button" [disabled]="host.nextEpisodeBusy()" (click)="host.playNextEpisode()">{{ host.nextEpisodeBusy() ? 'Preparando…' : 'Ver siguiente episodio' }}</button> }
+              @if (host.nextEpisodeStatus() === 'error' || host.nextEpisodeStatus() === 'unavailable' || host.nextEpisodeStatus() === 'save_failed') { <button class="next-episode-secondary" type="button" [disabled]="host.nextEpisodeBusy()" (click)="host.retryNextEpisode()">{{ host.nextEpisodeBusy() ? 'Reintentando…' : host.nextEpisodeStatus() === 'save_failed' ? 'Reintentar guardado' : 'Volver a buscar' }}</button> }
+              <button class="next-episode-secondary" type="button" [disabled]="host.nextEpisodeBusy()" (click)="host.exit()">Volver a la serie</button>
+              <button class="next-episode-dismiss" type="button" [disabled]="host.nextEpisodeBusy()" (click)="host.dismissNextEpisodeOffer()">Cancelar</button>
+            </div>
+          </section>
+        }
