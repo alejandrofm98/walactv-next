@@ -75,7 +75,7 @@
           </label>
           <label class="filter-field">
             <span>{{ host.section() === 'live' ? 'Grupo' : 'Categoría' }}</span>
-            <select aria-label="Grupo" [disabled]="host.categoriesLoading()" [ngModel]="host.categoryId()" (ngModelChange)="host.chooseCategory($event)">
+            <select [attr.aria-label]="host.section() === 'live' ? 'Grupo' : 'Categoría'" [disabled]="host.categoriesLoading()" [ngModel]="host.categoryId()" (ngModelChange)="host.chooseCategory($event)">
               <option value="">{{ host.categoriesLoading() ? 'Cargando…' : host.section() === 'live' ? 'Todos los grupos' : 'Todas las categorías' }}</option>
               @for (cat of host.categories(); track cat.id) { <option [value]="cat.id">{{ cat.name }}</option> }
             </select>

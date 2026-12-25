@@ -2040,7 +2040,7 @@ export class LibraryComponent implements OnInit {
   metadataEpisodeStill(episode: Episode): string { return this.metadataSeason()?.season?.episodes?.find(item => item.number === episode.episode)?.stillUrl || ''; }
   metadataGenreText(): string { return this.metadata()?.metadata?.genres?.map(genre => genre.name).join(' · ') || ''; }
   metadataCreditText(): string { return this.metadata()?.metadata?.credits?.map(person => person.character ? `${person.name} (${person.character})` : person.name).join(' · ') || ''; }
-  metadataSeasonStatusText(): string { const value = this.metadataSeason(); if (!value || value.status === 'loading') return 'Cargando detalles…'; if (value.status === 'ready' || value.status === 'stale') return ''; return 'Detalles no disponibles.'; }
+  metadataSeasonStatusText(): string { const value = this.metadataSeason(); if (!value || value.status === 'loading') return this.episodes().length ? 'Cargando detalles…' : ''; if (value.status === 'ready' || value.status === 'stale') return ''; return 'Detalles no disponibles.'; }
   private lockDetailScroll(): void {
     if (this.detailScrollStyles || typeof document === 'undefined') return;
     this.detailScrollStyles = { body: document.body.style.overflow, root: document.documentElement.style.overflow };

@@ -566,6 +566,10 @@ export class PlayerComponent implements OnInit, OnDestroy {
       return;
     }
     const kind = rawKind as CatalogKind;
+    if (kind === 'live' || kind === 'movie' || kind === 'series') {
+      this.playbackState.kind.set(kind === 'series' ? 'episode' : kind);
+      if (!this.playbackState.playback()) this.playbackState.title.set('');
+    }
     const legacy = this.route.snapshot.data['legacy'] === true;
     let parsedItem = legacy ? (itemId && /^[0-9]{1,32}$/.test(itemId) ? { id: itemId, slug: '' } : null)
       : this.contentRoutes.parseRef(this.route.snapshot.paramMap.get(kind === 'series' ? 'seriesRef' : 'itemRef'));
@@ -734,6 +738,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
         await this.router.navigateByUrl(canonical, { replaceUrl: true, state });
         if (generation !== this.routeGeneration || this.closing) return;
       }
+      this.playbackState.title.set(this.displayPlaybackTitle(itemTitle, playbackKind));
       const playback = await firstValueFrom(this.api.openPlayback(sourceId, playbackKind, playbackItemId, seriesId));
       if (generation !== this.routeGeneration || this.closing) {
         await this.cleanupPlayback(playback);
