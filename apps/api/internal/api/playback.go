@@ -104,6 +104,7 @@ func (a *API) createPlayback(w http.ResponseWriter, r *http.Request) {
 	}
 	var title, key, ext string
 	var selectedEpisode *Episode
+	var streamCandidateURL string
 	if input.Kind == "episode" {
 		if !numericID(input.SeriesID) {
 			writeError(w, 400, "INVALID_INPUT", "Solicitud de episodio no válida.")
@@ -149,6 +150,7 @@ func (a *API) createPlayback(w http.ResponseWriter, r *http.Request) {
 			for _, item := range data.items[input.Kind+":"+candidate.CategoryID] {
 				if item.ID == input.ItemID && item.Kind == input.Kind {
 					title, key, ext = item.Title, item.ContentKey, item.ContainerExtension
+					streamCandidateURL = item.URL
 					break
 				}
 			}
@@ -158,20 +160,47 @@ func (a *API) createPlayback(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "NOT_FOUND", "No se encontró el elemento del catálogo.")
 		return
 	}
-	if input.Kind == "live" {
+	if input.Kind == "live" && !src.isM3U() {
 		ext = "m3u8"
 	}
 	if !validPlaybackExtension(ext) {
 		writeError(w, 415, "UNSUPPORTED_FORMAT", "El formato de medio del proveedor no es compatible.")
 		return
 	}
-	upstream, err := providerMediaURL(src, input.Kind, input.ItemID, ext)
-	if err != nil {
-		writeError(w, 502, "UPSTREAM_ERROR", "La solicitud al proveedor ha fallado.")
-		return
+	var upstream string
+	if src.isM3U() {
+		if input.Kind == "episode" {
+			if selectedEpisode != nil {
+				upstream = selectedEpisode.URL
+			}
+		} else if a.cfg.DB != nil {
+			var streamErr error
+			upstream, streamErr = a.private.dbCatalogStreamURL(r.Context(), src, input.Kind, input.ItemID)
+			if streamErr != nil {
+				if errors.Is(streamErr, errCatalog) {
+					writeError(w, 404, "NOT_FOUND", "No se encontró el medio del catálogo.")
+				} else {
+					writeError(w, 503, "SOURCE_STORE_UNAVAILABLE", "No se pudo cargar el medio guardado.")
+				}
+				return
+			}
+		} else {
+			upstream = streamCandidateURL
+		}
+		if upstream == "" {
+			writeError(w, 404, "NOT_FOUND", "No se encontró el medio del catálogo.")
+			return
+		}
+	} else {
+		var err error
+		upstream, err = providerMediaURL(src, input.Kind, input.ItemID, ext)
+		if err != nil {
+			writeError(w, 502, "UPSTREAM_ERROR", "La solicitud al proveedor ha fallado.")
+			return
+		}
 	}
 	rootURL, err := url.Parse(upstream)
-	if err != nil || !a.private.allowedHost(rootURL.Hostname()) || !validMediaURL(rootURL) {
+	if err != nil || !a.private.allowedHost(rootURL.Hostname()) || !a.private.validMediaURL(rootURL) {
 		writeError(w, 502, "UPSTREAM_ERROR", "La solicitud al proveedor ha fallado.")
 		return
 	}
@@ -366,7 +395,7 @@ func (a *API) proxyMedia(w http.ResponseWriter, r *http.Request) {
 	a.private.mu.Unlock()
 	defer a.private.endMediaRequest(id, p)
 	u, err := url.Parse(upstream)
-	if err != nil || !validMediaURL(u) {
+	if err != nil || !a.private.validMediaURL(u) {
 		a.setPlaybackDiagnostic(p, diagnosticGeneration, diagnosticDestinationRejected, 0, resourceType)
 		writeError(w, 502, "UPSTREAM_ERROR", "La solicitud al proveedor ha fallado.")
 		return
@@ -647,7 +676,7 @@ func (s *privateState) newMediaClient() *http.Client {
 			attempt.setCause(diagnosticRedirectLimit)
 			return http.ErrUseLastResponse
 		}
-		if !validMediaURL(req.URL) || (req.Method != http.MethodGet && req.Method != http.MethodHead) || req.Response != nil && strings.Contains(req.Response.Header.Get("Location"), "#") {
+		if !s.validMediaURL(req.URL) || (req.Method != http.MethodGet && req.Method != http.MethodHead) || req.Response != nil && strings.Contains(req.Response.Header.Get("Location"), "#") {
 			attempt.setCause(diagnosticDestinationRejected)
 			return http.ErrUseLastResponse
 		}
@@ -705,7 +734,7 @@ func (a *API) opaqueAsset(p *playback, base *url.URL, raw string) (string, error
 		return "", err
 	}
 	resolved := base.ResolveReference(u)
-	if strings.Contains(raw, "#") || !validMediaURL(resolved) {
+	if strings.Contains(raw, "#") || !a.private.validMediaURL(resolved) {
 		return "", mediaPolicyError{cause: diagnosticDestinationRejected}
 	}
 	if resolved.Path == "" {
@@ -803,18 +832,15 @@ func validPlaybackExtension(ext string) bool {
 }
 
 func providerPortAllowed(u *url.URL) bool {
-	port := u.Port()
-	if port == "" {
-		return true
-	}
-	return u.Scheme == "http" && (port == "80" || port == "8000" || port == "8080" || port == "8081" || port == "8880" || port == "8888") || u.Scheme == "https" && (port == "443" || port == "8443")
+	return providerPortAllowedWithExtras(u, nil)
 }
 
 func validMediaURL(u *url.URL) bool {
-	if u == nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.RawFragment != "" || strings.Contains(u.Hostname(), "%") {
-		return false
-	}
-	return providerPortAllowed(u)
+	return validMediaURLWithPorts(u, nil)
+}
+
+func (s *privateState) validMediaURL(u *url.URL) bool {
+	return validMediaURLWithPorts(u, s.cfg.ProviderPorts)
 }
 
 func (a *API) mediaContentType(upstream, header string) string {

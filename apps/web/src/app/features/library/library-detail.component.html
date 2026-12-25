@@ -13,7 +13,7 @@
           }
         </div>
         <div class="detail-heading">
-          <p class="detail-kind">{{ host.detailFor()?.kind === 'series' ? 'Serie' : 'Película' }}</p>
+          <p class="detail-kind">{{ host.detailFor()?.kind === 'series' ? 'Serie' : 'Película' }} @if (host.detailFor(); as detailItem) { @if (host.qualityLabel(detailItem); as quality) { <span class="detail-quality">{{ quality }}</span> } }</p>
           <h2 id="detail-title">{{ host.metadata()?.metadata?.title || host.detailFor()?.title }}</h2>
           @if (host.metadata()?.metadata?.year || host.metadata()?.metadata?.runtime || host.metadata()?.metadata?.rating || host.metadata()?.metadata?.genres?.length) {
             <ul class="detail-meta-chips" aria-label="Información del título">
@@ -23,8 +23,7 @@
               @if (host.metadata()?.metadata?.genres?.length) { <li class="detail-chip-genres">{{ host.metadataGenreText() }}</li> }
             </ul>
           }
-          @if (host.metadataStatusText()) { <p class="detail-source-note">{{ host.metadataStatusText() }}</p> }
-          @if (host.versionsLoading()) { <p class="detail-version-status" role="status">Buscando versiones IPTV…</p> }
+          @if (host.versionsLoading()) { <p class="detail-version-status" role="status">Buscando versiones…</p> }
           @if (host.detailFor(); as activeVersion) {
             <details class="detail-version-group" [open]="host.versionsDisclosureOpen()" (toggle)="host.setVersionsDisclosureOpen($event)" aria-label="Versiones IPTV">
               <summary>Versión IPTV · {{ host.versionAttributesSummary(activeVersion) }}</summary>
@@ -36,9 +35,8 @@
                     </select>
                   </label>
                 }
-                <p class="version-coverage" aria-live="polite">Selección actual: {{ host.versionLabel(activeVersion) }}</p>
-                @if (host.versionPreferenceLabel()) { <p class="version-coverage">Preferencia guardada: {{ host.versionPreferenceLabel() }}</p> }
-                @if (host.versionsPartial() || host.versionsError()) { <p class="detail-version-status" role="status">{{ host.versionsError() || 'Cobertura parcial; puede haber más versiones sin identificar.' }}</p> }
+                <p class="version-coverage" aria-live="polite">Actual: {{ host.versionLabel(activeVersion) }}</p>
+                @if (host.versionsPartial() || host.versionsError()) { <p class="detail-version-status" role="status">{{ host.versionsError() || 'Cobertura parcial.' }}</p> }
                 @if (host.versionsHasMore()) { <button class="versions-more" [disabled]="host.versionsLoading()" (click)="host.loadMoreItemVersions()">{{ host.versionsLoading() ? 'Cargando…' : 'Cargar más versiones' }}</button> }
               </div>
             </details>
@@ -77,7 +75,7 @@
             @if (host.libraryStateError(contentKey); as message) { <p class="library-state-error" role="alert">{{ message }} <button type="button" (click)="host.loadLibraryItemState(contentKey, true)">Reintentar</button></p> }
             @if (host.libraryStateFor(contentKey); as state) {
               <p class="library-state-message" role="status">{{ host.libraryStateLabel(state) }}</p>
-              <p class="library-sync-message" [class.is-pending]="state.syncStatus === 'pending'" [class.is-failed]="state.syncStatus === 'failed'">{{ host.librarySyncDescription(state) }}</p>
+              @if (state.syncStatus === 'pending' || state.syncStatus === 'failed') { <p class="library-sync-message" [class.is-pending]="state.syncStatus === 'pending'" [class.is-failed]="state.syncStatus === 'failed'">{{ host.librarySyncDescription(state) }}</p> }
               @if (state.syncStatus === 'pending') { <button class="library-refresh" type="button" (click)="host.loadLibraryItemState(contentKey, true)">Actualizar estado de Trakt</button> }
               <div class="library-action-buttons">
                 @if (!state.watched) { <button type="button" (click)="host.requestLibraryAction($event, contentKey, host.metadata()?.metadata?.title || host.detailFor()?.title || 'película', 'watched')" [disabled]="host.libraryActionBusy(contentKey)"><svg aria-hidden="true"><use href="/icons.svg#check"/></svg>Marcar visto</button> }
@@ -136,7 +134,7 @@
                           @if (host.libraryStateError(ep.contentKey); as message) { <p class="library-state-error" role="alert">{{ message }} <button type="button" (click)="host.loadLibraryItemState(ep.contentKey, true)">Reintentar</button></p> }
                           @if (host.libraryStateFor(ep.contentKey); as state) {
                             <p class="library-state-message" role="status">{{ host.libraryStateLabel(state) }}</p>
-                            <p class="library-sync-message" [class.is-pending]="state.syncStatus === 'pending'" [class.is-failed]="state.syncStatus === 'failed'">{{ host.librarySyncDescription(state) }}</p>
+                            @if (state.syncStatus === 'pending' || state.syncStatus === 'failed') { <p class="library-sync-message" [class.is-pending]="state.syncStatus === 'pending'" [class.is-failed]="state.syncStatus === 'failed'">{{ host.librarySyncDescription(state) }}</p> }
                             @if (state.syncStatus === 'pending') { <button class="library-refresh" type="button" (click)="host.loadLibraryItemState(ep.contentKey, true)">Actualizar estado de Trakt</button> }
                             <div class="library-action-buttons">
                               @if (!state.watched) { <button type="button" (click)="host.requestLibraryAction($event, ep.contentKey, host.metadataEpisodeTitle(ep), 'watched')" [disabled]="host.libraryActionBusy(ep.contentKey)"><svg aria-hidden="true"><use href="/icons.svg#check"/></svg>Marcar visto</button> }

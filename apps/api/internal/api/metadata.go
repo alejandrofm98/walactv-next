@@ -207,8 +207,11 @@ func (m *metadataService) acquireTMDBRequest(ctx context.Context) (func(), error
 
 var yearTail = regexp.MustCompile(`\s*\(?((?:18|19|20|21)\d{2})\)?\s*$`)
 var languagePrefix = regexp.MustCompile(`(?i)^\s*(?:ES|EN|LAT)\s*-\s*`)
+var metadataProviderPrefix = regexp.MustCompile(`^\s*[A-Z0-9][A-Z0-9+./_-]{0,23}\s+-\s+`)
+var metadataLeadingQuality = regexp.MustCompile(`(?i)^(?:4k|8k|2160p|1080p|720p|480p|fhd|uhd|hd|sd)[\s._-]+`)
+var metadataRegionTail = regexp.MustCompile(`\s*\(([A-Z]{2,3})\)\s*$`)
 var seasonSuffix = regexp.MustCompile(`(?i)(?:\s+|[-_])(?:T|S)\s*0*\d+\s*$`)
-var episodeTagTail = regexp.MustCompile(`(?i)[\s._-]+(?:S|T)\s*0*\d+\s*E\s*0*\d+.*$`)
+var episodeTagTail = regexp.MustCompile(`(?i)[\s._·-]+(?:S|T)\s*0*\d+\s*E\s*0*\d+.*$`)
 var qualityTag = regexp.MustCompile(`(?i)\b(4k|2160p|1080p|720p|480p|hdtv|web[- ]?dl|blu[- ]?ray|brrip|dvdrip|hdrip|x264|x265|hevc|aac|latino|castellano|español|espanol|dual audio|subtitulado)\b`)
 var mediaExtension = regexp.MustCompile(`(?i)\.(mkv|mp4|avi|mov|m4v|wmv|ts|mpeg|mpg)$`)
 var leadingReleaseTag = regexp.MustCompile(`^\s*(?:\[[^\]]{1,40}\]\s*)+`)
@@ -216,20 +219,89 @@ var titleSeparators = regexp.MustCompile(`[._]+`)
 var identityYearToken = regexp.MustCompile(`(?i)(?:18|19|20|21)\d{2}`)
 var imdbPattern = regexp.MustCompile(`^tt[0-9]{7,10}$`)
 
+// stripMetadataLeadingTags removes provider/platform markers such as
+// "ES - ", "4K-FR-HDR - ", "AR-ANM-S - " and leading bracketed tags. The
+// markers describe a concrete catalog version, not the work title.
+func stripMetadataLeadingTags(v string) string {
+	for i := 0; i < 4; i++ {
+		before := v
+		v = leadingReleaseTag.ReplaceAllString(v, " ")
+		if loc := metadataProviderPrefix.FindStringIndex(v); len(loc) == 2 {
+			v = v[loc[1]:]
+		} else if loc := languagePrefix.FindStringIndex(v); len(loc) == 2 {
+			v = v[loc[1]:]
+		}
+		v = strings.TrimSpace(v)
+		if remainder := metadataLeadingQuality.ReplaceAllString(v, ""); remainder != "" && remainder != v {
+			v = strings.TrimSpace(remainder)
+		}
+		if v == before {
+			break
+		}
+	}
+	return v
+}
+
+// metadataRegionCode accepts the uppercase country/region marker providers
+// append after a title or year ("(US)", "(JP)", "(GB)"). Quality markers are
+// not treated as regions.
+func metadataRegionCode(code string) bool {
+	switch code {
+	case "SUB", "CAM", "HDR", "SDR", "DVD", "WEB", "UNC", "REM", "TVS", "ISO", "RAR", "ZIP", "MKV", "MP4", "AVI":
+		return false
+	default:
+		return len(code) >= 2 && len(code) <= 3
+	}
+}
+
+func stripMetadataRegionTail(v string) string {
+	for i := 0; i < 3; i++ {
+		match := metadataRegionTail.FindStringSubmatchIndex(v)
+		if len(match) != 4 || !metadataRegionCode(v[match[2]:match[3]]) {
+			break
+		}
+		trimmed := strings.TrimSpace(v[:match[0]])
+		if trimmed == "" {
+			break
+		}
+		v = trimmed
+	}
+	return v
+}
+
 func normalizeMetadataTitle(v string) string {
-	v = leadingReleaseTag.ReplaceAllString(v, " ")
-	v = languagePrefix.ReplaceAllString(v, " ")
+	v = mediaExtension.ReplaceAllString(v, " ")
+	v = stripMetadataLeadingTags(v)
 	v = episodeTagTail.ReplaceAllString(v, " ")
 	v = seasonSuffix.ReplaceAllString(v, " ")
-	v = mediaExtension.ReplaceAllString(v, " ")
 	v = qualityTag.ReplaceAllString(v, " ")
+	v = stripMetadataRegionTail(v)
 	if match := yearTail.FindStringSubmatchIndex(v); len(match) == 4 && strings.TrimSpace(v[:match[0]]) != "" {
 		if year, err := strconv.Atoi(v[match[2]:match[3]]); err == nil && validMetadataYear(year) {
 			v = v[:match[0]]
 		}
 	}
+	v = stripMetadataRegionTail(v)
 	v = titleSeparators.ReplaceAllString(v, " ")
 	return strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(v))), " ")
+}
+
+func extractMetadataYear(raw string) *int {
+	clean := mediaExtension.ReplaceAllString(raw, " ")
+	clean = stripMetadataLeadingTags(clean)
+	clean = episodeTagTail.ReplaceAllString(clean, " ")
+	clean = seasonSuffix.ReplaceAllString(clean, " ")
+	clean = qualityTag.ReplaceAllString(clean, " ")
+	clean = stripMetadataRegionTail(clean)
+	loc := yearTail.FindStringSubmatchIndex(clean)
+	if len(loc) != 4 || strings.TrimSpace(clean[:loc[0]]) == "" {
+		return nil
+	}
+	year, err := strconv.Atoi(clean[loc[2]:loc[3]])
+	if err != nil || !validMetadataYear(year) {
+		return nil
+	}
+	return &year
 }
 
 func validMetadataYear(year int) bool { return year >= 1888 && year <= time.Now().Year()+2 }
@@ -256,8 +328,8 @@ func providerVODIdentity(row map[string]any, title string) (*int, *int64, *strin
 		}
 	}
 	if yearText == "" {
-		if m := yearTail.FindStringSubmatch(qualityTag.ReplaceAllString(title, " ")); len(m) == 2 {
-			yearText = m[1]
+		if parsed := extractMetadataYear(title); parsed != nil {
+			yearText = strconv.Itoa(*parsed)
 		}
 	}
 	var year *int
@@ -401,6 +473,32 @@ func metadataRecordMatches(record metadataRecord, identity metadataIdentity) boo
 		return false
 	}
 	return identity.year == nil || record.Year == *identity.year
+}
+
+// metadataNormalizationKey identifies the catalog-title normalization result
+// (normalized title plus effective search year). Persisted resolutions keep
+// this value in search_key so a normalization improvement can invalidate old
+// unresolved/ambiguous decisions without retrying valid cached results. Direct
+// provider-ID rows use a separate prefix so their negative decisions cannot
+// poison exact title-query reuse for catalog rows without provider IDs.
+func metadataNormalizationKey(title string, year *int) string {
+	return metadataNormalizationKeyFor(title, year, false)
+}
+
+func metadataNormalizationKeyFor(title string, year *int, directIDs bool) string {
+	clean, searchYear, conflict := prepareIdentitySearch(title, year)
+	if conflict || clean == "" {
+		return ""
+	}
+	key := metadataSearchKey(clean, searchYear)
+	if directIDs {
+		return "v2d:" + strings.TrimPrefix(key, "v2:")
+	}
+	return key
+}
+
+func metadataResolutionKeyMatches(key string) bool {
+	return strings.HasPrefix(key, "v2:") || strings.HasPrefix(key, "v2d:")
 }
 
 func (a *API) getOnDemandSeasonMetadata(w http.ResponseWriter, r *http.Request) {
@@ -570,6 +668,10 @@ func (m *metadataService) loadMetadata(ctx context.Context, v metadataIdentity) 
 	return result
 }
 
+var errProviderIdentityInvalid = errors.New("provider identity invalid")
+var errProviderYearMismatch = errors.New("provider year mismatch")
+var errProviderResponseInvalid = errors.New("provider response invalid")
+
 const externalIdentityCooldown = 5 * time.Minute
 const externalIdentityMaxKeys = 4096
 
@@ -708,10 +810,7 @@ func (m *metadataService) saveExternalIdentity(ctx context.Context, v metadataId
 	if !imdbPattern.MatchString(imdb) {
 		imdb = ""
 	}
-	searchKey := ""
-	if v.tmdbID == nil && v.imdbID == nil {
-		searchKey = metadataSearchKey(v.title, v.year)
-	}
+	searchKey := metadataNormalizationKeyFor(v.title, v.year, v.tmdbID != nil || v.imdbID != nil)
 	tag, err := m.cfg.DB.Exec(ctx, `UPDATE tmdb_item_resolutions SET imdb_id=NULLIF($6,''),canonical_year=$7,search_key=$8,external_ids_checked=true,checked_at=now(),expires_at=now()+interval '365 days' WHERE user_id=$1 AND source_id=$2 AND kind=$3 AND item_id=$4 AND fingerprint=$5 AND canonical_id=$9 AND EXISTS(SELECT 1 FROM sources src WHERE src.id=$2 AND src.user_id=$1) AND EXISTS(SELECT 1 FROM source_catalog_state s JOIN source_catalog_entries e ON e.source_id=s.source_id AND e.generation=s.active_generation WHERE s.source_id=$2 AND s.active_generation>0 AND e.kind=$3 AND e.id=$4 AND e.title=$10 AND e.release_year IS NOT DISTINCT FROM $11 AND e.tmdb_id IS NOT DISTINCT FROM $12 AND e.imdb_id IS NOT DISTINCT FROM $13) AND (COALESCE($14::bytea,''::bytea)=''::bytea OR EXISTS(SELECT 1 FROM sessions sess WHERE sess.user_id=$1 AND sess.token_hash=$14 AND sess.idle_expires_at>now() AND sess.absolute_expires_at>now()))`, v.userID, v.sourceID, v.kind, v.itemID, v.fingerprint, imdb, yearArg, searchKey, id, v.title, v.year, v.tmdbID, v.imdbID, v.sessionHash)
 	if err == nil && tag.RowsAffected() == 1 && m.identityResolved != nil {
 		m.identityResolved(ctx, v)
@@ -903,7 +1002,8 @@ func (m *metadataService) saveResolution(ctx context.Context, v metadataIdentity
 	if status == "resolved" {
 		ttl = 365 * 24 * time.Hour
 	}
-	_, _ = m.cfg.DB.Exec(ctx, `INSERT INTO tmdb_item_resolutions(user_id,source_id,kind,item_id,fingerprint,status,canonical_id,checked_at,expires_at,external_ids_checked) SELECT $1,$2,$3,$4,$5,$6,$7,now(),now()+$8::interval,false WHERE EXISTS (SELECT 1 FROM source_catalog_state s JOIN source_catalog_entries e ON e.source_id=s.source_id AND e.generation=s.active_generation WHERE s.source_id=$2 AND s.active_generation>0 AND e.kind=$3 AND e.id=$4 AND e.title=$9 AND e.release_year IS NOT DISTINCT FROM $10 AND e.tmdb_id IS NOT DISTINCT FROM $11 AND e.imdb_id IS NOT DISTINCT FROM $12) ON CONFLICT(user_id,source_id,kind,item_id) DO UPDATE SET fingerprint=EXCLUDED.fingerprint,status=EXCLUDED.status,canonical_id=EXCLUDED.canonical_id,checked_at=EXCLUDED.checked_at,expires_at=EXCLUDED.expires_at,external_ids_checked=false`, v.userID, v.sourceID, v.kind, v.itemID, v.fingerprint, status, id, fmt.Sprintf("%f seconds", ttl.Seconds()), v.title, v.year, v.tmdbID, v.imdbID)
+	searchKey := metadataNormalizationKeyFor(v.title, v.year, v.tmdbID != nil || v.imdbID != nil)
+	_, _ = m.cfg.DB.Exec(ctx, `INSERT INTO tmdb_item_resolutions(user_id,source_id,kind,item_id,fingerprint,status,canonical_id,checked_at,expires_at,external_ids_checked,search_key) SELECT $1,$2,$3,$4,$5,$6,$7,now(),now()+$8::interval,false,$13 WHERE EXISTS (SELECT 1 FROM source_catalog_state s JOIN source_catalog_entries e ON e.source_id=s.source_id AND e.generation=s.active_generation WHERE s.source_id=$2 AND s.active_generation>0 AND e.kind=$3 AND e.id=$4 AND e.title=$9 AND e.release_year IS NOT DISTINCT FROM $10 AND e.tmdb_id IS NOT DISTINCT FROM $11 AND e.imdb_id IS NOT DISTINCT FROM $12) ON CONFLICT(user_id,source_id,kind,item_id) DO UPDATE SET fingerprint=EXCLUDED.fingerprint,status=EXCLUDED.status,canonical_id=EXCLUDED.canonical_id,checked_at=EXCLUDED.checked_at,expires_at=EXCLUDED.expires_at,external_ids_checked=false,search_key=EXCLUDED.search_key`, v.userID, v.sourceID, v.kind, v.itemID, v.fingerprint, status, id, fmt.Sprintf("%f seconds", ttl.Seconds()), v.title, v.year, v.tmdbID, v.imdbID, searchKey)
 }
 
 func (m *metadataService) currentItem(ctx context.Context, v metadataIdentity) bool {
@@ -1048,7 +1148,7 @@ func (m *metadataService) resolveGuarded(ctx context.Context, v metadataIdentity
 	if m.checkCooldown(ctx) {
 		return 0, "", errors.New("cooldown")
 	}
-	if v.year == nil && v.tmdbID == nil && v.imdbID == nil && normalizeMetadataTitle(v.title) == "" {
+	if v.tmdbID == nil && v.imdbID == nil && normalizeMetadataTitle(v.title) == "" {
 		return 0, "unresolved", nil
 	}
 	var candidates []map[string]any

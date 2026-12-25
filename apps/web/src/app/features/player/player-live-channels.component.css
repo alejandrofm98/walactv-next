@@ -29,9 +29,9 @@
   min-width: 44px;
   min-height: 44px;
   padding: 0;
-  border: 1px solid oklch(85% 0.02 80 / 0.28);
+  border: 1px solid oklch(85% 0.012 264 / 0.28);
   border-radius: 50%;
-  background: oklch(9% 0.01 62 / 0.72);
+  background: oklch(9% 0.006 264 / 0.72);
   color: var(--color-text);
   backdrop-filter: blur(10px);
   cursor: pointer;
@@ -39,9 +39,9 @@
   transition: border-color 0.18s var(--ease-out), color 0.18s var(--ease-out), background-color 0.18s var(--ease-out);
 }
 .live-zap svg { width: 20px; height: 20px; }
-.live-zap:hover:not(:disabled) { border-color: var(--color-accent); background: oklch(12% 0.012 62 / 0.86); color: var(--color-accent); }
+.live-zap:hover:not(:disabled) { border-color: var(--color-accent); background: oklch(12% 0.007 264 / 0.86); color: var(--color-accent); }
 .live-zap:disabled { opacity: 0.4; cursor: not-allowed; }
-.live-tune-nav-error { max-width: 260px; margin: 0; padding: 6px 10px; border: 1px solid color-mix(in oklab, var(--color-live) 42%, var(--color-line)); border-radius: var(--radius-sm); background: oklch(14% 0.012 62 / 0.94); color: var(--color-text); font-size: 0.75rem; line-height: 1.4; text-align: right; pointer-events: none; }
+.live-tune-nav-error { max-width: 260px; margin: 0; padding: 6px 10px; border: 1px solid color-mix(in oklab, var(--color-live) 42%, var(--color-line)); border-radius: var(--radius-sm); background: oklch(14% 0.007 264 / 0.94); color: var(--color-text); font-size: 0.75rem; line-height: 1.4; text-align: right; pointer-events: none; }
 .live-tune-toggle {
   display: inline-flex;
   align-items: center;
@@ -50,9 +50,9 @@
   min-width: 44px;
   min-height: 44px;
   padding: 0 14px;
-  border: 1px solid oklch(85% 0.02 80 / 0.28);
+  border: 1px solid oklch(85% 0.012 264 / 0.28);
   border-radius: var(--radius-pill);
-  background: oklch(9% 0.01 62 / 0.72);
+  background: oklch(9% 0.006 264 / 0.72);
   color: var(--color-text);
   font-size: 0.875rem;
   font-weight: 600;
@@ -62,7 +62,7 @@
   transition: border-color 0.18s var(--ease-out), color 0.18s var(--ease-out), background-color 0.18s var(--ease-out);
 }
 .live-tune-toggle svg { width: 18px; height: 18px; }
-.live-tune-toggle:hover { border-color: var(--color-accent); background: oklch(12% 0.012 62 / 0.86); color: var(--color-accent); }
+.live-tune-toggle:hover { border-color: var(--color-accent); background: oklch(12% 0.007 264 / 0.86); color: var(--color-accent); }
 
 .live-tune-panel {
   position: absolute;
@@ -77,7 +77,7 @@
   padding: 16px;
   border: 1px solid var(--color-line);
   border-radius: 16px;
-  background: oklch(14% 0.012 62 / 0.98);
+  background: oklch(14% 0.007 264 / 0.98);
   color: var(--color-text);
   box-shadow: var(--shadow-surface);
   pointer-events: auto;
@@ -209,3 +209,17 @@
 @media (max-width: 380px) {
   .live-tune-panel { right: 8px; left: 8px; }
 }
+
+/* Capa «Coral editorial»: zapping de canales en directo */
+.live-tune-panel { border: 1px solid var(--color-line-strong); border-radius: 20px; background: color-mix(in srgb, var(--color-surface) 94%, transparent); box-shadow: var(--shadow-stage); backdrop-filter: blur(20px); }
+.live-tune-header h2 { font-family: var(--font-display); font-size: 1.4rem; font-weight: 400; letter-spacing: -0.014em; }
+.live-tune-close { border-radius: 50%; color: var(--color-text-muted); }
+.live-tune-close:hover { background: var(--color-raised); color: var(--color-text); }
+.live-tune-search input { height: 44px; border: 1px solid var(--color-line); border-radius: var(--radius-pill); background: color-mix(in srgb, var(--color-text) 3%, transparent); }
+.live-tune-search input:focus { border-color: var(--color-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 16%, transparent); }
+.live-tune-list li button { border-radius: 12px; }
+.live-tune-list li button[aria-current="true"] { background: var(--color-accent-soft); color: var(--color-accent); }
+.live-tune-list li button[aria-current="true"] small,
+.live-tune-list li button[aria-current="true"] .live-channel-number { color: var(--color-accent); }
+.live-tune-more { border-radius: var(--radius-pill); border-color: var(--color-line); }
+.live-tune-more:hover:not(:disabled) { border-color: var(--color-accent); color: var(--color-accent); }

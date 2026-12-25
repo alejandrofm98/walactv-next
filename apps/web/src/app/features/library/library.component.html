@@ -3,17 +3,21 @@
       <aside class="sidebar">
         <a class="brand" href="/" (click)="openHome($event)"><span class="brand-mark"><img src="/logo.png" alt="" width="36" height="19"></span><span>walac<span>tv</span></span></a>
         <div class="sidebar-rule"></div>
+        <button class="sidebar-search" type="button" [disabled]="!source()" [attr.aria-label]="'Buscar canales, películas y series (' + searchShortcut + ')'" (click)="openGlobalSearch($event.currentTarget)">
+          <svg aria-hidden="true"><use href="/icons.svg#search"/></svg>
+          <span>Buscar</span>
+          <kbd>{{ searchShortcut }}</kbd>
+        </button>
         <nav class="sidebar-nav" aria-label="Navegación principal">
           @for (group of groups(); track group.name) {
-            <p class="nav-label">{{ group.name }}</p>
+            @if (!$first) { <span class="nav-rule" aria-hidden="true"></span> }
             @for (item of group.items; track item.id) {
               <button class="nav-link" [class.active]="section() === item.id" [attr.aria-current]="section() === item.id ? 'page' : null" (click)="selectSection(item.id)"><span class="nav-glyph"><svg aria-hidden="true"><use [attr.href]="'/icons.svg#' + item.glyph"/></svg></span>{{ item.label }} @if(item.id === 'live'){<i class="nav-live"></i>}</button>
             }
           }
         </nav>
         <div class="sidebar-bottom">
-          <div class="source-status" [class.connected]="source()"><span class="status-ring"></span><div><strong>{{ source() ? (source()?.saved ? 'Fuente guardada' : 'Fuente conectada') : 'Sin fuente IPTV' }}</strong><small>{{ source()?.label || 'Conectar lista IPTV' }}</small></div></div>
-          @if (source()) { <button class="source-delete-control" type="button" (click)="openDeleteConfirmation($event)"><svg aria-hidden="true"><use href="/icons.svg#trash"/></svg>Eliminar fuente IPTV</button> }
+          <div class="source-status" [class.connected]="source()"><span class="status-ring"></span><div><strong>{{ source() ? 'Fuente conectada' : 'Sin fuente IPTV' }}</strong><small>{{ source()?.label || 'Conectar lista IPTV' }}</small></div></div>
           <div class="profile-line"><span class="avatar">{{ initials() }}</span><span class="profile-name">{{ auth.user()?.username }}</span><button class="logout" title="Cerrar sesión" aria-label="Cerrar sesión" (click)="logout()"><svg aria-hidden="true"><use href="/icons.svg#logout"/></svg></button></div>
         </div>
       </aside>
@@ -22,12 +26,15 @@
         <header class="topbar">
           <div class="mobile-brand"><span class="brand-mark"><img src="/logo.png" alt="" width="36" height="19"></span><span class="mobile-brand-word">walac<span>tv</span></span></div>
           <div class="breadcrumb">{{ section() === 'home' ? 'WalacTV' : 'Inicio / ' + sectionLabel() }}</div>
-          <div class="topbar-right"><button class="user-pill" aria-label="Cerrar sesión" title="Cerrar sesión" (click)="logout()"><span>{{ initials() }}</span><svg aria-hidden="true"><use href="/icons.svg#logout"/></svg></button></div>
+          <div class="topbar-right">
+            @if (source()) {
+              <button class="topbar-icon" type="button" aria-label="Buscar canales, películas y series" title="Buscar" (click)="openGlobalSearch($event.currentTarget)"><svg aria-hidden="true"><use href="/icons.svg#search"/></svg></button>
+            }
+            <button class="topbar-icon" type="button" [class.is-active]="section() === 'settings'" [attr.aria-current]="section() === 'settings' ? 'page' : null" aria-label="Ajustes" title="Ajustes" (click)="selectSection('settings')"><svg aria-hidden="true"><use href="/icons.svg#settings"/></svg></button>
+            <button class="user-pill" aria-label="Cerrar sesión" title="Cerrar sesión" (click)="logout()"><span>{{ initials() }}</span><svg aria-hidden="true"><use href="/icons.svg#logout"/></svg></button>
+          </div>
         </header>
 
-        <nav class="mobile-nav" aria-label="Secciones">
-          @for (item of sections; track item.id) { <button [class.active]="section() === item.id" [attr.aria-current]="section() === item.id ? 'page' : null" (click)="selectSection(item.id)"><span><svg aria-hidden="true"><use [attr.href]="'/icons.svg#' + item.glyph"/></svg></span>{{ item.label }}</button> }
-        </nav>
         @if (runtimeCompatibilityNotice()) { <div class="runtime-compatibility-notice" role="alert">{{ runtimeCompatibilityNotice() }}</div> }
         @if (route.snapshot.data['screen'] === 'detail' && source() && !detailFor() && error()) {
           <section class="source-recovery source-recovery-error" role="alert">
@@ -44,17 +51,38 @@
           <section class="source-recovery source-recovery-error"><span class="recovery-error-icon" aria-hidden="true"><svg><use href="/icons.svg#alert"/></svg></span><strong>Este enlace no está disponible</strong><small>{{ error() || 'La fuente no coincide con este enlace.' }}</small><a class="lime-button" routerLink="/">Volver a Inicio</a></section>
         } @else if (!source() && section() !== 'favorites' && section() !== 'settings') {
           <section class="welcome-layout">
+            <div class="connect-intro">
+              <p class="connect-eyebrow">Primer paso</p>
+              <h1>Conecta tu <em>proveedor.</em></h1>
+              <p class="connect-lead">Añade tu lista M3U o tu cuenta Xtream. WalacTV la analiza y organiza canales, películas y series por ti.</p>
+              <ol class="connect-steps">
+                <li><span class="step-n">1</span><div><strong>Pega tu lista</strong><p>M3U o Xtream Codes; la URL se guarda cifrada.</p></div></li>
+                <li><span class="step-n">2</span><div><strong>La analizamos</strong><p>Canales, películas, series y versiones en unos minutos.</p></div></li>
+                <li><span class="step-n">3</span><div><strong>Disfruta</strong><p>Tu biblioteca aparece organizada en Inicio.</p></div></li>
+              </ol>
+              <p class="connect-secure"><svg aria-hidden="true"><use href="/icons.svg#shield"/></svg><span>Tu fuente se guarda cifrada en el servidor. Las credenciales solo se descifran en memoria, nunca en la interfaz.</span></p>
+            </div>
             <form class="connect-card" (ngSubmit)="connect()">
-              <p class="eyebrow"><span class="eyebrow-line" aria-hidden="true"></span>Tu lista, en un solo lugar</p>
-              <h1>Conecta tu cuenta IPTV</h1>
-              <p class="connect-copy">Accede a tus canales en directo, películas y series. Solo necesitas las credenciales de tu proveedor.</p>
-              <label for="provider-user">Usuario IPTV</label>
-              <div class="url-field"><input id="provider-user" type="text" autocomplete="username" spellcheck="false" [(ngModel)]="providerUsername" name="providerUsername" required></div>
-              <label for="provider-password">Contraseña IPTV</label>
-              <div class="url-field"><input id="provider-password" type="password" autocomplete="current-password" [(ngModel)]="providerPassword" name="providerPassword" required></div>
-              <div class="privacy-note"><span aria-hidden="true"><svg><use href="/icons.svg#shield"/></svg></span><span>Tus datos se guardan cifrados.</span></div>
+              <div class="source-type-choice" role="group" aria-label="Tipo de fuente">
+                <button type="button" class="source-type-option" [class.active]="providerSourceType === 'm3u'" [attr.aria-pressed]="providerSourceType === 'm3u'" (click)="chooseProviderSourceType('m3u')">Lista M3U</button>
+                <button type="button" class="source-type-option" [class.active]="providerSourceType === 'xtream'" [attr.aria-pressed]="providerSourceType === 'xtream'" (click)="chooseProviderSourceType('xtream')">Xtream Codes</button>
+              </div>
+              @if (providerSourceType === 'm3u') {
+                <label for="provider-playlist">URL de la lista</label>
+                <div class="url-field"><input id="provider-playlist" type="url" inputmode="url" autocomplete="url" spellcheck="false" placeholder="https://proveedor.example/lista.m3u8" [(ngModel)]="providerPlaylistUrl" name="providerPlaylistUrl" required></div>
+                <small class="connect-help">Acepta enlaces http(s) que terminen en .m3u o devuelvan una lista M3U.</small>
+              } @else {
+                <label for="provider-server">Servidor Xtream</label>
+                <div class="url-field"><input id="provider-server" type="url" inputmode="url" autocomplete="url" spellcheck="false" placeholder="https://proveedor.example:8080" [(ngModel)]="providerServerUrl" name="providerServerUrl" required></div>
+                <label for="provider-user">Usuario del proveedor</label>
+                <div class="url-field"><input id="provider-user" type="text" autocomplete="username" spellcheck="false" [(ngModel)]="providerUsername" name="providerUsername" required></div>
+                <label for="provider-password">Contraseña del proveedor</label>
+                <div class="url-field"><input id="provider-password" type="password" autocomplete="current-password" [(ngModel)]="providerPassword" name="providerPassword" required></div>
+              }
+              <div class="privacy-note"><span aria-hidden="true"><svg><use href="/icons.svg#shield"/></svg></span><span>Tus credenciales viajan cifradas y solo se descifran en memoria; nunca se muestran en la interfaz.</span></div>
               @if (error()) { <div class="inline-error" role="alert">{{ error() }}</div> }
-              <button class="lime-button connect-button" [disabled]="busy() || !providerUsername || !providerPassword">{{ busy() ? 'Comprobando cuenta…' : 'Conectar cuenta' }} <svg aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg></button>
+              <button class="lime-button connect-button" [disabled]="!canConnect()">{{ busy() ? 'Comprobando fuente…' : 'Guardar y analizar' }} <svg aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg></button>
+              <p class="connect-legal">Al guardar, WalacTV valida la fuente antes de incorporarla a tu biblioteca.</p>
             </form>
           </section>
         } @else if (section() === 'home') {
@@ -66,9 +94,20 @@
         } @else {
           <wtv-library-catalog [host]="self" />
         }
-        <footer class="data-attribution"><span>Datos de películas y series:</span><a href="https://www.themoviedb.org" target="_blank" rel="noopener noreferrer">TMDB</a><span>· WalacTV no está afiliada a Trakt.</span></footer>
+        <footer class="data-attribution"><span>Datos de películas y series:</span><a href="https://www.themoviedb.org" target="_blank" rel="noopener noreferrer">TMDB</a></footer>
       </main>
+      <nav class="mobile-tabbar" aria-label="Navegación principal">
+        @for (item of mobileSections; track item.id) {
+          <button type="button" [class.active]="section() === item.id" [attr.aria-current]="section() === item.id ? 'page' : null" (click)="selectSection(item.id)">
+            <span class="tabbar-icon"><svg aria-hidden="true"><use [attr.href]="'/icons.svg#' + item.glyph"/></svg></span>
+            <span class="tabbar-label">{{ item.shortLabel || item.label }}</span>
+          </button>
+        }
+      </nav>
       <wtv-library-detail [host]="self" />
+      @if (searchOpen()) { <wtv-library-search [host]="self" /> }
+      @if (categoryBrowserOpen()) { <wtv-library-categories [host]="self" /> }
+      @if (homeLanguagePickerOpen()) { <wtv-library-home-languages [host]="self" /> }
       @if (pendingLibraryAction(); as pending) {
         <div class="modal-backdrop library-confirm-backdrop" (click)="cancelLibraryAction()" (keydown)="handleDetailKeydown($event, 'library')">
           <section #libraryConfirmDialog class="episode-modal library-confirm-modal" role="alertdialog" aria-modal="true" aria-labelledby="library-confirm-title" aria-describedby="library-confirm-description" (click)="$event.stopPropagation()" tabindex="-1">
@@ -82,6 +121,6 @@
           </section>
         </div>
       }
-      @if (confirmDeleteSource()) { <div class="modal-backdrop" (click)="closeDeleteConfirmation()" (keydown)="handleDetailKeydown($event, 'delete')"><section #deleteDialog class="episode-modal confirm-source-modal" role="alertdialog" aria-modal="true" aria-labelledby="delete-source-title" aria-describedby="delete-source-description" (click)="$event.stopPropagation()"><div class="modal-heading"><div><p class="eyebrow">Eliminar fuente</p><h2 id="delete-source-title">¿Eliminar la fuente guardada?</h2></div><button class="cancel-delete-close" aria-label="Cancelar" (click)="closeDeleteConfirmation()"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button></div><p id="delete-source-description">Se borrarán los datos cifrados del proveedor y el catálogo asociado. Para volver a conectarlo, tendrás que introducir de nuevo el usuario y la contraseña.</p>@if(error()){<div class="inline-error" role="alert">{{ error() }}</div>}<div class="confirm-actions"><button #cancelDelete class="outline-button" (click)="closeDeleteConfirmation()">Cancelar</button><button class="delete-button" [disabled]="busy()" (click)="disconnect()">{{ busy() ? 'Eliminando…' : 'Eliminar fuente' }}</button></div></section></div> }
+      @if (confirmDeleteSource()) { <div class="modal-backdrop" (click)="closeDeleteConfirmation()" (keydown)="handleDetailKeydown($event, 'delete')"><section #deleteDialog class="episode-modal confirm-source-modal" role="alertdialog" aria-modal="true" aria-labelledby="delete-source-title" aria-describedby="delete-source-description" (click)="$event.stopPropagation()"><div class="modal-heading"><div><p class="eyebrow">Eliminar fuente</p><h2 id="delete-source-title">¿Eliminar la fuente guardada?</h2></div><button class="cancel-delete-close" aria-label="Cancelar" (click)="closeDeleteConfirmation()"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button></div><p id="delete-source-description">Se borrarán los datos cifrados del proveedor (servidor o URL de lista y credenciales) y el catálogo asociado. Para volver a conectarlo, tendrás que introducirlos de nuevo.</p>@if(error()){<div class="inline-error" role="alert">{{ error() }}</div>}<div class="confirm-actions"><button #cancelDelete class="outline-button" (click)="closeDeleteConfirmation()">Cancelar</button><button class="delete-button" [disabled]="busy()" (click)="disconnect()">{{ busy() ? 'Eliminando…' : 'Eliminar fuente' }}</button></div></section></div> }
       @if (notice()) { <div class="toast" role="status">{{ notice() }}<button aria-label="Cerrar aviso" (click)="notice.set('')"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button></div> }
     </div>

@@ -9,19 +9,19 @@
                 <h2 id="next-episode-heading">Buscando el siguiente episodio</h2>
               } @else if (host.nextEpisodeStatus() === 'finished') {
                 <h2 id="next-episode-heading">Has llegado al final de la serie</h2>
-                <small>No hay otro episodio regular disponible en esta fuente.</small>
+                <small>No hay más episodios en esta fuente.</small>
               } @else if (host.nextEpisodeStatus() === 'ambiguous') {
                 <h2 id="next-episode-heading">No se puede elegir un episodio con seguridad</h2>
-                <small>Vuelve a la ficha para elegir una versión o episodio manualmente.</small>
+                <small>Elige episodio o versión en la ficha.</small>
               } @else if (host.nextEpisodeStatus() === 'unavailable') {
                 <h2 id="next-episode-heading">El siguiente episodio no está disponible</h2>
-                <small>La fuente o su catálogo cambiaron. Puedes volver a la ficha y buscarlo.</small>
+                <small>Vuelve a la ficha para buscarlo.</small>
               } @else if (host.nextEpisodeStatus() === 'save_failed') {
                 <h2 id="next-episode-heading">No se pudo guardar el final del episodio</h2>
-                <small>Reintenta el guardado para continuar; no se abrirá otro episodio hasta confirmarlo.</small>
+                <small>Reintenta guardar para continuar.</small>
               } @else {
                 <h2 id="next-episode-heading">No se pudo consultar la serie</h2>
-                <small>Comprueba la conexión y vuelve a intentarlo desde la ficha.</small>
+                <small>Comprueba la conexión e inténtalo de nuevo.</small>
               }
             </div>
             <div class="next-episode-actions">

@@ -42,7 +42,8 @@ El usuario creará y cargará valores nuevos solo en la configuración privada d
 | `BOOTSTRAP_ADMIN_USERNAME` | Nombre de la cuenta inicial de Next, máximo 120 bytes |
 | `BOOTSTRAP_ADMIN_PASSWORD` | Contraseña inicial nueva de 12 a 72 bytes; recuperarla desde el almacén privado de Dokploy |
 | `IPTV_ALLOWED_HOSTS` | Opcional: vacío permite cualquier dominio proveedor con IP pública; lista separada por comas restringe por host |
-| `IPTV_PROVIDER_URL` | Necesario para conectar cuentas desde la interfaz: origen HTTP(S) del proveedor, sin ruta, parámetros ni credenciales. La web actual no ofrece alta por `playlistUrl`; los clientes existentes pueden seguir usándolo en la API |
+| `IPTV_PROVIDER_URL` | Compatibilidad opcional para clientes de API que no envían `serverUrl`; la web permite conectar servidor Xtream o URL de lista M3U/M3U8 por cuenta. Origen HTTP(S), sin ruta, parámetros ni credenciales |
+| `IPTV_PROVIDER_PORTS` | Opcional: puertos TCP 1024–65535 en CSV para paneles Xtream o listas M3U con puerto personalizado, aplicados a control y medios; vacío conserva la política estándar |
 | `API_REPLICAS` | Mantener `1` |
 | `VOD_TRANSCODING_ENABLED` | Mantener `false` hasta medir recursos del servidor |
 | `TMDB_API_TOKEN` | Opcional; runtime de API únicamente |

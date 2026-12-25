@@ -20,11 +20,15 @@ import (
 )
 
 const (
-	guideMaxResponseBytes = 512 << 10
-	guideMaxEntries       = 32
-	guideCacheLifetime    = 60 * time.Second
-	guideErrorCacheTime   = 10 * time.Second
-	guideQueryTimeout     = 5 * time.Second
+	guideMaxResponseBytes   = 512 << 10
+	guideMaxEntries         = 32
+	guideFallbackMaxEntries = 256
+	guideMaxBatchIds        = 24
+	guideMaxBatchUncached   = 8
+	guideBatchDeadline      = 8 * time.Second
+	guideCacheLifetime      = 60 * time.Second
+	guideErrorCacheTime     = 10 * time.Second
+	guideQueryTimeout       = 5 * time.Second
 )
 
 type guideProgram struct {
@@ -34,9 +38,37 @@ type guideProgram struct {
 }
 
 type liveGuide struct {
-	Status  string        `json:"status"`
-	Current *guideProgram `json:"current,omitempty"`
-	Next    *guideProgram `json:"next,omitempty"`
+	Status   string         `json:"status"`
+	Current  *guideProgram  `json:"current,omitempty"`
+	Next     *guideProgram  `json:"next,omitempty"`
+	Programs []guideProgram `json:"programs,omitempty"`
+}
+
+type liveGuideBatch struct {
+	Guides map[string]liveGuide `json:"guides"`
+}
+
+func parseGuideBatchIDs(raw string) ([]string, bool) {
+	if raw == "" || len(raw) > guideMaxBatchIds*33 {
+		return nil, false
+	}
+	parts := strings.Split(raw, ",")
+	if len(parts) > guideMaxBatchIds {
+		return nil, false
+	}
+	seen := make(map[string]struct{}, len(parts))
+	ids := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if !numericID(part) {
+			return nil, false
+		}
+		if _, exists := seen[part]; exists {
+			continue
+		}
+		seen[part] = struct{}{}
+		ids = append(ids, part)
+	}
+	return ids, len(ids) > 0
 }
 
 type guideCacheEntry struct {
@@ -277,6 +309,10 @@ func (a *API) getLiveGuide(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "NOT_FOUND", "La fuente ya no está disponible.")
 		return
 	}
+	if src.isM3U() {
+		writeJSON(w, http.StatusOK, liveGuide{Status: "unsupported"})
+		return
+	}
 	if cached, ok := a.private.guide.cached(sessionKey, src.ID, channelID, generation, time.Now()); ok {
 		writeJSON(w, http.StatusOK, cached)
 		return
@@ -300,17 +336,10 @@ func (a *API) getLiveGuide(w http.ResponseWriter, r *http.Request) {
 		cancel()
 	}()
 
-	raw, providerErr := a.private.sourceProviderCallLimited(ctx, src, "get_short_epg", url.Values{
-		"stream_id": {channelID},
-		"limit":     {strconv.Itoa(guideMaxEntries)},
-	}, guideMaxResponseBytes)
-	response := liveGuide{Status: "unavailable"}
+	response := a.fetchChannelGuide(ctx, src, channelID)
 	ttl := guideErrorCacheTime
-	if providerErr == nil {
-		response = parseLiveGuide(raw, time.Now())
-		if response.Status != "unavailable" {
-			ttl = guideCacheLifetime
-		}
+	if response.Status != "unavailable" {
+		ttl = guideCacheLifetime
 	}
 	if r.Context().Err() != nil {
 		return
@@ -330,6 +359,121 @@ func (a *API) getLiveGuide(w http.ResponseWriter, r *http.Request) {
 	if !currentSource {
 		writeError(w, http.StatusNotFound, "NOT_FOUND", "El canal ya no está disponible.")
 		return
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+type guideTarget struct {
+	id         string
+	generation int64
+}
+
+// getLiveGuidesBatch resolves the current guide for the channels visible in
+// the live grid. Cached guides are always returned; uncached provider lookups
+// are bounded per request, share the per-user/provider limits of the single
+// guide endpoint and degrade to a partial response instead of failing.
+func (a *API) getLiveGuidesBatch(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	src, ok := a.catalogSource(w, r)
+	if !ok {
+		return
+	}
+	ids, valid := parseGuideBatchIDs(r.URL.Query().Get("ids"))
+	if !valid {
+		writeError(w, http.StatusBadRequest, "INVALID_INPUT", "Lista de canales no válida.")
+		return
+	}
+	lookupCtx, lookupCancel := requestContext(r, guideQueryTimeout)
+	targets := make([]guideTarget, 0, len(ids))
+	for _, id := range ids {
+		generation, found, err := a.activeLiveChannel(lookupCtx, src, id)
+		if err != nil {
+			lookupCancel()
+			writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "No se pudo cargar el canal.")
+			return
+		}
+		if found {
+			targets = append(targets, guideTarget{id: id, generation: generation})
+		}
+	}
+	lookupCancel()
+	if len(targets) == 0 {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", "No se encontraron los canales.")
+		return
+	}
+
+	sess := requestSession(r)
+	sessionKey := hex.EncodeToString(hashToken(sess.Token))
+	a.private.mu.Lock()
+	sourceCurrent := a.private.sources[src.ID] == src && time.Now().Before(src.ExpiresAt)
+	a.private.mu.Unlock()
+	if !sourceCurrent {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", "La fuente ya no está disponible.")
+		return
+	}
+	if src.isM3U() {
+		response := liveGuideBatch{Guides: map[string]liveGuide{}}
+		for _, target := range targets {
+			response.Guides[target.id] = liveGuide{Status: "unsupported"}
+		}
+		writeJSON(w, http.StatusOK, response)
+		return
+	}
+
+	response := liveGuideBatch{Guides: map[string]liveGuide{}}
+	misses := make([]guideTarget, 0, len(targets))
+	now := time.Now()
+	for _, target := range targets {
+		if cached, ok := a.private.guide.cached(sessionKey, src.ID, target.id, target.generation, now); ok {
+			response.Guides[target.id] = cached
+			continue
+		}
+		misses = append(misses, target)
+	}
+	if len(misses) > guideMaxBatchUncached {
+		misses = misses[:guideMaxBatchUncached]
+	}
+	if len(misses) > 0 && a.private.guide.acquireAccount(src.AccountKey) {
+		defer a.private.guide.releaseAccount(src.AccountKey)
+		batchCtx, batchCancel := context.WithTimeout(r.Context(), guideBatchDeadline)
+		requestID := a.private.guide.addActive(sess.User.ID, sessionKey, src.ID, batchCancel)
+		defer func() {
+			a.private.guide.removeActive(requestID)
+			batchCancel()
+		}()
+		for _, target := range misses {
+			if batchCtx.Err() != nil {
+				break
+			}
+			if !a.private.guide.allowUserQuery(sess.User.ID, time.Now()) {
+				break
+			}
+			callCtx, callCancel := context.WithTimeout(batchCtx, guideQueryTimeout)
+			guide := a.fetchChannelGuide(callCtx, src, target.id)
+			callCancel()
+			if r.Context().Err() != nil {
+				return
+			}
+			ttl := guideErrorCacheTime
+			if guide.Status != "unavailable" {
+				ttl = guideCacheLifetime
+			}
+			checkCtx, checkCancel := requestContext(r, time.Second)
+			current := a.liveGuideSourceStillCurrent(checkCtx, src, target.id, target.generation)
+			checkCancel()
+			if !current {
+				continue
+			}
+			a.private.mu.Lock()
+			currentSource := a.private.sources[src.ID] == src && time.Now().Before(src.ExpiresAt)
+			if currentSource {
+				a.private.guide.put(sess.User.ID, sessionKey, src.ID, target.id, target.generation, guide, ttl)
+			}
+			a.private.mu.Unlock()
+			if currentSource {
+				response.Guides[target.id] = guide
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, response)
 }
@@ -381,7 +525,43 @@ func (s *privateState) sourceProviderCallLimited(ctx context.Context, src *sourc
 	return s.providerCallLimited(requestCtx, src.Base, src.Username, src.Password, action, extra, maxBody)
 }
 
+// fetchChannelGuide asks the provider for the short guide first and falls back
+// to the channel's simple data table when the short response has no usable
+// programmes. Some Xtream panels only populate the latter. Both calls share
+// the same bounded context and provider rate limits.
+func (a *API) fetchChannelGuide(ctx context.Context, src *source, channelID string) liveGuide {
+	raw, providerErr := a.private.sourceProviderCallLimited(ctx, src, "get_short_epg", url.Values{
+		"stream_id": {channelID},
+		"limit":     {strconv.Itoa(guideMaxEntries)},
+	}, guideMaxResponseBytes)
+	if providerErr != nil {
+		return liveGuide{Status: "unavailable"}
+	}
+	guide := parseLiveGuide(raw, time.Now())
+	if guide.Status != "empty" && guide.Status != "unsupported" {
+		return guide
+	}
+	if ctx.Err() != nil {
+		return guide
+	}
+	fallbackRaw, fallbackErr := a.private.sourceProviderCallLimited(ctx, src, "get_simple_data_table", url.Values{
+		"stream_id": {channelID},
+	}, guideMaxResponseBytes)
+	if fallbackErr != nil {
+		return guide
+	}
+	fallback := parseLiveGuideLimit(fallbackRaw, time.Now(), guideFallbackMaxEntries)
+	if fallback.Status == "ready" {
+		return fallback
+	}
+	return guide
+}
+
 func parseLiveGuide(raw map[string]any, now time.Time) liveGuide {
+	return parseLiveGuideLimit(raw, now, guideMaxEntries)
+}
+
+func parseLiveGuideLimit(raw map[string]any, now time.Time, maxEntries int) liveGuide {
 	rows, exists := raw["epg_listings"]
 	if !exists {
 		return liveGuide{Status: "unsupported"}
@@ -397,7 +577,7 @@ func parseLiveGuide(raw map[string]any, now time.Time) liveGuide {
 			return liveGuide{Status: "unavailable"}
 		}
 	}
-	if len(list) > guideMaxEntries {
+	if len(list) > maxEntries {
 		return liveGuide{Status: "unavailable"}
 	}
 	programs := make([]guideProgram, 0, len(list))
@@ -450,7 +630,21 @@ func parseLiveGuide(raw map[string]any, now time.Time) liveGuide {
 	if current == nil && next == nil {
 		return liveGuide{Status: "empty"}
 	}
-	return liveGuide{Status: "ready", Current: current, Next: next}
+	if len(programs) > guideMaxEntries {
+		startIndex := 0
+		for index, program := range programs {
+			if program.EndsAt.After(now.Add(-6 * time.Hour)) {
+				startIndex = index
+				break
+			}
+		}
+		endIndex := startIndex + guideMaxEntries
+		if endIndex > len(programs) {
+			endIndex = len(programs)
+		}
+		programs = programs[startIndex:endIndex]
+	}
+	return liveGuide{Status: "ready", Current: current, Next: next, Programs: programs}
 }
 
 func guideTime(primary, fallback any) (time.Time, bool) {

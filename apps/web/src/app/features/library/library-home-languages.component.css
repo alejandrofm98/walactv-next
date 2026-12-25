@@ -1,0 +1,149 @@
+:host { display: contents; }
+
+.hl-backdrop {
+  position: fixed;
+  z-index: 85;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: var(--color-backdrop);
+  backdrop-filter: blur(14px) saturate(1.1);
+}
+
+.hl-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(620px, 100%);
+  max-height: min(84dvh, 720px);
+  overflow: hidden;
+  border: 1px solid oklch(100% 0 0 / 0.11);
+  border-radius: 24px;
+  background: linear-gradient(180deg, oklch(17% 0.012 264 / 0.99), oklch(11.5% 0.008 264));
+  box-shadow: var(--shadow-stage);
+  animation: hl-enter 0.2s var(--ease-out);
+}
+.hl-dialog:focus { outline: none; }
+@keyframes hl-enter { from { opacity: 0; transform: translateY(-10px) scale(0.985); } }
+
+.hl-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 18px 16px 12px 22px; }
+.hl-kicker { margin: 0 0 3px; color: var(--color-accent); font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; }
+.hl-head h2 { margin: 0; color: var(--color-text); font-family: var(--font-display); font-size: clamp(1.2rem, 2.2vw, 1.45rem); font-weight: 650; letter-spacing: -0.03em; line-height: 1.1; }
+.hl-close {
+  display: grid;
+  place-items: center;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  margin: -6px -4px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--color-text-soft);
+  cursor: pointer;
+}
+.hl-close:hover { background: oklch(100% 0 0 / 0.05); color: var(--color-accent); }
+.hl-close svg { width: 18px; height: 18px; }
+
+.hl-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 20px 14px; }
+
+.hl-option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  min-height: 58px;
+  padding: 8px 12px 8px 10px;
+  border: 1px solid oklch(100% 0 0 / 0.07);
+  border-radius: 16px;
+  background: linear-gradient(155deg, oklch(100% 0 0 / 0.045), oklch(100% 0 0 / 0.014));
+  color: var(--color-text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.18s var(--ease-out), background-color 0.18s var(--ease-out);
+}
+.hl-option:hover { border-color: color-mix(in oklab, var(--color-accent) 46%, var(--color-line)); background: oklch(100% 0 0 / 0.06); }
+.hl-option.is-active {
+  border-color: color-mix(in oklab, var(--color-accent) 62%, var(--color-line));
+  background: linear-gradient(155deg, color-mix(in oklab, var(--color-accent) 18%, var(--color-surface)), color-mix(in oklab, var(--color-accent) 6%, var(--color-surface)));
+  box-shadow: inset 0 1px 0 oklch(100% 0 0 / 0.07);
+}
+.hl-default { margin-bottom: 14px; }
+.hl-mark {
+  display: grid;
+  place-items: center;
+  flex: 0 0 38px;
+  width: 38px;
+  height: 38px;
+  border: 1px solid oklch(100% 0 0 / 0.07);
+  border-radius: 11px;
+  background: linear-gradient(150deg, oklch(25% 0.02 264), oklch(15% 0.012 264));
+  color: var(--color-accent);
+  font-family: var(--font-display);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.hl-mark svg { width: 18px; height: 18px; }
+.hl-option.is-active .hl-mark { border-color: color-mix(in oklab, var(--color-accent) 34%, var(--color-line)); background: color-mix(in oklab, var(--color-accent) 16%, var(--color-surface)); }
+.hl-copy { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.hl-copy strong { overflow: hidden; font-size: 0.8125rem; font-weight: 600; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+.hl-copy small { overflow: hidden; color: var(--color-text-muted); font-size: 0.6875rem; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+.hl-check { flex: 0 0 18px; width: 18px; height: 18px; color: var(--color-accent); stroke-width: 2.2; }
+
+.hl-label { margin: 0 2px 8px; color: var(--color-text-muted); font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; }
+.hl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.hl-grid .hl-option { min-height: 54px; }
+
+.hl-state { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 130px; padding: 20px 12px; color: var(--color-text-muted); font-size: 0.8125rem; text-align: center; }
+.hl-state strong { color: var(--color-text-soft); font-weight: 600; }
+.hl-spinner { width: 20px; height: 20px; border: 2px solid oklch(100% 0 0 / 0.14); border-top-color: var(--color-accent); border-radius: 50%; animation: hl-spin 0.8s linear infinite; }
+@keyframes hl-spin { to { transform: rotate(360deg); } }
+.hl-retry { min-height: 38px; padding: 0 13px; border: 1px solid oklch(100% 0 0 / 0.09); border-radius: var(--radius-pill); background: transparent; color: var(--color-accent); font-size: 0.75rem; font-weight: 600; cursor: pointer; }
+.hl-retry:hover { border-color: var(--color-accent); }
+.hl-note { margin: 14px 2px 0; color: var(--color-text-muted); font-size: 0.75rem; line-height: 1.5; }
+
+.hl-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px calc(14px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid oklch(100% 0 0 / 0.065); }
+.hl-cancel, .hl-apply { min-height: 44px; padding: 0 18px; border-radius: var(--radius-control); font-size: 0.8125rem; font-weight: 650; cursor: pointer; }
+.hl-cancel { border: 1px solid oklch(100% 0 0 / 0.09); background: transparent; color: var(--color-text-soft); }
+.hl-cancel:hover { border-color: var(--color-accent); color: var(--color-accent); }
+.hl-apply { border: 0; background: linear-gradient(135deg, var(--color-accent-strong), var(--color-accent)); color: var(--color-accent-ink); }
+.hl-apply:disabled { opacity: 0.55; cursor: wait; }
+
+@media (max-width: 760px) {
+  .hl-backdrop { align-items: end; padding: 0; }
+  .hl-dialog { width: 100%; max-height: min(82dvh, 700px); border-radius: 24px 24px 0 0; border-bottom: 0; animation: hl-sheet-enter 0.24s var(--ease-out); }
+  @keyframes hl-sheet-enter { from { opacity: 0; transform: translateY(26px); } }
+  .hl-head { padding: 16px 12px 10px 16px; }
+  .hl-body { padding: 0 14px 12px; }
+  .hl-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+  .hl-option { min-height: 54px; gap: 9px; padding: 7px 9px 7px 8px; border-radius: 14px; }
+  .hl-mark { flex-basis: 34px; width: 34px; height: 34px; border-radius: 10px; }
+  .hl-copy strong { font-size: 0.78125rem; }
+  .hl-foot { padding: 10px 14px calc(12px + env(safe-area-inset-bottom, 0px)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hl-dialog { animation: none; }
+  .hl-spinner { animation: none; }
+}
+
+/* Capa «Coral editorial»: selector de idioma de portada */
+.hl-backdrop { background: rgba(8, 8, 10, 0.72); backdrop-filter: blur(8px); }
+.hl-dialog { border: 1px solid var(--color-line-strong); border-radius: 20px; background: var(--color-surface); box-shadow: var(--shadow-stage); }
+.hl-head { border-bottom-color: var(--color-line); }
+.hl-kicker { font-family: var(--font-display); font-size: 1rem; font-style: italic; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--color-accent); }
+.hl-head h2 { font-family: var(--font-display); font-weight: 400; letter-spacing: -0.012em; }
+.hl-close { border-color: var(--color-line); border-radius: 50%; color: var(--color-text-muted); }
+.hl-close:hover { border-color: var(--color-line-strong); background: color-mix(in srgb, var(--color-text) 6%, transparent); color: var(--color-text); }
+.hl-option { border-color: var(--color-line); border-radius: 12px; background: color-mix(in srgb, var(--color-text) 2.5%, transparent); }
+.hl-option:hover { border-color: var(--color-line-strong); background: color-mix(in srgb, var(--color-text) 6%, transparent); }
+.hl-option.is-active { border-color: color-mix(in srgb, var(--color-accent) 46%, var(--color-line)); background: var(--color-accent-soft); }
+.hl-mark { border-color: var(--color-line); border-radius: 10px; background: color-mix(in srgb, var(--color-text) 4%, transparent); color: var(--color-text-muted); }
+.hl-option.is-active .hl-mark { border-color: transparent; background: var(--color-accent); color: var(--color-accent-ink); }
+.hl-check { color: var(--color-accent); }
+.hl-foot { border-top-color: var(--color-line); }
+.hl-cancel { border-color: var(--color-line-strong); border-radius: var(--radius-pill); }
+.hl-apply { border-radius: var(--radius-pill); background: var(--color-accent); color: var(--color-accent-ink); font-weight: 650; }

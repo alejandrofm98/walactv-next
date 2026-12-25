@@ -694,7 +694,7 @@ func (a *API) serveVODInput(w http.ResponseWriter, r *http.Request, p *playback,
 		return
 	}
 	u, err := url.Parse(upstream)
-	if err != nil || !validMediaURL(u) {
+	if err != nil || !a.private.validMediaURL(u) {
 		http.Error(w, "Contenido no disponible", 502)
 		return
 	}

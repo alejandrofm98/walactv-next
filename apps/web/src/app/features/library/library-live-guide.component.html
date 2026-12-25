@@ -1,0 +1,77 @@
+<section class="tv-guide" aria-label="Guía de programación">
+  <div class="tv-guide-toolbar">
+    <p class="tv-guide-summary">
+      <svg aria-hidden="true"><use href="/icons.svg#calendar"/></svg>
+      <span>{{ rows().length }} {{ rows().length === 1 ? 'canal' : 'canales' }} · {{ windowLabel() }}</span>
+    </p>
+    @if (canLoadMore()) {
+      <button type="button" class="tv-guide-more" [disabled]="host.liveGuidesLoading()" (click)="host.loadMoreLiveGuides()">
+        @if (host.liveGuidesLoading()) {
+          <span class="tv-guide-spinner" aria-hidden="true"></span>Cargando guía…
+        } @else {
+          <svg aria-hidden="true"><use href="/icons.svg#refresh"/></svg>Cargar más ({{ missingCount() }})
+        }
+      </button>
+    }
+  </div>
+
+  @if (host.liveGuidesLoading() && !rows().length) {
+    <div class="tv-guide-state" role="status">
+      <span class="tv-guide-spinner tv-guide-spinner-large" aria-hidden="true"></span>
+      <strong>Cargando guía…</strong>
+    </div>
+  } @else if (!rows().length) {
+    <div class="tv-guide-state">
+      <span class="tv-guide-state-icon" aria-hidden="true"><svg><use href="/icons.svg#clock"/></svg></span>
+      <strong>Sin programación</strong>
+      <small>{{ host.runtimeSupports('live-guide-batch') ? 'Carga la guía o abre «Ver programación» en un canal.' : 'Abre «Ver programación» en un canal.' }}</small>
+      @if (canLoadMore()) {
+        <button type="button" class="tv-guide-more" [disabled]="host.liveGuidesLoading()" (click)="host.loadMoreLiveGuides()">
+          <svg aria-hidden="true"><use href="/icons.svg#refresh"/></svg>Cargar guía
+        </button>
+      }
+    </div>
+  } @else {
+    <div class="tv-guide-scroller" #scroller tabindex="0" aria-label="Guía de programación por horas. Desplázate horizontalmente.">
+      <div class="tv-guide-inner" [style.--guide-track-width.px]="trackWidth">
+        <div class="tv-guide-head">
+          <div class="tv-guide-corner">Canal</div>
+          <div class="tv-guide-axis">
+            @for (hour of hours(); track hour.time) {
+              <span class="tv-guide-hour" [style.left.px]="hour.left">{{ hour.label }}</span>
+            }
+            @if (nowLeft() !== null) {
+              <span class="tv-guide-now-line" [style.left.px]="nowLeft()" aria-hidden="true"></span>
+              <span class="tv-guide-now-tag" [style.left.px]="nowLeft()">Ahora</span>
+            }
+          </div>
+        </div>
+
+        @for (row of rows(); track row.item.id) {
+          <div class="tv-guide-row">
+            <a class="tv-guide-channel" [routerLink]="host.itemUrl(row.item)" [state]="host.contentNavigationState(row.item.kind + ':' + row.item.id)" [attr.data-content-key]="row.item.kind + ':' + row.item.id" (click)="host.rememberLiveRecent(row.item); host.rememberCatalogContext($event, row.item.kind + ':' + row.item.id)" [attr.aria-label]="'Reproducir ' + host.displayTitle(row.item.title, row.item.kind)" [title]="host.displayTitle(row.item.title, row.item.kind)">
+              <span class="tv-guide-logo">
+                <svg aria-hidden="true"><use href="/icons.svg#live"/></svg>
+                @if (row.item.imageUrl) {
+                  <img [src]="row.item.imageUrl" alt="" loading="lazy" decoding="async" (error)="host.showPosterFallback($event, row.item.fallbackImageUrl)">
+                }
+              </span>
+              <span class="tv-guide-channel-name">{{ host.displayTitle(row.item.title, row.item.kind) }}</span>
+              @if (host.qualityLabel(row.item); as quality) { <span class="tv-guide-quality">{{ quality }}</span> }
+            </a>
+            <div class="tv-guide-track">
+              @for (block of row.blocks; track block.key) {
+                <a class="tv-guide-block" [class.is-current]="block.current" [class.is-past]="block.past" [routerLink]="host.itemUrl(row.item)" [state]="host.contentNavigationState(row.item.kind + ':' + row.item.id)" [attr.data-content-key]="row.item.kind + ':' + row.item.id" (click)="host.rememberLiveRecent(row.item); host.rememberCatalogContext($event, row.item.kind + ':' + row.item.id)" [style.left.px]="block.left" [style.width.px]="block.width" [attr.title]="block.title + ' · ' + block.time" [attr.aria-label]="(block.current ? 'Ahora: ' : '') + block.title + ' (' + block.time + ') en ' + host.displayTitle(row.item.title, row.item.kind) + '. Reproducir'">
+                  <strong>{{ block.title }}</strong>
+                  <small>{{ block.time }}</small>
+                </a>
+              }
+              @if (nowLeft() !== null) { <span class="tv-guide-now-line" [style.left.px]="nowLeft()" aria-hidden="true"></span> }
+            </div>
+          </div>
+        }
+      </div>
+    </div>
+    <div #sentinel class="tv-guide-sentinel" aria-hidden="true"></div>
+  }
+</section>

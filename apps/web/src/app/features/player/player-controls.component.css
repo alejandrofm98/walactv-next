@@ -5,7 +5,7 @@
   z-index: 3;
   inset: 0;
   pointer-events: none;
-  background: linear-gradient(180deg, transparent 0%, transparent 48%, oklch(5% 0.01 62 / 0.72) 72%, oklch(5% 0.01 62 / 0.96) 100%);
+  background: linear-gradient(180deg, transparent 0%, transparent 48%, oklch(5% 0.006 264 / 0.72) 72%, oklch(5% 0.006 264 / 0.96) 100%);
   transition: opacity 0.2s ease, visibility 0.2s ease;
 }
 .vod-controls-dock.controls-hidden {
@@ -30,7 +30,7 @@
   font-variant-numeric: tabular-nums;
   pointer-events: auto;
 }
-.vod-timeline span { min-width: 40px; color: oklch(96% 0.01 80 / 0.92); }
+.vod-timeline span { min-width: 40px; color: oklch(96% 0.006 264 / 0.92); }
 .vod-timeline span:last-child { text-align: right; }
 .vod-timeline input {
   flex: 1;
@@ -110,7 +110,7 @@
   padding: 12px;
   border: 1px solid var(--color-line);
   border-radius: 14px;
-  background: oklch(14% 0.012 62 / 0.98);
+  background: oklch(14% 0.007 264 / 0.98);
   box-shadow: var(--shadow-surface);
   pointer-events: auto;
 }
@@ -203,3 +203,23 @@
 @media (max-width: 360px) {
   .vod-control-bar { right: 4px; left: 4px; }
 }
+
+/* Capa «Coral editorial»: controles VOD */
+.vod-controls-dock { background: linear-gradient(180deg, transparent 0%, transparent 46%, rgba(5, 6, 8, 0.66) 70%, rgba(5, 6, 8, 0.96) 100%); }
+.vod-timeline span { font-family: var(--font-mono); font-size: 0.6875rem; color: rgba(255, 255, 255, 0.78); }
+.vod-timeline input { accent-color: var(--color-accent); }
+.vod-control-bar > button:hover:not(:disabled),
+.track-picker summary:hover,
+.version-picker summary:hover { background: rgba(255, 255, 255, 0.12); color: #fff; }
+.version-options { border: 1px solid var(--color-line-strong); border-radius: 16px; background: var(--color-surface); box-shadow: var(--shadow-stage); }
+.version-options-title { font-family: var(--font-mono); font-size: 0.625rem; letter-spacing: 0.07em; color: var(--color-text-muted); }
+.version-hint, .track-options small { color: var(--color-text-muted); font-size: 0.75rem; }
+.track-picker label { color: var(--color-text-soft); font-size: 0.75rem; font-weight: 600; }
+.track-options select { border: 1px solid var(--color-line); border-radius: 10px; background: color-mix(in srgb, var(--color-text) 4%, transparent); color: var(--color-text); }
+.track-options select:focus-visible { outline: none; border-color: var(--color-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 16%, transparent); }
+.version-options button { border: 1px solid var(--color-line); border-radius: 12px; background: color-mix(in srgb, var(--color-text) 2.5%, transparent); color: var(--color-text-soft); }
+.version-options button:hover:not(:disabled) { border-color: color-mix(in srgb, var(--color-accent) 50%, var(--color-line)); background: var(--color-accent-soft); color: var(--color-accent); }
+.version-option.is-current { border-color: color-mix(in srgb, var(--color-accent) 48%, var(--color-line)); background: var(--color-accent-soft); }
+.version-copy b { font-weight: 600; }
+.version-option.is-current .version-copy b, .version-state { color: var(--color-accent); }
+.version-error-row { border-color: color-mix(in srgb, var(--color-danger) 40%, var(--color-line)); border-radius: 12px; background: color-mix(in srgb, var(--color-danger) 10%, transparent); }

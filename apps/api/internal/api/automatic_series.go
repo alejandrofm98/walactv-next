@@ -76,13 +76,24 @@ func (a *API) processAutomaticSeries(ctx context.Context, c automaticSeriesClaim
 				err = errSourceRemoved
 			}
 			if err == nil {
-				var payload map[string]any
-				payload, err = a.private.sourceProviderCall(workCtx, src, "get_series_info", url.Values{"series_id": {c.seriesID}})
-				if err == nil && !validAutomaticEpisodesPayload(payload) {
-					err = errCatalogMalformed
+				var episodes []Episode
+				if src.isM3U() {
+					data, loadErr := a.private.m3uEpisodes(workCtx, src, c.seriesID)
+					err = loadErr
+					if err == nil {
+						episodes = data.episodes[c.seriesID]
+					}
+				} else {
+					var payload map[string]any
+					payload, err = a.private.sourceProviderCall(workCtx, src, "get_series_info", url.Values{"series_id": {c.seriesID}})
+					if err == nil && !validAutomaticEpisodesPayload(payload) {
+						err = errCatalogMalformed
+					}
+					if err == nil {
+						episodes = parseEpisodes(payload, src.AccountKey, a.cfg.IdentityKey)
+					}
 				}
 				if err == nil {
-					episodes := parseEpisodes(payload, src.AccountKey, a.cfg.IdentityKey)
 					if len(episodes) == 0 {
 						err = errCatalog
 					} else {

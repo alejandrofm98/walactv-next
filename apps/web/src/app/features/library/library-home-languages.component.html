@@ -1,0 +1,49 @@
+<div class="hl-backdrop" (click)="close()">
+  <section #dialog class="hl-dialog" role="dialog" aria-modal="true" aria-labelledby="home-language-title" (click)="$event.stopPropagation()" (keydown)="onDialogKeydown($event)" tabindex="-1">
+    <header class="hl-head">
+      <div>
+        <p class="hl-kicker">Portada</p>
+        <h2 id="home-language-title">Idioma de películas y series</h2>
+      </div>
+      <button type="button" class="hl-close" aria-label="Cerrar selector de idioma" (click)="close()"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button>
+    </header>
+
+    <div class="hl-body">
+      <button type="button" class="hl-option hl-default" [class.is-active]="draft().length === 0" [attr.aria-pressed]="draft().length === 0" (click)="useAccountDefault()">
+        <span class="hl-mark" aria-hidden="true"><svg><use href="/icons.svg#settings"/></svg></span>
+        <span class="hl-copy"><strong>Usar idioma de Ajustes</strong><small>{{ host.homeAccountLanguageLabel() }}</small></span>
+        @if (draft().length === 0) { <svg class="hl-check" aria-hidden="true"><use href="/icons.svg#check"/></svg> }
+      </button>
+
+      <p class="hl-label">O elige uno o varios idiomas</p>
+
+      @if (host.homeLanguagesLoading()) {
+        <div class="hl-state" role="status"><span class="hl-spinner" aria-hidden="true"></span>Cargando idiomas…</div>
+      } @else if (host.homeLanguagesError()) {
+        <div class="hl-state">
+          <strong>{{ host.homeLanguagesError() }}</strong>
+          <button type="button" class="hl-retry" (click)="retry()">Reintentar</button>
+        </div>
+      } @else if (!host.homeLanguages().length) {
+        <div class="hl-state"><strong>Sin idiomas disponibles</strong></div>
+      } @else {
+        <div class="hl-grid" role="group" aria-label="Idiomas disponibles">
+          @for (language of host.homeLanguages(); track language.id) {
+            <button type="button" class="hl-option" [class.is-active]="isSelected(language.id)" [attr.aria-pressed]="isSelected(language.id)" (click)="toggle(language.id)">
+              <span class="hl-mark" aria-hidden="true">{{ language.id.slice(0, 2).toUpperCase() }}</span>
+              <span class="hl-copy"><strong [title]="language.name">{{ language.name }}</strong></span>
+              @if (isSelected(language.id)) { <svg class="hl-check" aria-hidden="true"><use href="/icons.svg#check"/></svg> }
+            </button>
+          }
+        </div>
+      }
+
+      <p class="hl-note">Solo se mostrarán las filas y categorías con contenido en los idiomas elegidos.</p>
+    </div>
+
+    <footer class="hl-foot">
+      <button type="button" class="hl-cancel" (click)="close()">Cancelar</button>
+      <button type="button" class="hl-apply" [disabled]="host.homeLanguagesLoading()" (click)="apply()">Aplicar</button>
+    </footer>
+  </section>
+</div>

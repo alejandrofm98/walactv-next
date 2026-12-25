@@ -30,8 +30,13 @@ func (a *API) updateSourceCredentials(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "NOT_FOUND", "No se encontró la fuente.")
 		return
 	}
+	if src.isM3U() {
+		writeError(w, http.StatusBadRequest, "INVALID_INPUT", "La fuente M3U se sustituye eliminándola y conectando otra lista.")
+		return
+	}
 	var input struct {
 		PlaylistURL string `json:"playlistUrl"`
+		ServerURL   string `json:"serverUrl"`
 		Username    string `json:"username"`
 		Password    string `json:"password"`
 	}
@@ -39,18 +44,29 @@ func (a *API) updateSourceCredentials(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "INVALID_INPUT", "Datos de credenciales no válidos.")
 		return
 	}
-	if input.Username != "" || input.Password != "" {
-		if input.PlaylistURL != "" || input.Username == "" || input.Password == "" || len(input.Username) > 256 || len(input.Password) > 512 {
+	if input.ServerURL != "" || input.Username != "" || input.Password != "" {
+		if input.PlaylistURL != "" || input.Username == "" || input.Password == "" || len(input.Username) > 256 || len(input.Password) > 512 || len(input.ServerURL) > 2048 {
 			writeError(w, http.StatusBadRequest, "INVALID_INPUT", "Datos de credenciales no válidos.")
 			return
 		}
-		input.PlaylistURL, err = configuredProviderPlaylist(a.cfg.ProviderURL, input.Username, input.Password)
-		if err != nil {
-			writeError(w, http.StatusServiceUnavailable, "PROVIDER_NOT_CONFIGURED", "El proveedor IPTV no está configurado.")
+		if strings.TrimSpace(input.ServerURL) != "" {
+			input.PlaylistURL, err = configuredProviderPlaylistWithPorts(input.ServerURL, input.Username, input.Password, a.cfg.ProviderPorts)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "INVALID_SOURCE", "El servidor indicado no es válido.")
+				return
+			}
+		} else if input.ServerURL != "" {
+			writeError(w, http.StatusBadRequest, "INVALID_INPUT", "Datos de credenciales no válidos.")
 			return
+		} else {
+			input.PlaylistURL, err = configuredProviderPlaylistWithPorts(a.cfg.ProviderURL, input.Username, input.Password, a.cfg.ProviderPorts)
+			if err != nil {
+				writeError(w, http.StatusServiceUnavailable, "PROVIDER_NOT_CONFIGURED", "El proveedor IPTV no está configurado.")
+				return
+			}
 		}
 	}
-	base, username, password, host, err := parsePlaylistURL(input.PlaylistURL)
+	base, username, password, host, err := parsePlaylistURLWithPorts(input.PlaylistURL, a.cfg.ProviderPorts)
 	if err != nil || !a.private.allowedHost(host) {
 		writeError(w, http.StatusBadRequest, "INVALID_SOURCE", "La fuente indicada no está permitida.")
 		return

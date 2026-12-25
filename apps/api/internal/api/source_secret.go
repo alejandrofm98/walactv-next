@@ -10,6 +10,7 @@ import (
 )
 
 type sourceSecret struct {
+	Kind        string `json:"kind,omitempty"`
 	OriginalURL string `json:"originalUrl"`
 	Base        string `json:"base"`
 	Username    string `json:"username"`
@@ -57,7 +58,14 @@ func decryptSourceSecret(key []byte, userID, sourceID string, ciphertext []byte)
 		return sourceSecret{}, errors.New("source credentials cannot be decrypted")
 	}
 	var secret sourceSecret
-	if err := json.Unmarshal(plain, &secret); err != nil || secret.OriginalURL == "" || secret.Base == "" || secret.Username == "" || secret.Password == "" {
+	if err := json.Unmarshal(plain, &secret); err != nil || secret.OriginalURL == "" || secret.Base == "" {
+		return sourceSecret{}, errors.New("source credentials cannot be decrypted")
+	}
+	kind := normalizeSourceKind(secret.Kind)
+	if kind == "" {
+		return sourceSecret{}, errors.New("source credentials cannot be decrypted")
+	}
+	if kind == sourceKindXtream && (secret.Username == "" || secret.Password == "") {
 		return sourceSecret{}, errors.New("source credentials cannot be decrypted")
 	}
 	return secret, nil

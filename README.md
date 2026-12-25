@@ -10,7 +10,7 @@ Requisitos: Docker Engine con Compose v2 y OpenSSL.
 ./scripts/setup-local.sh
 ```
 
-El script crea `.env` con permisos privados, genera los secretos locales y conserva cualquier `.env` que ya exista. Abre el archivo localmente para consultar la contraseña del usuario inicial `admin`. Antes de conectar la cuenta desde la interfaz, configura en `.env` la variable privada `IPTV_PROVIDER_URL` con el origen HTTP(S) de tu proveedor (sin ruta, parámetros ni credenciales). `IPTV_ALLOWED_HOSTS` es opcional: vacío permite proveedores Xtream con direcciones públicas; una lista separada por comas restringe los hosts. No compartas ni pegues el contenido completo del archivo.
+El script crea `.env` con permisos privados, genera los secretos locales y conserva cualquier `.env` que ya exista. Abre el archivo localmente para consultar la contraseña del usuario inicial `admin`. En la interfaz elige **Xtream** e introduce servidor, usuario y contraseña, o **Lista M3U/M3U8** e introduce la URL de la lista de tu proveedor. `IPTV_PROVIDER_URL` queda como compatibilidad opcional para clientes de API. Si el proveedor o la lista usa un puerto distinto de 80/443, añade ese puerto a `IPTV_PROVIDER_PORTS` en `.env` (lista CSV, por ejemplo `8080`). `IPTV_ALLOWED_HOSTS` es opcional: vacío permite proveedores públicos; una lista separada por comas restringe los hosts. No compartas ni pegues el contenido completo del archivo.
 
 ```sh
 docker compose -f compose.yml -f compose.local.yml up --build -d
@@ -33,11 +33,11 @@ Para Dokploy usa `compose.dokploy.yml`, que conecta la aplicación a la red exte
 
 ## Arquitectura y límites de esta versión
 
-- `apps/api`: API Go, sesiones y biblioteca en PostgreSQL, catálogo Xtream y proxy de vídeo autenticado.
+- `apps/api`: API Go, sesiones y biblioteca en PostgreSQL, catálogos Xtream y M3U/M3U8 y proxy de vídeo autenticado.
 - `apps/web`: Angular standalone con rutas independientes y HLS descargado al reproducir.
-- La lista privada debe pertenecer a un proveedor compatible con Xtream (`get.php`). Una M3U arbitraria sin API Xtream no está implementada.
-- La fuente privada se guarda cifrada en PostgreSQL y se recupera automáticamente al iniciar sesión o reiniciar. Cerrar sesión conserva la fuente; «Eliminar fuente guardada» la borra junto con su catálogo. Favoritos y progreso se conservan.
-- `IPTV_ALLOWED_HOSTS` puede quedar vacío para permitir cualquier proveedor Xtream con direcciones públicas; una lista separada por comas restringe los hosts de alta y control. Alta y control admiten HTTP:80 y HTTPS:443. Durante una reproducción autorizada, el proxy sigue redirecciones y referencias HLS hacia destinos públicos sin inscribir cada servidor; valida cada conexión y bloquea redes privadas y puertos no permitidos. El proveedor puede dirigir medios a cualquier destino público permitido por estas reglas.
+- El formulario web permite conectar una cuenta Xtream (`get.php` y `player_api.php`) o una lista M3U/M3U8 con cabecera `#EXTM3U` y entradas `#EXTINF`. En M3U la clasificación de directo, películas y series es best-effort por grupo, extensión y patrones de temporada/episodio; una lista M3U sin patrón de episodio no inventa series ni ofrece EPG XMLTV.
+- La fuente privada (servidor Xtream o URL M3U/M3U8, credenciales y URLs de medios) se guarda cifrada en PostgreSQL y se recupera automáticamente al iniciar sesión o reiniciar. Cerrar sesión conserva la fuente; «Eliminar fuente guardada» la borra junto con su catálogo. Favoritos y progreso se conservan. La migración aditiva `020` añade el almacenamiento de URLs M3U cifradas y episodios de serie.
+- `IPTV_ALLOWED_HOSTS` puede quedar vacío para permitir cualquier proveedor Xtream con direcciones públicas; una lista separada por comas restringe los hosts de alta y control. Alta y control admiten HTTP:80 y HTTPS:443 por defecto; `IPTV_PROVIDER_PORTS` puede habilitar puertos TCP adicionales 1024–65535 (CSV) para paneles Xtream personalizados en control y medios. Durante una reproducción autorizada, el proxy sigue redirecciones y referencias HLS hacia destinos públicos sin inscribir cada servidor; valida cada conexión y bloquea redes privadas y puertos no permitidos. El proveedor puede dirigir medios a cualquier destino público permitido por estas reglas.
 - HLS, MP4 y MKV se entregan en su formato original. La compatibilidad depende también del códec y del navegador. La imagen de la API incluye FFmpeg para la conversión VOD opcional (hasta 720p y extracción de subtítulos de texto), desactivada por defecto con `VOD_TRANSCODING_ENABLED=false`.
 - Ace Stream abre la aplicación instalada en Windows/Linux o Android desde una pulsación. El navegador puede pedir confirmación; iPhone/iPad no ejecutan ese motor local.
 - Una réplica de API: los leases y streams activos siguen en memoria. Redis/coordinación compartida serían necesarios antes de escalarlos. No se incluye Torrentio ni migración de usuarios anteriores.

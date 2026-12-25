@@ -79,6 +79,26 @@
   overflow-wrap: anywhere;
 }
 .live-title-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; margin-top: 4px; }
+.media-tech { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 6px; }
+.media-tech-label { color: var(--color-text-muted); font-size: 0.625rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+.media-tech-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 0 7px;
+  border: 1px solid oklch(100% 0 0 / 0.14);
+  border-radius: 6px;
+  background: oklch(8% 0.006 264 / 0.62);
+  color: var(--color-text-soft);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  backdrop-filter: blur(8px);
+}
+.media-tech > .media-tech-chip:first-child,
+.media-tech-label + .media-tech-chip { border-color: color-mix(in oklab, var(--color-accent) 38%, var(--color-line)); color: var(--color-accent); }
 .live-state { display: block; margin-top: 0; color: var(--color-text-muted); font-size: 0.8125rem; }
 .live-channel-position { color: var(--color-text-soft); font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
 .live-badge {
@@ -132,8 +152,8 @@
   text-align: center;
   color: var(--color-text);
 }
-.video-message { background: oklch(7% 0.01 62 / 0.72); }
-.loading-message { background: oklch(7% 0.01 62 / 0.55); }
+.video-message { background: oklch(7% 0.006 264 / 0.72); }
+.loading-message { background: oklch(7% 0.006 264 / 0.55); }
 .video-message b,
 .tap-to-play b { margin-top: 12px; font-size: 0.9375rem; font-weight: 600; }
 .video-message small { margin-top: 7px; max-width: 48ch; color: var(--color-text-soft); font-size: 0.875rem; line-height: 1.5; }
@@ -142,7 +162,7 @@
 .tap-to-play {
   z-index: 5;
   border: 0;
-  background: oklch(6% 0.01 62 / 0.58);
+  background: oklch(6% 0.006 264 / 0.58);
   font: inherit;
   cursor: pointer;
 }
@@ -225,7 +245,7 @@
   gap: 6px;
   min-height: 60px;
   padding: 8px 12px max(8px, env(safe-area-inset-bottom));
-  background: linear-gradient(0deg, oklch(5% 0.01 62 / 0.92), transparent);
+  background: linear-gradient(0deg, oklch(5% 0.006 264 / 0.92), transparent);
   pointer-events: none;
   transition: opacity 0.2s ease, visibility 0.2s ease;
 }
@@ -295,7 +315,7 @@
   min-height: 60px;
   margin: 0;
   padding: 10px 14px;
-  background: linear-gradient(180deg, oklch(5% 0.01 62 / 0.84), transparent);
+  background: linear-gradient(180deg, oklch(5% 0.006 264 / 0.84), transparent);
   pointer-events: none;
   transition: opacity 0.2s ease, visibility 0.2s ease;
 }
@@ -304,16 +324,18 @@
   order: -1;
   pointer-events: auto;
   border: 1px solid oklch(100% 0 0 / 0.16);
-  background: oklch(10% 0.01 62 / 0.58);
+  background: oklch(10% 0.006 264 / 0.58);
   color: var(--color-text);
   font-size: 0.875rem;
   font-weight: 550;
   backdrop-filter: blur(8px);
 }
-.vod-player-page .vod-heading-back:hover { border-color: var(--color-accent); background: oklch(12% 0.012 62 / 0.82); color: var(--color-accent); }
-.vod-player-page .player-title-copy { display: flex; align-items: center; flex: 1 1 auto; min-width: 0; }
+.vod-player-page .vod-heading-back:hover { border-color: var(--color-accent); background: oklch(12% 0.007 264 / 0.82); color: var(--color-accent); }
+.vod-player-page .player-title-copy { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; flex: 1 1 auto; min-width: 0; }
+.vod-player-page .video-shell .vod-overlay-title .media-tech { margin-top: 1px; }
+.vod-player-page .vod-overlay-title .media-tech-chip { min-height: 20px; border-color: oklch(100% 0 0 / 0.18); background: oklch(6% 0.005 264 / 0.66); }
 .vod-player-page .vod-overlay-title h1 {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
   max-width: 100%;
   margin: 0;
@@ -442,4 +464,82 @@
 @media (prefers-reduced-motion: reduce) {
   .tap-to-play:hover span { transform: none; }
   .tap-to-play span { transition: none; }
+}
+
+/* Capa «Coral editorial»: reproductores */
+.player-page {
+  background:
+    radial-gradient(ellipse 75% 45% at 50% 0%, rgba(255, 111, 125, 0.05), transparent 62%),
+    var(--color-canvas);
+}
+.player-page > header {
+  border-bottom-color: var(--color-line);
+  background: color-mix(in srgb, var(--color-surface) 52%, var(--color-canvas));
+}
+.brand { font-family: var(--font-sans); font-size: 1.3125rem; font-weight: 700; letter-spacing: -0.035em; }
+.brand > span:last-child span { color: var(--color-accent); font-weight: 650; }
+.player-content { width: min(1260px, calc(100% - 48px)); }
+.live-player-page .player-content { width: min(1400px, calc(100% - 48px)); padding-top: 18px; }
+.back-link { color: var(--color-text-soft); font-size: 0.8125rem; font-weight: 550; }
+.back-link:hover { background: color-mix(in srgb, var(--color-text) 6%, transparent); color: var(--color-text); }
+.live-player-page .player-title { margin: 10px 0 16px; align-items: flex-end; }
+.live-player-page .player-title h1 {
+  font-family: var(--font-display);
+  font-size: clamp(1.8rem, 3vw, 2.35rem);
+  font-weight: 400;
+  line-height: 1.04;
+  letter-spacing: -0.016em;
+}
+.live-title-meta { color: var(--color-text-muted); font-size: 0.75rem; }
+.live-channel-position { color: var(--color-text-muted); font-family: var(--font-mono); font-size: 0.6875rem; }
+.live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 11px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--color-surface) 72%, transparent);
+  color: var(--color-text);
+  font-size: 0.7188rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.live-badge i { width: 6px; height: 6px; background: var(--color-live); }
+.media-tech-label { font-family: var(--font-mono); font-size: 0.5625rem; letter-spacing: 0.07em; }
+.media-tech-chip { border-color: var(--color-line); border-radius: var(--radius-pill); background: color-mix(in srgb, var(--color-text) 4%, transparent); color: var(--color-text-soft); font-family: var(--font-mono); font-size: 0.5938rem; }
+.live-player-page .video-shell { border-color: var(--color-line); border-radius: 18px; background: #050608; box-shadow: 0 30px 70px -32px rgba(0, 0, 0, 0.9); }
+.video-message { background: rgba(8, 8, 10, 0.72); }
+.loading-message { background: rgba(8, 8, 10, 0.56); }
+.tap-to-play { background: rgba(8, 8, 10, 0.56); }
+.tap-to-play span { background: var(--color-accent); color: var(--color-accent-ink); box-shadow: 0 20px 44px -16px rgba(0, 0, 0, 0.65); }
+.tap-to-play:hover span { background: var(--color-accent-strong); }
+.tap-to-play svg { fill: currentColor; stroke: none; margin-left: 3px; }
+.live-video-controls { background: linear-gradient(0deg, rgba(5, 6, 8, 0.92), transparent); padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+.live-video-controls > button:hover { background: rgba(255, 255, 255, 0.12); color: #fff; }
+.live-video-controls input { accent-color: var(--color-accent); }
+.vod-player-page { background: #070709; }
+.vod-player-page .video-shell { border-color: rgba(255, 255, 255, 0.1); border-radius: 16px; background: #000; }
+.vod-player-page .vod-overlay-title { background: linear-gradient(180deg, rgba(5, 6, 8, 0.82), transparent); padding: 10px 14px; }
+.vod-player-page .vod-heading-back { border-color: rgba(255, 255, 255, 0.18); background: rgba(8, 8, 10, 0.48); border-radius: 50%; min-height: 44px; padding: 0 14px 0 10px; font-size: 0.8125rem; font-weight: 550; }
+.vod-player-page .vod-heading-back:hover { border-color: rgba(255, 255, 255, 0.32); background: rgba(20, 20, 24, 0.72); color: #fff; }
+.vod-player-page .vod-overlay-title h1 {
+  font-family: var(--font-display);
+  font-size: clamp(1.35rem, 2.4vw, 1.9rem);
+  font-weight: 400;
+  line-height: 1.04;
+  letter-spacing: -0.012em;
+}
+.vod-player-page .vod-overlay-title .media-tech-chip { border-color: rgba(255, 255, 255, 0.16); background: rgba(8, 8, 10, 0.5); color: rgba(255, 255, 255, 0.84); }
+.transcode-note, .progress-sync-warning, .heartbeat-warning { color: var(--color-text-muted); font-size: 0.7813rem; }
+.failure-message { background: rgba(8, 8, 10, 0.86); }
+.failure-message b { font-family: var(--font-display); font-weight: 400; font-size: 1.6rem; letter-spacing: -0.012em; }
+.failure-message button { border-radius: var(--radius-pill); background: var(--color-accent); color: var(--color-accent-ink); font-weight: 650; }
+.failure-message .secondary-action { border-radius: var(--radius-pill); border-color: rgba(255, 255, 255, 0.2); background: rgba(8, 8, 10, 0.5); color: #fff; }
+@media (max-width: 760px) {
+  .live-player-page .player-content, .player-content { width: calc(100% - 24px); }
+  .live-player-page .player-title h1 { font-size: 1.75rem; }
+  .live-player-page .video-shell { border-radius: 14px; }
+  .vod-player-page .vod-overlay-title h1 { font-size: 1.3rem; }
+  .vod-player-page .vod-heading-back { padding: 0 11px 0 8px; }
 }

@@ -38,9 +38,17 @@ type vodTrack struct {
 	streamIndex int
 }
 
+type vodVideoInfo struct {
+	Codec     string  `json:"codec,omitempty"`
+	Width     int     `json:"width,omitempty"`
+	Height    int     `json:"height,omitempty"`
+	FrameRate float64 `json:"frameRate,omitempty"`
+}
+
 type vodTrackInventory struct {
 	revision     string
 	tracks       []vodTrack
+	video        *vodVideoInfo
 	asset        string
 	assetVersion string
 	partial      bool
@@ -48,10 +56,11 @@ type vodTrackInventory struct {
 }
 
 type vodTracksResponse struct {
-	Status   string     `json:"status"`
-	Revision string     `json:"revision,omitempty"`
-	Tracks   []vodTrack `json:"tracks"`
-	Reason   string     `json:"reason,omitempty"`
+	Status   string        `json:"status"`
+	Revision string        `json:"revision,omitempty"`
+	Tracks   []vodTrack    `json:"tracks"`
+	Video    *vodVideoInfo `json:"video,omitempty"`
+	Reason   string        `json:"reason,omitempty"`
 }
 
 func (a *API) inspectVODTracks(w http.ResponseWriter, r *http.Request) {
@@ -127,7 +136,7 @@ func (a *API) inspectVODTracks(w http.ResponseWriter, r *http.Request) {
 	a.private.mu.Lock()
 	stillCurrent := a.private.playbacks[id] == p && !p.Closing && p.VOD == marker
 	if stillCurrent && probeErr == nil {
-		p.Tracks = &vodTrackInventory{revision: output.revision, tracks: output.tracks, asset: p.RootAsset, assetVersion: output.assetVersion, partial: output.partial, duration: output.duration}
+		p.Tracks = &vodTrackInventory{revision: output.revision, tracks: output.tracks, video: output.video, asset: p.RootAsset, assetVersion: output.assetVersion, partial: output.partial, duration: output.duration}
 		p.RootValidator = output.assetVersion
 		if output.duration > 0 {
 			p.MediaDuration = output.duration
@@ -161,15 +170,19 @@ func tracksView(inventory *vodTrackInventory) vodTracksResponse {
 	if inventory.partial {
 		status = "partial"
 	}
-	return vodTracksResponse{Status: status, Revision: inventory.revision, Tracks: tracks}
+	return vodTracksResponse{Status: status, Revision: inventory.revision, Tracks: tracks, Video: inventory.video}
 }
 
 type ffprobeResult struct {
 	Streams []struct {
-		Index     int               `json:"index"`
-		CodecType string            `json:"codec_type"`
-		CodecName string            `json:"codec_name"`
-		Tags      map[string]string `json:"tags"`
+		Index        int               `json:"index"`
+		CodecType    string            `json:"codec_type"`
+		CodecName    string            `json:"codec_name"`
+		Width        int               `json:"width"`
+		Height       int               `json:"height"`
+		AvgFrameRate string            `json:"avg_frame_rate"`
+		RFrameRate   string            `json:"r_frame_rate"`
+		Tags         map[string]string `json:"tags"`
 	} `json:"streams"`
 	Format struct {
 		Duration string `json:"duration"`
@@ -179,6 +192,7 @@ type ffprobeResult struct {
 type probeOutput struct {
 	revision     string
 	tracks       []vodTrack
+	video        *vodVideoInfo
 	assetVersion string
 	partial      bool
 	duration     float64
@@ -446,7 +460,7 @@ func (a *API) runVODProbe(parent context.Context, p *playback, marker *vodJob) (
 			return
 		}
 		u, parseErr := url.Parse(upstream)
-		if parseErr != nil || !validMediaURL(u) {
+		if parseErr != nil || !a.private.validMediaURL(u) {
 			http.Error(w, "Contenido no disponible", http.StatusBadGateway)
 			return
 		}
@@ -507,7 +521,7 @@ func (a *API) runVODProbe(parent context.Context, p *playback, marker *vodJob) (
 	}()
 	ctx, cancel := context.WithTimeout(parent, vodProbeTimeout)
 	defer cancel()
-	args := []string{"-v", "error", "-protocol_whitelist", "http,tcp", "-probesize", strconv.FormatInt(vodProbeMaxBytes, 10), "-analyzeduration", "10000000", "-f", probeDemuxer(p.RootExtension()), "-show_entries", "stream=index,codec_type,codec_name:stream_tags=language,title:format=duration", "-of", "json", inputURL}
+	args := []string{"-v", "error", "-protocol_whitelist", "http,tcp", "-probesize", strconv.FormatInt(vodProbeMaxBytes, 10), "-analyzeduration", "10000000", "-f", probeDemuxer(p.RootExtension()), "-show_entries", "stream=index,codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate:stream_tags=language,title:format=duration", "-of", "json", inputURL}
 	cmd := exec.CommandContext(ctx, "ffprobe", args...)
 	cmd.WaitDelay = 3 * time.Second
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/tmp", "LANG=C"}
@@ -540,7 +554,25 @@ func (a *API) runVODProbe(parent context.Context, p *playback, marker *vodJob) (
 		return probeOutput{}, err
 	}
 	tracks := make([]vodTrack, 0, len(result.Streams))
+	var video *vodVideoInfo
 	for _, stream := range result.Streams {
+		if stream.CodecType == "video" {
+			if video == nil && (safeCodec(stream.CodecName) != "" || stream.Width > 0 && stream.Height > 0) {
+				rate := probeFrameRate(stream.AvgFrameRate)
+				if rate <= 0 {
+					rate = probeFrameRate(stream.RFrameRate)
+				}
+				width, height := stream.Width, stream.Height
+				if width < 0 || width > 16384 {
+					width = 0
+				}
+				if height < 0 || height > 16384 {
+					height = 0
+				}
+				video = &vodVideoInfo{Codec: safeCodec(stream.CodecName), Width: width, Height: height, FrameRate: math.Round(rate*1000) / 1000}
+			}
+			continue
+		}
 		if stream.CodecType != "audio" && stream.CodecType != "subtitle" {
 			continue
 		}
@@ -574,7 +606,33 @@ func (a *API) runVODProbe(parent context.Context, p *playback, marker *vodJob) (
 		partial.Store(true)
 		version = ""
 	}
-	return probeOutput{revision: revision, tracks: tracks, assetVersion: version, partial: partial.Load(), duration: duration}, nil
+	return probeOutput{revision: revision, tracks: tracks, video: video, assetVersion: version, partial: partial.Load(), duration: duration}, nil
+}
+
+func probeFrameRate(raw string) float64 {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || len(raw) > 24 {
+		return 0
+	}
+	value := 0.0
+	if parts := strings.Split(raw, "/"); len(parts) == 2 {
+		numerator, numErr := strconv.ParseFloat(parts[0], 64)
+		denominator, denErr := strconv.ParseFloat(parts[1], 64)
+		if numErr != nil || denErr != nil || denominator <= 0 {
+			return 0
+		}
+		value = numerator / denominator
+	} else {
+		parsed, err := strconv.ParseFloat(raw, 64)
+		if err != nil {
+			return 0
+		}
+		value = parsed
+	}
+	if math.IsNaN(value) || math.IsInf(value, 0) || value <= 0 || value > 240 {
+		return 0
+	}
+	return value
 }
 
 func mediaResourceVersion(headers http.Header) string {

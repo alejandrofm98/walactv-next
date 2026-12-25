@@ -46,3 +46,10 @@
   .next-episode-actions { justify-content: flex-start; }
   .next-episode-actions button { flex: 1 1 auto; }
 }
+
+/* Capa «Coral editorial»: siguiente episodio */
+.eyebrow { color: var(--color-text-muted); font-family: var(--font-mono); font-size: 0.625rem; letter-spacing: 0.07em; }
+.next-episode-offer { border: 1px solid var(--color-line); border-radius: 16px; background: color-mix(in srgb, var(--color-surface) 72%, transparent); }
+.next-episode-copy h2 { font-family: var(--font-display); font-weight: 400; letter-spacing: -0.012em; }
+.next-episode-primary { border-radius: var(--radius-pill); background: var(--color-accent); color: var(--color-accent-ink); }
+.next-episode-secondary { border-radius: var(--radius-pill); border-color: var(--color-line-strong); background: transparent; }

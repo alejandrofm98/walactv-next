@@ -56,11 +56,12 @@ type CatalogStatus struct {
 }
 
 type catalogEntry struct {
-	ID, Title, CategoryID, Language, Extension, ContentKey string
-	ImageCiphertext                                        []byte
-	ReleaseYear                                            *int
-	TMDBID                                                 *int64
-	IMDBID                                                 *string
+	ID, Title, Kind, CategoryID, Language, Extension, ContentKey string
+	ImageCiphertext                                              []byte
+	StreamCiphertext                                             []byte
+	ReleaseYear                                                  *int
+	TMDBID                                                       *int64
+	IMDBID                                                       *string
 }
 
 type catalogSyncJob struct {
@@ -354,6 +355,9 @@ func (s *privateState) syncCatalog(ctx context.Context, src *source) error {
 	if s.cfg.DB == nil {
 		return errSourceStore
 	}
+	if src.isM3U() {
+		return s.syncCatalogM3U(ctx, src)
+	}
 	// The deployment is one API replica; the lock also protects two concurrent requests in-process.
 	var generation int64
 	if err := s.cfg.DB.QueryRow(ctx, `INSERT INTO source_catalog_state(source_id,status,counts,sync_started_at) SELECT id,'syncing','{"live":0,"movie":0,"series":0}'::jsonb,now() FROM sources WHERE id=$1 ON CONFLICT(source_id) DO UPDATE SET status='syncing',error_code=NULL,sync_started_at=now() RETURNING active_generation+1`, src.ID).Scan(&generation); err != nil {
@@ -362,6 +366,7 @@ func (s *privateState) syncCatalog(ctx context.Context, src *source) error {
 	_, _ = s.cfg.DB.Exec(ctx, `DELETE FROM source_catalog_entries WHERE source_id=$1 AND generation=$2`, src.ID, generation)
 	_, _ = s.cfg.DB.Exec(ctx, `DELETE FROM source_catalog_categories WHERE source_id=$1 AND generation=$2`, src.ID, generation)
 	_, _ = s.cfg.DB.Exec(ctx, `DELETE FROM source_catalog_languages WHERE source_id=$1 AND generation=$2`, src.ID, generation)
+	_, _ = s.cfg.DB.Exec(ctx, `DELETE FROM source_catalog_episodes WHERE source_id=$1 AND generation=$2`, src.ID, generation)
 	counts := emptyCounts()
 	stage := "catalog"
 	fail := func(err error) error {
@@ -389,6 +394,7 @@ func (s *privateState) syncCatalog(ctx context.Context, src *source) error {
 		_, _ = s.cfg.DB.Exec(cleanupCtx, `DELETE FROM source_catalog_entries WHERE source_id=$1 AND generation=$2`, src.ID, generation)
 		_, _ = s.cfg.DB.Exec(cleanupCtx, `DELETE FROM source_catalog_categories WHERE source_id=$1 AND generation=$2`, src.ID, generation)
 		_, _ = s.cfg.DB.Exec(cleanupCtx, `DELETE FROM source_catalog_languages WHERE source_id=$1 AND generation=$2`, src.ID, generation)
+		_, _ = s.cfg.DB.Exec(cleanupCtx, `DELETE FROM source_catalog_episodes WHERE source_id=$1 AND generation=$2`, src.ID, generation)
 		_, _ = s.cfg.DB.Exec(cleanupCtx, `UPDATE source_catalog_state SET status='error',error_code=$2,sync_started_at=NULL WHERE source_id=$1`, src.ID, stage+"_"+code)
 		return err
 	}
@@ -608,7 +614,7 @@ func (s *privateState) cleanupCatalogGenerations(ctx context.Context, sourceID s
 		return nil
 	}
 	const batchSize = 1000
-	for _, table := range []string{"source_catalog_entries", "source_catalog_categories", "source_catalog_languages"} {
+	for _, table := range []string{"source_catalog_entries", "source_catalog_categories", "source_catalog_languages", "source_catalog_episodes"} {
 		for {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -640,6 +646,7 @@ func (s *privateState) sweepStaleCatalogGenerations(ctx context.Context) {
 		WHERE EXISTS (SELECT 1 FROM source_catalog_entries e WHERE e.source_id=c.source_id AND e.generation<c.active_generation)
 		   OR EXISTS (SELECT 1 FROM source_catalog_categories cc WHERE cc.source_id=c.source_id AND cc.generation<c.active_generation)
 		   OR EXISTS (SELECT 1 FROM source_catalog_languages l WHERE l.source_id=c.source_id AND l.generation<c.active_generation)
+		   OR EXISTS (SELECT 1 FROM source_catalog_episodes ep WHERE ep.source_id=c.source_id AND ep.generation<c.active_generation)
 		ORDER BY c.source_id LIMIT 50`)
 	if err != nil {
 		return
@@ -817,7 +824,7 @@ func (s *privateState) dbCatalogItem(ctx context.Context, src *source, kind, ite
 }
 
 func (s *privateState) dbCategories(ctx context.Context, sourceID, kind, language string) ([]category, error) {
-	rows, err := s.cfg.DB.Query(ctx, `SELECT c.id,c.name FROM source_catalog_state s JOIN source_catalog_categories c ON c.source_id=s.source_id AND c.generation=s.active_generation WHERE s.source_id=$1 AND c.kind=$2 AND ($3='' OR EXISTS (SELECT 1 FROM source_catalog_entries e WHERE e.source_id=c.source_id AND e.generation=c.generation AND e.kind=c.kind AND e.category_id=c.id AND e.language=$3)) ORDER BY c.name,c.id`, sourceID, kind, language)
+	rows, err := s.cfg.DB.Query(ctx, `SELECT c.id,c.name,(SELECT count(*) FROM source_catalog_entries e WHERE e.source_id=c.source_id AND e.generation=c.generation AND e.kind=c.kind AND e.category_id=c.id AND ($3='' OR e.language=$3)) AS item_count FROM source_catalog_state s JOIN source_catalog_categories c ON c.source_id=s.source_id AND c.generation=s.active_generation WHERE s.source_id=$1 AND c.kind=$2 AND ($3='' OR EXISTS (SELECT 1 FROM source_catalog_entries e WHERE e.source_id=c.source_id AND e.generation=c.generation AND e.kind=c.kind AND e.category_id=c.id AND e.language=$3)) ORDER BY c.name,c.id`, sourceID, kind, language)
 	if err != nil {
 		return nil, errSourceStore
 	}
@@ -825,7 +832,7 @@ func (s *privateState) dbCategories(ctx context.Context, sourceID, kind, languag
 	out := []category{}
 	for rows.Next() {
 		var x category
-		if rows.Scan(&x.ID, &x.Name) != nil {
+		if rows.Scan(&x.ID, &x.Name, &x.Count) != nil {
 			return nil, errSourceStore
 		}
 		out = append(out, x)
@@ -886,7 +893,7 @@ func (a *API) fetchCatalogImage(r *http.Request, src *source, kind, id string, s
 		return nil, "", errSourceStore
 	}
 	u, err := url.Parse(raw)
-	if err != nil || !validImageURL(u) {
+	if err != nil || !a.private.validImageURL(u) {
 		return nil, "", errSourceStore
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
@@ -915,13 +922,17 @@ func (a *API) fetchCatalogImage(r *http.Request, src *source, kind, id string, s
 }
 
 func validImageURL(u *url.URL) bool {
-	return u != nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" && u.User == nil && u.Fragment == "" && (u.Port() == "" || u.Port() == "80" || u.Port() == "443")
+	return validImageURLWithPorts(u, nil)
+}
+
+func (s *privateState) validImageURL(u *url.URL) bool {
+	return validImageURLWithPorts(u, s.cfg.ProviderPorts)
 }
 
 func (s *privateState) newImageClient() *http.Client {
 	transport := &http.Transport{Proxy: nil, ForceAttemptHTTP2: true, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 8 * time.Second, IdleConnTimeout: 20 * time.Second, DialContext: s.dialImagePublic}
 	return &http.Client{Transport: transport, Timeout: 10 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if len(via) >= 3 || !validImageURL(req.URL) {
+		if len(via) >= 3 || !s.validImageURL(req.URL) {
 			return http.ErrUseLastResponse
 		}
 		return nil
@@ -929,7 +940,7 @@ func (s *privateState) newImageClient() *http.Client {
 }
 func (s *privateState) dialImagePublic(ctx context.Context, network, address string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(address)
-	if err != nil || (port != "80" && port != "443") {
+	if err != nil || (port != "80" && port != "443" && !portAllowedIn(port, s.cfg.ProviderPorts)) {
 		return nil, errors.New("image host rejected")
 	}
 	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
@@ -1020,6 +1031,11 @@ func decryptCatalogImage(key []byte, userID, sourceID, kind, itemID string, seal
 
 func inferCatalogLanguage(title, categoryName string) string {
 	labels := []string{strings.ToLower(strings.TrimSpace(title)), strings.ToLower(strings.TrimSpace(categoryName))}
+	// A leading country/language code such as "EN - ", "4K-AR - " or "DE  - "
+	// describes this concrete version and wins over generic title evidence.
+	if lang := prefixLanguageTag(title); lang != "" {
+		return lang
+	}
 	if lang := explicitLanguageTag(labels[0]); lang != "" && lang != "es" {
 		return lang
 	}
@@ -1030,39 +1046,175 @@ func inferCatalogLanguage(title, categoryName string) string {
 			return region
 		}
 	}
+	if lang := prefixLanguageTag(categoryName); lang != "" {
+		return lang
+	}
 	for _, label := range labels {
 		if lang := explicitLanguageTag(label); lang != "" {
 			return lang
 		}
 	}
-	// Full language names in category labels are useful evidence; ordinary title
-	// words are deliberately ignored (for example, “French Connection”).
+	// Curated category names often carry full language names ("SVENSKA",
+	// "DEUTSCH", "FRANÇAIS", "KURDISH"...). Ordinary title words are ignored.
 	if categoryName != "" {
-		tokens := languageTokens(strings.ToLower(categoryName))
-		for _, language := range []struct {
-			id    string
-			names []string
-		}{
-			{"es", []string{"español", "espanol", "spanish"}},
-			{"en", []string{"english", "inglés", "ingles"}}, {"fr", []string{"français", "francais", "french", "francés", "frances"}},
-			{"de", []string{"deutsch", "german", "alemán", "aleman"}}, {"it", []string{"italiano", "italian"}},
-			{"pt", []string{"português", "portugues", "portuguese"}}, {"ru", []string{"русский", "russian"}},
-			{"ar", []string{"arabic", "árabe", "arabe"}}, {"tr", []string{"turkish", "turco"}},
-		} {
-			for _, name := range language.names {
-				for i, token := range tokens {
-					if token != name {
-						continue
-					}
-					// Require a standalone label or a familiar media/audio qualifier.
-					if len(tokens) == 1 || i == 0 && isMediaQualifier(tokens[1]) || i > 0 && isMediaQualifier(tokens[i-1]) || i == len(tokens)-1 && i > 0 && (tokens[i-1] == "in" || tokens[i-1] == "de" || tokens[i-1] == "audio") {
-						return language.id
-					}
-				}
-			}
+		if lang := categoryNameLanguage(categoryName); lang != "" {
+			return lang
 		}
 	}
 	return "und"
+}
+
+var languagePrefixSeparator = regexp.MustCompile(`\s+-\s+`)
+var languagePipePrefix = regexp.MustCompile(`^([A-Z0-9][A-Z0-9+./_-]{0,15})\s*[|:]\s*`)
+
+// prefixLanguageTag reads the uppercase code block before the first " - "
+// ("EN - Title", "4K-AR - Title", "PT/BR - Filmes") or a leading "CODE|" /
+// "CODE:" marker. Codes are mapped as provider language/country labels:
+// quality/platform tokens (4K, NF, AMZ, D+...) are ignored and unknown tokens
+// never fabricate a language.
+func prefixLanguageTag(label string) string {
+	trimmed := strings.TrimSpace(label)
+	if trimmed == "" {
+		return ""
+	}
+	var prefix string
+	if loc := languagePrefixSeparator.FindStringIndex(trimmed); loc != nil && loc[0] <= 32 {
+		prefix = strings.TrimSpace(trimmed[:loc[0]])
+	} else if match := languagePipePrefix.FindStringSubmatch(trimmed); len(match) > 1 {
+		prefix = match[1]
+	}
+	if prefix == "" || len(prefix) > 24 || strings.ToUpper(prefix) != prefix {
+		return ""
+	}
+	for _, token := range strings.FieldsFunc(prefix, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '+' }) {
+		if lang := catalogLanguageForToken(token); lang != "" {
+			return lang
+		}
+	}
+	return ""
+}
+
+var catalogLanguageTokens = map[string]string{
+	// Spanish variants and Latin America.
+	"ES": "es-es", "ESP": "es-es", "SPA": "es-es", "CAST": "es-es",
+	"LAT": "es-419", "LATAM": "es-419", "LATINO": "es-419", "LATINA": "es-419", "LA": "es-419",
+	"MX": "es-419", "MEX": "es-419", "CO": "es-419", "COL": "es-419", "CL": "es-419", "CHL": "es-419",
+	"PE": "es-419", "PRY": "es-419", "VE": "es-419", "VEN": "es-419", "EC": "es-419", "ECU": "es-419",
+	"UY": "es-419", "URY": "es-419", "PY": "es-419", "BO": "es-419", "BOL": "es-419", "CR": "es-419",
+	"CRI": "es-419", "PA": "es-419", "PAN": "es-419", "DO": "es-419", "DOM": "es-419", "GT": "es-419",
+	"GTM": "es-419", "HN": "es-419", "HND": "es-419", "SV": "es-419", "SLV": "es-419", "NI": "es-419",
+	"NIC": "es-419", "PR": "es-419", "PRI": "es-419", "CU": "es-419", "CUB": "es-419",
+	// English-speaking markets.
+	"EN": "en", "ENG": "en", "US": "en", "USA": "en", "GB": "en", "UK": "en", "AU": "en", "AUS": "en",
+	"NZ": "en", "NZL": "en", "IE": "en", "IRL": "en", "CA": "en", "CAN": "en",
+	// Europe and other provider prefixes.
+	"DE": "de", "DEU": "de", "GER": "de",
+	"FR": "fr", "FRA": "fr", "QC": "fr",
+	"IT": "it", "ITA": "it",
+	"PT": "pt", "POR": "pt", "BR": "pt", "BRA": "pt",
+	"RU": "ru", "RUS": "ru",
+	"AR": "ar", "ARA": "ar",
+	"TR": "tr", "TUR": "tr",
+	"GR": "el", "GRE": "el", "ELL": "el",
+	"IR": "fa", "IRN": "fa", "FAS": "fa",
+	"IN": "hi", "IND": "hi", "HIN": "hi",
+	"AL": "sq", "ALB": "sq", "SQI": "sq",
+	"NL": "nl", "NLD": "nl", "DUT": "nl",
+	"SE": "sv", "SWE": "sv",
+	"PL": "pl", "POL": "pl",
+	"KU": "ku", "KUR": "ku",
+	"RO": "ro", "RON": "ro", "RUM": "ro",
+	"IL": "he", "ISR": "he", "HEB": "he",
+	"PH": "tl", "PHL": "tl", "TGL": "tl", "FIL": "tl",
+	"DK": "da", "DNK": "da", "DAN": "da",
+	"PK": "ur", "PAK": "ur", "URD": "ur",
+	"BG": "bg", "BGR": "bg", "BUL": "bg",
+	"BN": "bn", "BGD": "bn", "BEN": "bn",
+	"JP": "ja", "JPN": "ja",
+	"KR": "ko", "KOR": "ko",
+	"CN": "zh", "CHN": "zh", "CHI": "zh", "ZHO": "zh",
+	"UA": "uk", "UKR": "uk",
+	"NO": "no", "NOR": "no",
+	"IS": "is", "ISL": "is",
+	"FI": "fi", "FIN": "fi",
+	"CZ": "cs", "CZE": "cs", "CES": "cs",
+	"HU": "hu", "HUN": "hu",
+	"SK": "sk", "SVK": "sk",
+	"HR": "hr", "HRV": "hr",
+	"RS": "sr", "SRB": "sr",
+	"SI": "sl", "SVN": "sl",
+	"BA": "bs", "BIH": "bs",
+	"MK": "mk", "MKD": "mk",
+	"MY": "ms", "MYS": "ms", "MSA": "ms",
+	"ID": "id", "IDN": "id",
+	"TH": "th", "THA": "th",
+	"VN": "vi", "VNM": "vi",
+	"MT": "mt", "MLT": "mt",
+}
+
+func catalogLanguageForToken(token string) string {
+	token = strings.ToUpper(strings.Trim(token, "."))
+	return catalogLanguageTokens[token]
+}
+
+var catalogLanguageNames = map[string]string{
+	"spanish": "es", "español": "es", "espanol": "es", "castellano": "es-es",
+	"english": "en", "inglés": "en", "ingles": "en",
+	"french": "fr", "français": "fr", "francais": "fr", "francés": "fr", "frances": "fr", "québécois": "fr", "quebecois": "fr",
+	"german": "de", "deutsch": "de", "alemán": "de", "aleman": "de",
+	"italian": "it", "italiano": "it",
+	"portuguese": "pt", "português": "pt", "portugues": "pt",
+	"russian": "ru", "русский": "ru",
+	"arabic": "ar", "árabe": "ar", "arabe": "ar", "العربية": "ar",
+	"turkish": "tr", "turco": "tr", "türkçe": "tr", "turkce": "tr",
+	"greek": "el", "griego": "el", "ελληνικά": "el",
+	"persian": "fa", "farsi": "fa", "فارسی": "fa",
+	"hindi": "hi", "हिन्दी": "hi",
+	"albanian": "sq", "shqip": "sq",
+	"dutch": "nl", "nederlands": "nl", "neerlandés": "nl",
+	"swedish": "sv", "svenska": "sv", "sueco": "sv",
+	"polish": "pl", "polski": "pl", "polaco": "pl",
+	"kurdish": "ku", "kurdî": "ku", "kurdi": "ku",
+	"romanian": "ro", "română": "ro", "romana": "ro", "rumano": "ro",
+	"hebrew": "he", "עברית": "he",
+	"tagalog": "tl", "filipino": "tl",
+	"danish": "da", "dansk": "da",
+	"urdu": "ur", "اردو": "ur",
+	"bulgarian": "bg", "български": "bg",
+	"bengali": "bn", "বাংলা": "bn",
+	"japanese": "ja", "日本語": "ja", "japonés": "ja",
+	"korean": "ko", "한국어": "ko", "coreano": "ko",
+	"chinese": "zh", "中文": "zh", "chino": "zh",
+	"ukrainian": "uk", "українська": "uk",
+	"norwegian": "no", "norsk": "no",
+	"icelandic": "is", "íslenska": "is",
+	"finnish": "fi", "suomi": "fi",
+	"czech": "cs", "čeština": "cs",
+	"hungarian": "hu", "magyar": "hu",
+	"slovak": "sk", "slovenčina": "sk",
+	"croatian": "hr", "hrvatski": "hr",
+	"serbian": "sr", "srpski": "sr",
+	"slovenian": "sl", "slovenščina": "sl",
+	"bosnian": "bs", "bosanski": "bs",
+	"macedonian": "mk", "македонски": "mk",
+	"malay": "ms", "melayu": "ms",
+	"indonesian": "id", "indonesia": "id",
+	"thai": "th", "ภาษาไทย": "th", "tailandés": "th",
+	"vietnamese": "vi", "việt": "vi",
+	"maltese": "mt", "malti": "mt",
+	"afrikaans": "af", "swahili": "sw", "kiswahili": "sw",
+	"amharic": "am", "አማርኛ": "am", "georgian": "ka", "ქართული": "ka",
+	"armenian": "hy", "հայերեն": "hy", "azerbaijani": "az", "azərbaycan": "az",
+	"kazakh": "kk", "қазақша": "kk", "uzbek": "uz", "oʻzbekcha": "uz",
+}
+
+func categoryNameLanguage(categoryName string) string {
+	for _, token := range languageTokens(strings.ToLower(categoryName)) {
+		if lang, ok := catalogLanguageNames[token]; ok {
+			return lang
+		}
+	}
+	return ""
 }
 
 func spanishRegionTag(label string) string {
@@ -1100,11 +1252,6 @@ func explicitLanguageTag(label string) string {
 				if strings.Contains(label, open+lang+close) {
 					return lang
 				}
-			}
-		}
-		for _, suffix := range []string{"|", "-", ":", "_"} {
-			if strings.HasPrefix(label, lang+suffix) {
-				return lang
 			}
 		}
 	}

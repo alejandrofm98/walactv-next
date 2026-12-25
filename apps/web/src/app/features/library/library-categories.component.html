@@ -1,0 +1,53 @@
+<div class="category-backdrop" (click)="onBackdropClick()">
+  <section #dialog class="category-dialog" role="dialog" aria-modal="true" aria-labelledby="category-browser-title" (click)="$event.stopPropagation()" (keydown)="onDialogKeydown($event)" tabindex="-1">
+    <header class="category-head">
+      <div>
+        <p class="category-kicker">{{ host.section() === 'live' ? 'Directo' : host.sectionLabel() }}</p>
+        <h2 id="category-browser-title">{{ title() }}</h2>
+      </div>
+      <div class="category-head-actions">
+        @if (host.categories().length > 3 && !host.categoriesLoading()) {
+          <button type="button" class="category-sort" [class.is-active]="sortAlpha()" [attr.aria-pressed]="sortAlpha()" aria-label="Orden alfabético" title="Ordenar A-Z" (click)="toggleSort()">
+            <svg aria-hidden="true"><use href="/icons.svg#list"/></svg><span>A-Z</span>
+          </button>
+        }
+        <button type="button" class="category-close" aria-label="Cerrar categorías" (click)="close()"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button>
+      </div>
+    </header>
+
+    @if (host.categories().length > 6 && !host.categoriesLoading()) {
+      <label class="category-search">
+        <svg aria-hidden="true"><use href="/icons.svg#search"/></svg>
+        <input #categorySearch type="search" [ngModel]="query()" (ngModelChange)="onQuery($event)" placeholder="Filtrar categorías…" aria-label="Filtrar categorías" autocomplete="off" maxlength="80">
+      </label>
+    }
+
+    <div class="category-body">
+      @if (host.categoriesLoading()) {
+        <div class="category-state" role="status"><span class="category-spinner" aria-hidden="true"></span>Cargando categorías…</div>
+      } @else if (!host.categories().length) {
+        <div class="category-state"><strong>Sin categorías</strong></div>
+      } @else {
+        <div class="category-grid" role="group" [attr.aria-label]="title()">
+          @if (!trimmed()) {
+            <button type="button" class="category-tile category-all" [class.is-active]="!host.categoryId()" [attr.aria-pressed]="!host.categoryId()" (click)="select('')">
+              <span class="category-tile-mark" aria-hidden="true"><svg><use href="/icons.svg#layers"/></svg></span>
+              <span class="category-tile-copy"><strong>{{ allLabel() }}</strong><small>{{ host.categories().length }} {{ host.categories().length === 1 ? 'categoría' : 'categorías' }}</small></span>
+              @if (!host.categoryId()) { <svg class="category-check" aria-hidden="true"><use href="/icons.svg#check"/></svg> }
+            </button>
+          }
+          @for (category of displayed(); track category.id) {
+            <button type="button" class="category-tile" [class.is-active]="host.categoryId() === category.id" [attr.aria-pressed]="host.categoryId() === category.id" (click)="select(category.id)">
+              <span class="category-tile-mark" aria-hidden="true">{{ category.name.slice(0, 2).toUpperCase() }}</span>
+              <span class="category-tile-copy"><strong [title]="category.name">{{ category.name }}</strong>@if (countLabel(category); as count) { <small>{{ count }}</small> }</span>
+              @if (host.categoryId() === category.id) { <svg class="category-check" aria-hidden="true"><use href="/icons.svg#check"/></svg> }
+            </button>
+          }
+        </div>
+        @if (trimmed() && !filtered().length) {
+          <p class="category-no-match" role="status">Sin categorías que coincidan con «{{ query().trim() }}».</p>
+        }
+      }
+    </div>
+  </section>
+</div>

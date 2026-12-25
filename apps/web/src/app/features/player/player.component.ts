@@ -1,4 +1,4 @@
-import { Component, DestroyRef, ElementRef, HostListener, OnDestroy, OnInit, ViewChild, inject, signal } from '@angular/core';
+import { Component, DestroyRef, ElementRef, HostListener, OnDestroy, OnInit, ViewChild, computed, inject, signal } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ActivatedRoute, Router } from '@angular/router';
 import { catchError, firstValueFrom, filter, forkJoin, map, of, Subscription, switchMap, timeout } from 'rxjs';
@@ -15,6 +15,7 @@ import { ConfirmDialogComponent } from '../../shared/confirm-dialog.component';
 import { PlayerLiveChannelsComponent } from './player-live-channels.component';
 import { PlayerControlsComponent } from './player-controls.component';
 import { PlayerNextEpisodeComponent } from './player-next-episode.component';
+import { formatMediaCodec, inferMediaQuality, normalizeFrameRate } from '../../core/media-info';
 
 type NativeAudioTrack = { language: string; label: string; enabled: boolean };
 type NativeAudioTrackList = { length: number; [index: number]: NativeAudioTrack; addEventListener(type: string, listener: () => void): void; removeEventListener(type: string, listener: () => void): void };
@@ -121,6 +122,30 @@ export class PlayerComponent implements OnInit, OnDestroy {
   readonly volume = signal(1);
   readonly fullscreen = signal(false);
   readonly nativeFullscreen = signal(false);
+  readonly pictureInPicture = signal(false);
+  readonly pictureInPictureSupported = signal(false);
+  readonly mediaResolution = signal('');
+  readonly mediaFrameRate = signal<number | null>(null);
+  readonly mediaVideoCodec = signal('');
+  readonly mediaAudioCodec = signal('');
+  readonly activeMediaFormat = signal('');
+  readonly mediaChips = computed<string[]>(() => {
+    const chips: string[] = [];
+    const quality = inferMediaQuality(this.playbackState.title());
+    if (quality) chips.push(quality);
+    const resolution = this.mediaResolution();
+    if (resolution) chips.push(resolution);
+    const frameRate = this.mediaFrameRate();
+    if (frameRate !== null) chips.push(`${frameRate} fps`);
+    const videoCodec = this.mediaVideoCodec();
+    if (videoCodec) chips.push(formatMediaCodec(videoCodec));
+    const audioCodec = this.mediaAudioCodec();
+    if (audioCodec) chips.push(`Audio ${formatMediaCodec(audioCodec)}`);
+    const playback = this.playback();
+    const format = this.transcoding() || playback?.format === 'hls' ? 'HLS' : this.activeMediaFormat();
+    if (format) chips.push(format);
+    return chips;
+  });
   readonly controlsVisible = signal(true);
   readonly audioChoices = signal<Array<{key: string; label: string; disabled?: boolean}>>([]);
   readonly subtitleChoices = signal<Array<{key: string; label: string; disabled?: boolean}>>([]);
@@ -163,6 +188,8 @@ export class PlayerComponent implements OnInit, OnDestroy {
   private closing = false;
   private finalProgressConfirmed = false;
   private finalSnapshot?: { position: number; duration: number };
+  private frameSampleToken = 0;
+  private frameRateSampling = false;
   private mediaAttempt = 0;
   private diagnosticRequestedAttempt = -1;
   private automaticFallbackAttempted = false;
@@ -240,6 +267,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
     window.addEventListener('online', this.onLiveResume);
     window.addEventListener('pageshow', this.onLiveResume);
     document.addEventListener('visibilitychange', this.onLiveResume);
+    this.pictureInPictureSupported.set(typeof document !== 'undefined' && document.pictureInPictureEnabled === true && typeof HTMLVideoElement !== 'undefined' && 'requestPictureInPicture' in HTMLVideoElement.prototype);
     this.destroyRef.onDestroy(() => {
       window.removeEventListener('offline', this.onLiveOffline);
       window.removeEventListener('online', this.onLiveResume);
@@ -512,6 +540,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
     this.transcoding.set(false); this.transcodeBusy.set(false); this.transcodeDuration.set(0); this.transcodeOffset.set(0); this.shownPosition.set(0); this.timelinePreview.set(null);
     this.audioChoices.set([]); this.subtitleChoices.set([]); this.selectedAudio.set(''); this.selectedSubtitle.set('off'); this.tracksMessage.set(''); this.tracksBusy.set(false); this.inspectedTracks = []; this.trackRevision = '';
     this.transcodeSelection = {}; this.transcodeGeneration = ''; this.controlsVisible.set(true);
+    this.resetMediaInfo();
     this.resetPlaybackVersions();
     this.resetLiveChannelNavigation();
     this.closeControlPickers();
@@ -701,6 +730,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
     this.activeSeason = undefined;
     this.activeEpisodeNumber = undefined;
     let itemTitle = '';
+    let mediaFormat = '';
     let seriesItem: CatalogItem | undefined;
     let selectedEpisode: Episode | undefined;
     let playbackKind: PlaybackKind = kind === 'live' ? 'live' : 'movie';
@@ -716,6 +746,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
         const episode = episodes.find(value => value.id === episodeId);
         if (!episode) { this.showUnavailable('Este episodio no pertenece a la serie solicitada.'); return; }
         selectedEpisode = episode;
+        mediaFormat = episode.containerExtension;
         itemTitle = `${series.title} · T${episode.season} E${episode.episode} · ${episode.title}`;
         this.activeSeason = episode.season;
         this.activeEpisodeNumber = episode.episode;
@@ -726,6 +757,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
         if (generation !== this.routeGeneration) return;
         seriesItem = item;
         itemTitle = item.title;
+        mediaFormat = item.containerExtension || '';
       }
       if (generation !== this.routeGeneration) return;
       const canonical = kind === 'movie' && seriesItem ? await this.contentRoutes.movie(source, seriesItem, true)
@@ -739,6 +771,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
         if (generation !== this.routeGeneration || this.closing) return;
       }
       this.playbackState.title.set(this.displayPlaybackTitle(itemTitle, playbackKind));
+      this.activeMediaFormat.set(mediaFormat.trim().replace(/^\./, '').toUpperCase());
       const playback = await firstValueFrom(this.api.openPlayback(sourceId, playbackKind, playbackItemId, seriesId));
       if (generation !== this.routeGeneration || this.closing) {
         await this.cleanupPlayback(playback);
@@ -1194,6 +1227,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
   }
   onMetadata(): void {
     this.loading.set(false);
+    this.updateMediaInfoFromVideo();
     const video = this.videoRef?.nativeElement;
     if (!video || !Number.isFinite(video.duration) || video.duration <= 0) return;
     let resumeAt = this.playbackState.resumePosition();
@@ -1223,9 +1257,60 @@ export class PlayerComponent implements OnInit, OnDestroy {
     const playbackSet = new Set(playbackKeys);
     return progressKeys.some(key => playbackSet.has(key));
   }
+  private resetMediaInfo(): void {
+    this.frameSampleToken++;
+    this.frameRateSampling = false;
+    this.mediaResolution.set('');
+    this.mediaFrameRate.set(null);
+    this.mediaVideoCodec.set('');
+    this.mediaAudioCodec.set('');
+  }
+
+  updateMediaInfoFromVideo(): void {
+    const video = this.videoRef?.nativeElement;
+    if (!video) return;
+    if (video.videoWidth > 0 && video.videoHeight > 0) this.mediaResolution.set(`${video.videoWidth}×${video.videoHeight}`);
+  }
+
+  private startFrameRateSample(): void {
+    const video = this.videoRef?.nativeElement as (HTMLVideoElement & { requestVideoFrameCallback?: (callback: (now: number, metadata: { presentedFrames?: number; mediaTime?: number }) => void) => number }) | undefined;
+    if (!video || typeof video.requestVideoFrameCallback !== 'function' || this.frameRateSampling) return;
+    const token = ++this.frameSampleToken;
+    this.frameRateSampling = true;
+    let startMedia = 0;
+    let startFrames = 0;
+    let started = false;
+    const sample = (_now: number, metadata: { presentedFrames?: number; mediaTime?: number }) => {
+      if (token !== this.frameSampleToken || this.closing || !this.videoRef?.nativeElement) { this.frameRateSampling = false; return; }
+      const mediaTime = typeof metadata?.mediaTime === 'number' && Number.isFinite(metadata.mediaTime) ? metadata.mediaTime : video.currentTime;
+      const presentedFrames = typeof metadata?.presentedFrames === 'number' && Number.isFinite(metadata.presentedFrames) ? metadata.presentedFrames : (video.getVideoPlaybackQuality?.().totalVideoFrames ?? 0);
+      if (!started) {
+        started = true;
+        startMedia = mediaTime;
+        startFrames = presentedFrames;
+      } else {
+        const mediaDelta = mediaTime - startMedia;
+        const frameDelta = presentedFrames - startFrames;
+        if (mediaDelta >= 0.75) {
+          if (frameDelta > 0) {
+            const normalized = normalizeFrameRate(frameDelta / mediaDelta);
+            if (normalized !== null) this.mediaFrameRate.set(normalized);
+          }
+          this.frameRateSampling = false;
+          return;
+        }
+      }
+      if (video.paused || video.ended) { this.frameRateSampling = false; return; }
+      video.requestVideoFrameCallback?.(sample);
+    };
+    video.requestVideoFrameCallback?.(sample);
+  }
+
   playing(): void {
     if (this.recoverLongPause()) return;
     this.loading.set(false); this.needsTap.set(false); this.isPlaying.set(true);
+    this.updateMediaInfoFromVideo();
+    this.startFrameRateSample();
     if (this.playbackState.kind() === 'live') {
       this.userPausedLive = false;
       this.liveRecoveryInFlight = false;
@@ -1306,6 +1391,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
     const video = this.videoRef?.nativeElement as WebkitFullscreenVideo | undefined;
     if (!surface || !video) return;
     try {
+      if (document.pictureInPictureElement === video) await document.exitPictureInPicture?.();
       if (this.cssFullscreen()) this.cssFullscreen.set(false);
       else if (document.fullscreenElement) await document.exitFullscreen();
       else if (video.webkitDisplayingFullscreen) video.webkitExitFullscreen?.();
@@ -1324,6 +1410,27 @@ export class PlayerComponent implements OnInit, OnDestroy {
         try { video.webkitEnterFullscreen(); } catch { /* both fullscreen APIs can be unavailable on this device */ }
         this.revealControls();
       }
+    }
+  }
+
+  onPictureInPictureChange(active: boolean): void {
+    this.pictureInPicture.set(active);
+    this.revealControls();
+  }
+
+  async togglePictureInPicture(): Promise<void> {
+    const video = this.videoRef?.nativeElement as (HTMLVideoElement & { requestPictureInPicture?: () => Promise<unknown> }) | undefined;
+    if (!video || typeof document === 'undefined' || !document.pictureInPictureEnabled || typeof video.requestPictureInPicture !== 'function') return;
+    try {
+      if (document.pictureInPictureElement === video) await document.exitPictureInPicture?.();
+      else {
+        if (this.cssFullscreen()) this.cssFullscreen.set(false);
+        await video.requestPictureInPicture();
+        this.pictureInPicture.set(true);
+      }
+      this.revealControls();
+    } catch {
+      this.pictureInPicture.set(false);
     }
   }
 
@@ -1938,6 +2045,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
     const video = this.videoRef?.nativeElement;
     if (!video) { queueMicrotask(() => { if (attempt === this.mediaAttempt && !this.closing && this.playbackState.playback()?.id === playbackId) void this.loadMedia(url, format, playbackId); }); return; }
     this.hls?.destroy(); this.hls = undefined; video.pause(); video.removeAttribute('src'); video.load();
+    this.resetMediaInfo();
     this.failed.set(false); this.loading.set(true);
     if (format === 'hls') {
       try {
@@ -1959,6 +2067,19 @@ export class PlayerComponent implements OnInit, OnDestroy {
           } : {};
           const hls = new Hls({ enableWorker: true, lowLatencyMode: true, ...liveConfig });
           this.hls = hls;
+          const updateLevelMediaInfo = () => {
+            const index = hls.currentLevel >= 0 ? hls.currentLevel : (hls.levels?.length ? 0 : -1);
+            const level = index >= 0 ? hls.levels[index] as { width?: number; height?: number; videoCodec?: string; audioCodec?: string; frameRate?: number; attrs?: Record<string, string> } | undefined : undefined;
+            if (!level) return;
+            if (Number.isFinite(level.width) && level.width && Number.isFinite(level.height) && level.height) this.mediaResolution.set(`${level.width}×${level.height}`);
+            if (typeof level.videoCodec === 'string' && level.videoCodec.trim()) this.mediaVideoCodec.set(level.videoCodec.trim());
+            if (typeof level.audioCodec === 'string' && level.audioCodec.trim()) this.mediaAudioCodec.set(level.audioCodec.trim());
+            const rawRate = typeof level.frameRate === 'number' ? level.frameRate : Number(level.attrs?.['FRAME-RATE']);
+            const normalized = normalizeFrameRate(rawRate);
+            if (normalized !== null) this.mediaFrameRate.set(normalized);
+          };
+          hls.on(Hls.Events.MANIFEST_PARSED, updateLevelMediaInfo);
+          hls.on(Hls.Events.LEVEL_SWITCHED, updateLevelMediaInfo);
           hls.on(Hls.Events.ERROR, (_event, raw) => {
             const data = raw as { fatal?: boolean; type?: string; details?: string };
             if (data?.fatal) {
@@ -2184,8 +2305,8 @@ export class PlayerComponent implements OnInit, OnDestroy {
     if (wasPlaying) video?.pause();
     this.tracksBusy.set(true);
     this.tracksMessage.set('Inspeccionando el archivo con límites de lectura.');
+    let response: VodTracks | undefined;
     try {
-      let response: VodTracks | undefined;
       for (let attempt = 0; ; attempt++) {
         try {
           response = await firstValueFrom(this.api.playbackTracks(playback.id));
@@ -2200,6 +2321,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
       if (!response || this.closing || this.playback()?.id !== playback.id) return;
       this.inspectedTracks = response.tracks.filter(track => /^[A-Za-z0-9_-]{20,40}$/.test(track.id));
       this.trackRevision = response.revision || '';
+      this.applyInspectedMediaTech(response);
       this.audioChoices.set(this.serverAudioChoices());
       this.subtitleChoices.set(this.serverSubtitleChoices());
       this.ensureServerAudioSelection();
@@ -2224,10 +2346,22 @@ export class PlayerComponent implements OnInit, OnDestroy {
         // a network-error state, then let onMetadata restore the saved offset.
         this.playbackState.resumePosition.set(position);
         await this.loadMedia(playback.url, directFormat, playback.id, false);
+        if (response) this.applyInspectedMediaTech(response);
         if (wasPlaying && !this.closing && this.playback()?.id === playback.id) await this.play();
       }
       this.syncTrackSelectValues();
     }
+  }
+
+  private applyInspectedMediaTech(response: VodTracks): void {
+    if (response.video) {
+      if (response.video.codec) this.mediaVideoCodec.set(response.video.codec);
+      if (response.video.width && response.video.height) this.mediaResolution.set(`${response.video.width}×${response.video.height}`);
+      const normalized = normalizeFrameRate(response.video.frameRate || 0);
+      if (normalized !== null) this.mediaFrameRate.set(normalized);
+    }
+    const audioCodec = response.tracks.find(track => track.type === 'audio' && track.codec)?.codec;
+    if (audioCodec) this.mediaAudioCodec.set(audioCodec);
   }
 
   async chooseAudio(event: Event): Promise<void> {

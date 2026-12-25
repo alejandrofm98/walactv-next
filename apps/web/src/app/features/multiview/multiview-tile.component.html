@@ -1,0 +1,44 @@
+<div #frame class="mv-tile" [class.is-active]="active()" [class.is-loading]="state() === 'loading'" [class.is-error]="state() === 'error'" (click)="activate.emit()">
+  <video #video class="mv-video" playsinline autoplay></video>
+
+  <header class="mv-top">
+    <span class="mv-live"><i aria-hidden="true"></i>En directo</span>
+    @if (active()) { <span class="mv-audio-badge"><svg aria-hidden="true"><use href="/icons.svg#volume"/></svg>Sonido</span> }
+  </header>
+
+  @if (state() === 'loading') {
+    <div class="mv-overlay mv-loading" role="status">
+      <span class="mv-spinner" aria-hidden="true"></span>
+      <span>Abriendo canal…</span>
+    </div>
+  }
+
+  @if (state() === 'error') {
+    <div class="mv-overlay mv-error" role="alert">
+      <svg aria-hidden="true"><use href="/icons.svg#alert"/></svg>
+      <strong>{{ error() }}</strong>
+      <div class="mv-error-actions">
+        <button type="button" (click)="retry(); $event.stopPropagation()">Reintentar</button>
+        <button type="button" (click)="replace.emit(); $event.stopPropagation()">Elegir otro</button>
+      </div>
+    </div>
+  }
+
+  @if (state() === 'playing' && active() && needsSound()) {
+    <button type="button" class="mv-sound-prompt" (click)="enableSound($event)"><svg aria-hidden="true"><use href="/icons.svg#volume"/></svg>Activar sonido</button>
+  }
+
+  <footer class="mv-controls">
+    <span class="mv-name" [title]="channel().title">{{ channel().title }}</span>
+    <div class="mv-actions">
+      @if (!active()) {
+        <button type="button" class="mv-listen" aria-label="Escuchar este canal" title="Escuchar" (click)="activate.emit(); $event.stopPropagation()"><svg aria-hidden="true"><use href="/icons.svg#volume"/></svg><span>Escuchar</span></button>
+      } @else if (needsSound()) {
+        <button type="button" class="mv-listen" aria-label="Activar sonido" title="Activar sonido" (click)="enableSound($event)"><svg aria-hidden="true"><use href="/icons.svg#volume"/></svg><span>Sonido</span></button>
+      }
+      <button type="button" aria-label="Cambiar canal" title="Cambiar canal" (click)="replace.emit(); $event.stopPropagation()"><svg aria-hidden="true"><use href="/icons.svg#refresh"/></svg></button>
+      <button type="button" [attr.aria-label]="fullscreen() ? 'Salir de pantalla completa' : 'Pantalla completa'" [title]="fullscreen() ? 'Salir de pantalla completa' : 'Pantalla completa'" (click)="toggleFullscreen(); $event.stopPropagation()"><svg aria-hidden="true"><use [attr.href]="fullscreen() ? '/icons.svg#fullscreen-exit' : '/icons.svg#fullscreen'"/></svg></button>
+      <button type="button" aria-label="Quitar canal" title="Quitar canal" (click)="remove.emit(); $event.stopPropagation()"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button>
+    </div>
+  </footer>
+</div>

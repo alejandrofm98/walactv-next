@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -272,5 +273,28 @@ func TestRequestMediaWithRetryRecoversTransientTransportErrorAnd5xx(t *testing.T
 	body, _ := io.ReadAll(resp.Body)
 	if attempts != 3 || resp.StatusCode != http.StatusOK || string(body) != "ok" {
 		t.Fatalf("unexpected retry result: attempts=%d status=%d body=%q", attempts, resp.StatusCode, body)
+	}
+}
+
+func TestProbeFrameRateParsesFractionAndBounds(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want float64
+	}{
+		{"30000/1001", 29.97002997},
+		{"25/1", 25},
+		{"60", 60},
+		{"0/1001", 0},
+		{"abc", 0},
+		{"999/1", 0},
+	} {
+		got := probeFrameRate(tc.raw)
+		if math.Abs(got-tc.want) > 0.0001 {
+			t.Errorf("probeFrameRate(%q)=%v want %v", tc.raw, got, tc.want)
+		}
+	}
+	view := tracksView(&vodTrackInventory{revision: "r", video: &vodVideoInfo{Codec: "h264", Width: 1920, Height: 1080, FrameRate: 25}})
+	if view.Video == nil || view.Video.Codec != "h264" || view.Video.Width != 1920 || view.Video.Height != 1080 || view.Video.FrameRate != 25 {
+		t.Fatalf("video probe metadata was not exposed: %#v", view)
 	}
 }

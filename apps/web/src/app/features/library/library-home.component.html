@@ -1,10 +1,17 @@
           <section class="content-page home-page" [attr.aria-busy]="host.homeLoading()">
             <header class="home-heading">
-              <div><p class="home-kicker">{{ host.homeText('catalog') }}</p><h1>{{ host.homeText('home') }}</h1></div>
-              <nav class="home-shortcuts" [attr.aria-label]="host.homeText('exploreCatalog')">
-                <button class="home-shortcut" (click)="host.selectSection('movie')"><svg aria-hidden="true"><use href="/icons.svg#movie"/></svg>{{ host.homeText('movies') }}</button>
-                <button class="home-shortcut" (click)="host.selectSection('series')"><svg aria-hidden="true"><use href="/icons.svg#series"/></svg>{{ host.homeText('series') }}</button>
-              </nav>
+              <h1>{{ host.homeText('home') }}</h1>
+              <div class="home-heading-actions">
+                <button type="button" class="quick-chip home-language-chip" (click)="host.openHomeLanguagePicker($event.currentTarget)" [attr.aria-label]="'Idioma de la portada: ' + host.homeLanguageFilterLabel()" title="Idioma de películas y series en la portada">
+                  <svg class="quick-chip-icon" aria-hidden="true"><use href="/icons.svg#globe"/></svg>
+                  <span class="quick-chip-value">{{ host.homeLanguageFilterLabel() }}</span>
+                  <svg class="quick-chip-chevron" aria-hidden="true"><use href="/icons.svg#chevron-down"/></svg>
+                </button>
+                <nav class="home-shortcuts" [attr.aria-label]="host.homeText('exploreCatalog')">
+                  <button class="home-shortcut" (click)="host.selectSection('movie')"><svg aria-hidden="true"><use href="/icons.svg#movie"/></svg>{{ host.homeText('movies') }}</button>
+                  <button class="home-shortcut" (click)="host.selectSection('series')"><svg aria-hidden="true"><use href="/icons.svg#series"/></svg>{{ host.homeText('series') }}</button>
+                </nav>
+              </div>
             </header>
 
             @if (host.homeFeatured(); as featured) {
@@ -19,10 +26,7 @@
                   }
                 }
                 <div class="home-featured-content">
-                  <div class="home-featured-heading">
-                    <p class="home-featured-label"><span aria-hidden="true"></span> {{ host.homeText('availableInIptv') }}</p>
-                    <h2 id="home-feature-title">{{ host.homeFeaturedMetadata()?.title || host.displayTitle(featured.title, featured.kind) }}</h2>
-                  </div>
+                  <h2 id="home-feature-title">{{ host.homeFeaturedMetadata()?.title || host.displayTitle(featured.title, featured.kind) }}</h2>
                   @if (host.homeFeaturedMetadata()?.overview) { <p class="home-featured-overview">{{ host.homeFeaturedMetadata()?.overview }}</p> }
                   <ul class="home-featured-meta" [attr.aria-label]="host.homeText('titleInformation')">
                     <li>{{ featured.kind === 'movie' ? host.homeText('movie') : host.homeText('seriesSingular') }}</li>
@@ -31,7 +35,7 @@
                   </ul>
                   <div class="home-featured-actions">
                     <a class="home-featured-primary" [routerLink]="host.itemUrl(featured)" [state]="host.contentNavigationState(featured.kind + ':' + featured.id)" [attr.data-content-key]="featured.kind + ':' + featured.id" (click)="host.rememberCatalogContext($event, featured.kind + ':' + featured.id)"><svg aria-hidden="true"><use href="/icons.svg#play"/></svg>{{ host.homeText('viewOptions') }}</a>
-                    <button class="home-featured-secondary" (click)="host.selectSection(featured.kind)">{{ host.homeText('explore') }} {{ featured.kind === 'movie' ? host.homeText('moviesLower') : host.homeText('seriesLower') }}</button>
+                    <button class="home-featured-secondary" (click)="host.selectSection(featured.kind)">Ver {{ featured.kind === 'movie' ? 'películas' : 'series' }}</button>
                   </div>
                 </div>
               </section>
@@ -44,13 +48,13 @@
 
             @if (host.progressLoading() && !host.progress().length) {
               <section class="continue-row home-continue home-progress-loading" aria-busy="true" aria-label="Cargando progreso">
-                <div class="home-section-heading"><div><p class="home-section-kicker">{{ host.homeText('resumePlayback') }}</p><h2>{{ host.homeText('continueWatching') }}</h2></div></div>
+                <div class="home-section-heading"><h2>{{ host.homeText('continueWatching') }}</h2></div>
                 <div class="home-progress-skeleton-row" aria-hidden="true"><span></span><span></span><span></span></div>
               </section>
             }
             @if (host.progress().length) {
               <section class="continue-row home-continue" aria-labelledby="home-continue-title">
-                <div class="home-section-heading"><div><p class="home-section-kicker">{{ host.progressSource() === 'trakt' ? host.homeText('traktProgress') : host.homeText('resumePlayback') }}</p><h2 id="home-continue-title">{{ host.homeText('continueWatching') }}</h2></div></div>
+                <div class="home-section-heading"><h2 id="home-continue-title">{{ host.homeText('continueWatching') }}</h2></div>
                 @if (host.progressActionError()) { <p class="inline-error" role="alert">{{ host.progressActionError() }}</p> }
                 @if (actionErrorKey(); as key) { @if (host.libraryActionError(key); as message) { <p class="inline-error" role="alert">{{ message }}</p> } }
                 <div class="progress-list home-progress-list" (scroll)="onProgressScroll()">
@@ -94,7 +98,7 @@
             @for (row of host.homeRecommendations(); track row.id) {
               <section class="recommendation-shelf home-shelf" [attr.aria-label]="host.homeRecommendationTitle(row)">
                 <div class="home-section-heading">
-                  <div><p class="home-section-kicker">{{ host.homeRecommendationKicker(row) }}</p><h2>{{ host.homeRecommendationTitle(row) }}</h2></div>
+                  <h2>{{ host.homeRecommendationTitle(row) }}</h2>
                   @if (row.id.startsWith('cinemeta-')) { <button class="home-row-link" [attr.aria-label]="host.homeText('viewCatalog') + ' ' + host.homeText(row.id === 'cinemeta-series' ? 'seriesLower' : 'moviesLower')" (click)="host.selectSection(row.id === 'cinemeta-series' ? 'series' : 'movie')">{{ host.homeText('viewCatalog') }} <svg aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg></button> }
                 </div>
                 <div class="recommendation-track home-recommendation-track" role="region" tabindex="0" [attr.aria-roledescription]="host.homeText('carousel')" [attr.aria-label]="host.homeRecommendationTitle(row) + ', ' + host.homeText('scrollForMore')">
@@ -168,7 +172,7 @@
                       <span class="progress-menu-status-dot" [class.is-watched]="state.watched" [class.is-hidden]="state.hidden" aria-hidden="true"></span>
                       <div>
                         <p class="progress-menu-state-label">{{ host.libraryStateLabel(state) }}</p>
-                        <p class="progress-menu-sync" [class.is-pending]="state.syncStatus === 'pending'" [class.is-failed]="state.syncStatus === 'failed'">{{ host.librarySyncDescription(state) }}</p>
+                        @if (state.syncStatus === 'pending' || state.syncStatus === 'failed') { <p class="progress-menu-sync" [class.is-pending]="state.syncStatus === 'pending'" [class.is-failed]="state.syncStatus === 'failed'">{{ host.librarySyncDescription(state) }}</p> }
                       </div>
                     </div>
                     <div class="progress-menu-divider" aria-hidden="true"></div>

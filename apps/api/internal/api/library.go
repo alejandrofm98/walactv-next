@@ -127,24 +127,33 @@ func (a *API) resolveEpisodeDestinations(ctx context.Context, userID string, con
 	if len(indexKeys) == 0 {
 		return out, nil
 	}
-	rows, err := a.cfg.DB.Query(ctx, `SELECT c.payload->>'contentKey',src.id,c.payload->>'seriesId',c.payload->>'itemId',
-		(c.payload->>'season')::integer,(c.payload->>'episode')::integer
-		FROM source_catalogs c
-		JOIN sources src ON src.id=c.source_id
-		JOIN source_catalog_state cs ON cs.source_id=src.id AND cs.active_generation>0
-		JOIN source_catalog_entries parent ON parent.source_id=src.id AND parent.generation=cs.active_generation AND parent.kind='series' AND parent.id=c.payload->>'seriesId'
-		WHERE src.user_id=$1 AND c.catalog_key=ANY($2::text[])
-			AND (c.payload->>'itemId') ~ '^[0-9]{1,32}$'
-			AND (c.payload->>'season') ~ '^[0-9]{1,6}$' AND (c.payload->>'episode') ~ '^[0-9]{1,6}$'
-		ORDER BY c.payload->>'contentKey',src.id,parent.id,c.payload->>'itemId'`, userID, indexKeys)
+	rows, err := a.cfg.DB.Query(ctx, `SELECT content_key,source_id,series_id,item_id,season,episode FROM (
+			SELECT c.payload->>'contentKey' AS content_key,src.id AS source_id,c.payload->>'seriesId' AS series_id,c.payload->>'itemId' AS item_id,
+				(c.payload->>'season')::integer AS season,(c.payload->>'episode')::integer AS episode
+			FROM source_catalogs c
+			JOIN sources src ON src.id=c.source_id
+			JOIN source_catalog_state cs ON cs.source_id=src.id AND cs.active_generation>0
+			JOIN source_catalog_entries parent ON parent.source_id=src.id AND parent.generation=cs.active_generation AND parent.kind='series' AND parent.id=c.payload->>'seriesId'
+			WHERE src.user_id=$1 AND c.catalog_key=ANY($2::text[])
+				AND (c.payload->>'itemId') ~ '^[0-9]{1,32}$'
+				AND (c.payload->>'season') ~ '^[0-9]{1,6}$' AND (c.payload->>'episode') ~ '^[0-9]{1,6}$'
+			UNION ALL
+			SELECT se.content_key,src.id,se.series_id,se.id,se.season,se.episode
+			FROM source_catalog_episodes se
+			JOIN sources src ON src.id=se.source_id AND src.user_id=$1
+			JOIN source_catalog_state cs ON cs.source_id=se.source_id AND cs.active_generation=se.generation AND cs.active_generation>0
+			JOIN source_catalog_entries parent ON parent.source_id=se.source_id AND parent.generation=se.generation AND parent.kind='series' AND parent.id=se.series_id
+			WHERE se.content_key=ANY($3::text[])
+		) resolved
+		ORDER BY content_key,source_id,series_id,item_id`, userID, indexKeys, contentKeys)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	for rows.Next() {
 		var key, sourceID, seriesID, itemID string
 		var season, episode int
 		if err := rows.Scan(&key, &sourceID, &seriesID, &itemID, &season, &episode); err != nil {
+			rows.Close()
 			return nil, err
 		}
 		if _, exists := out[key]; !exists {
@@ -152,7 +161,60 @@ func (a *API) resolveEpisodeDestinations(ctx context.Context, userID string, con
 		}
 	}
 	if err := rows.Err(); err != nil {
+		rows.Close()
 		return nil, err
+	}
+	rows.Close()
+
+	missing := make([]string, 0)
+	missingSet := make(map[string]struct{})
+	for _, key := range contentKeys {
+		if key == "" {
+			continue
+		}
+		if _, resolved := out[key]; resolved {
+			continue
+		}
+		if _, seen := missingSet[key]; seen {
+			continue
+		}
+		missingSet[key] = struct{}{}
+		missing = append(missing, key)
+	}
+	if len(missing) > 0 && len(a.cfg.IdentityKey) > 0 {
+		// Episodes already queued by the automatic scanner can resolve their
+		// exact destination from the stable content key even before the source
+		// episode list is cached.
+		rows, err := a.cfg.DB.Query(ctx, `SELECT er.source_id,er.series_item_id,er.episode_item_id,er.season_number,er.episode_number,s.account_key
+			FROM tmdb_episode_resolutions er
+			JOIN sources s ON s.id=er.source_id AND s.user_id=$1
+			JOIN source_catalog_state cs ON cs.source_id=er.source_id AND cs.active_generation=er.generation AND cs.active_generation>0
+			JOIN source_catalog_entries parent ON parent.source_id=er.source_id AND parent.generation=er.generation AND parent.kind='series' AND parent.id=er.series_item_id
+			JOIN tmdb_item_resolutions r ON r.user_id=$1 AND r.source_id=er.source_id AND r.kind='series' AND r.item_id=er.series_item_id AND r.fingerprint=er.parent_fingerprint AND r.status='resolved' AND r.external_ids_checked=true AND r.canonical_id=er.tmdb_series_id AND r.expires_at>now()
+			JOIN source_automatic_identity_queue q ON q.source_id=er.source_id AND q.kind='series' AND q.item_id=er.series_item_id AND q.generation=er.generation AND q.state='complete'
+			WHERE er.state<>'paused'
+			ORDER BY er.source_id,er.series_item_id,er.season_number,er.episode_number,er.episode_item_id`, userID)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var sourceID, seriesID, episodeID, accountKey string
+			var season, episode int
+			if rows.Scan(&sourceID, &seriesID, &episodeID, &season, &episode, &accountKey) != nil {
+				continue
+			}
+			if !numericID(seriesID) || !numericID(episodeID) || accountKey == "" {
+				continue
+			}
+			key := stableContentKey(a.cfg.IdentityKey, accountKey, "episode", episodeID)
+			if _, wanted := missingSet[key]; !wanted {
+				continue
+			}
+			if _, exists := out[key]; !exists {
+				out[key] = map[string]any{"sourceId": sourceID, "itemId": episodeID, "seriesId": seriesID, "season": season, "episode": episode}
+			}
+		}
+		rows.Close()
 	}
 	return out, nil
 }

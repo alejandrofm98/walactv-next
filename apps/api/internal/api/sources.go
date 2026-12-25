@@ -25,6 +25,7 @@ import (
 
 type source struct {
 	ID, UserID, Label, AccountKey, Fingerprint string
+	Kind                                       string
 	PlaylistURL, Base, Username, Password      string
 	ExpiresAt                                  time.Time
 	AbsoluteExpiresAt                          time.Time
@@ -73,8 +74,9 @@ type Episode struct {
 }
 
 type category struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Count int    `json:"count,omitempty"`
 }
 
 type playback struct {
@@ -287,7 +289,9 @@ func (a *API) listSources(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) createSource(w http.ResponseWriter, r *http.Request) {
 	var input struct {
+		SourceType  string `json:"sourceType"`
 		PlaylistURL string `json:"playlistUrl"`
+		ServerURL   string `json:"serverUrl"`
 		Username    string `json:"username"`
 		Password    string `json:"password"`
 	}
@@ -295,38 +299,83 @@ func (a *API) createSource(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "INVALID_INPUT", "Solicitud de fuente no válida.")
 		return
 	}
-	if input.Username != "" || input.Password != "" {
-		if input.PlaylistURL != "" || input.Username == "" || input.Password == "" || len(input.Username) > 256 || len(input.Password) > 512 {
+	kind := normalizeSourceKind(input.SourceType)
+	if kind == "" {
+		writeError(w, 400, "INVALID_INPUT", "Tipo de fuente no válido.")
+		return
+	}
+	base, username, password, host := "", "", "", ""
+	label, maxConn := "Lista privada", 1
+	if kind == sourceKindM3U {
+		if input.ServerURL != "" || input.Username != "" || input.Password != "" || strings.TrimSpace(input.PlaylistURL) == "" || len(input.PlaylistURL) > m3uMaxURLBytes {
 			writeError(w, 400, "INVALID_INPUT", "Solicitud de fuente no válida.")
 			return
 		}
-		var err error
-		input.PlaylistURL, err = configuredProviderPlaylist(a.cfg.ProviderURL, input.Username, input.Password)
-		if err != nil {
-			writeError(w, 503, "PROVIDER_NOT_CONFIGURED", "El proveedor IPTV no está configurado.")
+		parsed, err := parseM3USourceURL(input.PlaylistURL, a.cfg.ProviderPorts)
+		if err != nil || !a.private.allowedHost(parsed.Host) {
+			writeError(w, 400, "INVALID_SOURCE", "La URL de la lista M3U no está permitida.")
 			return
 		}
-	}
-	base, username, password, host, err := parsePlaylistURL(input.PlaylistURL)
-	if err != nil || !a.private.allowedHost(host) {
-		writeError(w, 400, "INVALID_SOURCE", "La URL de la lista no está permitida.")
-		return
-	}
-	ctx, cancel := requestContext(r, 15*time.Second)
-	defer cancel()
-	info, err := a.private.providerCall(ctx, base, username, password, "", nil)
-	if err != nil || !accountActive(info) {
-		writeError(w, 502, "SOURCE_REJECTED", "El proveedor no aceptó esta cuenta.")
-		return
-	}
-	userInfo, _ := info["user_info"].(map[string]any)
-	maxConn := asInt(userInfo["max_connections"])
-	if maxConn < 1 || maxConn > 64 {
-		maxConn = 1
+		ctx, cancel := requestContext(r, 15*time.Second)
+		err = a.private.validateM3UPlaylist(ctx, parsed)
+		cancel()
+		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+				writeError(w, 504, "UPSTREAM_TIMEOUT", "La lista M3U tardó demasiado en responder.")
+			} else {
+				writeError(w, 502, "SOURCE_REJECTED", "La lista M3U no está disponible o no es válida.")
+			}
+			return
+		}
+		base, host = parsed.Base, parsed.Host
+		input.PlaylistURL = parsed.URL
+		label, maxConn = "Lista M3U", 1
+	} else {
+		if input.ServerURL != "" || input.Username != "" || input.Password != "" {
+			if input.PlaylistURL != "" || input.Username == "" || input.Password == "" || len(input.Username) > 256 || len(input.Password) > 512 || len(input.ServerURL) > 2048 {
+				writeError(w, 400, "INVALID_INPUT", "Solicitud de fuente no válida.")
+				return
+			}
+			var err error
+			if strings.TrimSpace(input.ServerURL) != "" {
+				input.PlaylistURL, err = configuredProviderPlaylistWithPorts(input.ServerURL, input.Username, input.Password, a.cfg.ProviderPorts)
+				if err != nil {
+					writeError(w, 400, "INVALID_SOURCE", "El servidor del proveedor no es válido.")
+					return
+				}
+			} else if input.ServerURL != "" {
+				writeError(w, 400, "INVALID_INPUT", "Solicitud de fuente no válida.")
+				return
+			} else {
+				input.PlaylistURL, err = configuredProviderPlaylistWithPorts(a.cfg.ProviderURL, input.Username, input.Password, a.cfg.ProviderPorts)
+				if err != nil {
+					writeError(w, 503, "PROVIDER_NOT_CONFIGURED", "El proveedor IPTV no está configurado.")
+					return
+				}
+			}
+		}
+		var err error
+		base, username, password, host, err = parsePlaylistURLWithPorts(input.PlaylistURL, a.cfg.ProviderPorts)
+		if err != nil || !a.private.allowedHost(host) {
+			writeError(w, 400, "INVALID_SOURCE", "La URL de la lista no está permitida.")
+			return
+		}
+		ctx, cancel := requestContext(r, 15*time.Second)
+		info, providerErr := a.private.providerCall(ctx, base, username, password, "", nil)
+		cancel()
+		if providerErr != nil || !accountActive(info) {
+			writeError(w, 502, "SOURCE_REJECTED", "El proveedor no aceptó esta cuenta.")
+			return
+		}
+		userInfo, _ := info["user_info"].(map[string]any)
+		maxConn = asInt(userInfo["max_connections"])
+		if maxConn < 1 || maxConn > 64 {
+			maxConn = 1
+		}
+		input.PlaylistURL = strings.TrimSpace(input.PlaylistURL)
 	}
 	user := requestSession(r)
-	accountKey := a.private.identityKey(base, username)
-	fingerprint := a.private.fingerprint(base, username)
+	accountKey, fingerprint := a.private.sourceIdentity(kind, base, username, input.PlaylistURL)
 	id, err := randomToken(18)
 	if err != nil {
 		writeError(w, 500, "INTERNAL", "No se pudo crear la fuente.")
@@ -337,7 +386,7 @@ func (a *API) createSource(w http.ResponseWriter, r *http.Request) {
 	if abs.IsZero() {
 		abs = now.Add(12 * time.Hour)
 	}
-	created := &source{ID: id, UserID: user.User.ID, Label: "Lista privada", AccountKey: accountKey, Fingerprint: fingerprint, PlaylistURL: strings.TrimSpace(input.PlaylistURL), Base: base, Username: username, Password: password, ExpiresAt: minTime(now.Add(30*time.Minute), abs), AbsoluteExpiresAt: abs, Activity: now, VerifiedAt: now, MaxConnections: maxConn, Saved: a.cfg.DB != nil}
+	created := &source{ID: id, UserID: user.User.ID, Label: label, Kind: kind, AccountKey: accountKey, Fingerprint: fingerprint, PlaylistURL: input.PlaylistURL, Base: base, Username: username, Password: password, ExpiresAt: minTime(now.Add(30*time.Minute), abs), AbsoluteExpiresAt: abs, Activity: now, VerifiedAt: now, MaxConnections: maxConn, Saved: a.cfg.DB != nil}
 	a.private.storeMu.Lock()
 	storeCtx, storeCancel := requestContext(r, 5*time.Second)
 	defer storeCancel()
@@ -746,6 +795,10 @@ func (s *privateState) ensureSourceActive(ctx context.Context, src *source) erro
 		s.mu.Unlock()
 		return errSourceRemoved
 	}
+	if src.isM3U() {
+		s.mu.Unlock()
+		return nil
+	}
 	if !src.VerifiedAt.IsZero() && now.Sub(src.VerifiedAt) < 60*time.Second {
 		s.mu.Unlock()
 		return nil
@@ -936,6 +989,17 @@ func (s *privateState) catalog(ctx context.Context, src *source, typ, id string)
 
 func (s *privateState) fetchCatalog(ctx context.Context, src *source, typ, id string) (catalogData, error) {
 	data := catalogData{categories: map[string][]category{}, items: map[string][]CatalogItem{}, episodes: map[string][]Episode{}}
+	if src.isM3U() {
+		full, err := s.parseM3UData(ctx, src)
+		if err != nil {
+			return data, err
+		}
+		data.categories[typ] = full.categories[typ]
+		if id != "" {
+			data.items[typ+":"+id] = full.items[typ+":"+id]
+		}
+		return data, nil
+	}
 	catAction, streamAction := "get_live_categories", "get_live_streams"
 	idField := "stream_id"
 	switch typ {
@@ -966,6 +1030,9 @@ func (s *privateState) fetchCatalog(ctx context.Context, src *source, typ, id st
 }
 
 func (s *privateState) episodes(ctx context.Context, src *source, seriesID string) (catalogData, error) {
+	if src.isM3U() {
+		return s.m3uEpisodes(ctx, src, seriesID)
+	}
 	key := src.ID + ":episodes:" + seriesID
 	s.mu.Lock()
 	if data, ok := s.catalogs[key]; ok && time.Now().Before(data.expires) {
@@ -1131,11 +1198,15 @@ func (s *privateState) dialMediaPublic(ctx context.Context, network, address str
 
 func (s *privateState) dialPublicHost(ctx context.Context, network, host, port string) (net.Conn, error) {
 	dialer := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
-	return dialPublicHostWith(ctx, network, host, port, resolvePublicHost, dialer.DialContext)
+	return dialPublicHostWithPorts(ctx, network, host, port, s.cfg.ProviderPorts, resolvePublicHost, dialer.DialContext)
 }
 
 func dialPublicHostWith(ctx context.Context, network, host, port string, lookup func(context.Context, string) ([]netip.Addr, error), dial func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
-	if port != "80" && port != "443" {
+	return dialPublicHostWithPorts(ctx, network, host, port, nil, lookup, dial)
+}
+
+func dialPublicHostWithPorts(ctx context.Context, network, host, port string, extraPorts []string, lookup func(context.Context, string) ([]netip.Addr, error), dial func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
+	if port != "80" && port != "443" && !portAllowedIn(port, extraPorts) {
 		return nil, errors.New("provider port is not allowed")
 	}
 	ips, err := lookup(ctx, host)
@@ -1154,11 +1225,15 @@ func resolvePublicHost(ctx context.Context, host string) ([]netip.Addr, error) {
 
 func (s *privateState) dialMediaPublicHost(ctx context.Context, network, host, port string) (net.Conn, error) {
 	dialer := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
-	return dialMediaHostWith(ctx, network, host, port, resolveMediaHost, dialer.DialContext)
+	return dialMediaHostWithPorts(ctx, network, host, port, s.cfg.ProviderPorts, resolveMediaHost, dialer.DialContext)
 }
 
 func dialMediaHostWith(ctx context.Context, network, host, port string, lookup func(context.Context, string) ([]netip.Addr, error), dial func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
-	if !mediaDialPortAllowed(port) {
+	return dialMediaHostWithPorts(ctx, network, host, port, nil, lookup, dial)
+}
+
+func dialMediaHostWithPorts(ctx context.Context, network, host, port string, extraPorts []string, lookup func(context.Context, string) ([]netip.Addr, error), dial func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
+	if !mediaDialPortAllowedWithExtras(port, extraPorts) {
 		return nil, mediaPolicyError{cause: diagnosticDestinationRejected}
 	}
 	ips, err := lookup(ctx, host)
@@ -1177,12 +1252,7 @@ func dialMediaHostWith(ctx context.Context, network, host, port string, lookup f
 }
 
 func mediaDialPortAllowed(port string) bool {
-	switch port {
-	case "80", "443", "8000", "8080", "8081", "8443", "8880", "8888":
-		return true
-	default:
-		return false
-	}
+	return mediaDialPortAllowedWithExtras(port, nil)
 }
 
 func resolveMediaHost(ctx context.Context, host string) ([]netip.Addr, error) {
@@ -1276,6 +1346,10 @@ func (s *privateState) fingerprint(base, username string) string {
 }
 
 func configuredProviderPlaylist(raw, username, password string) (string, error) {
+	return configuredProviderPlaylistWithPorts(raw, username, password, nil)
+}
+
+func configuredProviderPlaylistWithPorts(raw, username, password string, extraPorts []string) (string, error) {
 	provider, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || provider == nil || provider.Host == "" || (provider.Scheme != "http" && provider.Scheme != "https") || provider.User != nil || provider.RawQuery != "" || provider.Fragment != "" || (provider.Path != "" && provider.Path != "/") {
 		return "", errInvalidSource
@@ -1283,13 +1357,17 @@ func configuredProviderPlaylist(raw, username, password string) (string, error) 
 	provider.Path = "/get.php"
 	provider.RawQuery = url.Values{"username": {username}, "password": {password}}.Encode()
 	playlist := provider.String()
-	if _, _, _, _, err := parsePlaylistURL(playlist); err != nil {
+	if _, _, _, _, err := parsePlaylistURLWithPorts(playlist, extraPorts); err != nil {
 		return "", errInvalidSource
 	}
 	return playlist, nil
 }
 
 func parsePlaylistURL(raw string) (base, username, password, host string, err error) {
+	return parsePlaylistURLWithPorts(raw, nil)
+}
+
+func parsePlaylistURLWithPorts(raw string, extraPorts []string) (base, username, password, host string, err error) {
 	u, e := url.Parse(strings.TrimSpace(raw))
 	if e != nil || u == nil {
 		return "", "", "", "", errInvalidSource
@@ -1311,7 +1389,7 @@ func parsePlaylistURL(raw string) (base, username, password, host string, err er
 		}
 	}
 	host = u.Hostname()
-	if host == "" || u.Port() != "" && (u.Port() != "80" && u.Port() != "443") {
+	if host == "" || !providerControlPortAllowed(u.Scheme, u.Port(), extraPorts) {
 		return "", "", "", "", errInvalidSource
 	}
 	if u.Scheme == "https" && u.Port() == "80" || u.Scheme == "http" && u.Port() == "443" {
@@ -1386,7 +1464,7 @@ func parseCategories(raw map[string]any) []category {
 		id := toString(row["category_id"])
 		name := toString(row["category_name"])
 		if numericID(id) && name != "" {
-			out = append(out, category{id, name})
+			out = append(out, category{ID: id, Name: name})
 		}
 	}
 	return out

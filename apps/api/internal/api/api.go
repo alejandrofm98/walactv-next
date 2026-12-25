@@ -30,6 +30,7 @@ type Config struct {
 	EncryptionKey            []byte
 	AllowedHosts             []string
 	ProviderURL              string
+	ProviderPorts            []string
 	HTTPClient               *http.Client // supplied only by deterministic tests
 	TMDBToken                string
 	TraktClientID            string
@@ -61,6 +62,8 @@ type API struct {
 	automaticKeys    map[string]*automaticIdentityKey
 	automaticWorkMu  sync.Mutex
 	automaticWork    map[string]map[string]context.CancelFunc
+	autoPriorityMu   sync.Mutex
+	autoPriority     map[string]time.Time
 	backgroundMu     sync.Mutex
 	backgroundClosed bool
 	backgroundWG     sync.WaitGroup
@@ -78,7 +81,10 @@ var apiContractCapabilities = []string{
 	"cinemeta-discovery",
 	"library-item-state",
 	"live-channel-navigation",
+	"live-guide-batch",
 	"live-playback-diagnostics",
+	"m3u-playlist-sources",
+	"per-user-xtream-provider",
 	"series-follows",
 	"unified-vod-catalog",
 }
@@ -314,6 +320,10 @@ func (a *API) routes() {
 	a.mux.Handle("GET /api/v1/sources/{id}/live/{itemId}/guide", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
 		a.auth(http.HandlerFunc(a.getLiveGuide)).ServeHTTP(w, r)
+	}))
+	a.mux.Handle("GET /api/v1/sources/{id}/live/guides", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "private, no-store")
+		a.auth(http.HandlerFunc(a.getLiveGuidesBatch)).ServeHTTP(w, r)
 	}))
 	a.mux.Handle("GET /api/v1/sources/{id}/live/{itemId}/neighbors", a.auth(http.HandlerFunc(a.getLiveChannelNavigation)))
 	a.mux.Handle("GET /api/v1/sources/{id}/items/{kind}/{itemId}/versions", a.auth(http.HandlerFunc(a.getItemVersions)))

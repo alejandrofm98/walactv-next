@@ -68,6 +68,11 @@ func (a *API) claimAutomaticIdentityPreferred(ctx context.Context, preferred str
 		return claim, err
 	}
 	claim.token = token
+	if prioritized, err := a.claimPrioritizedAutomaticIdentity(ctx, token); err == nil {
+		return prioritized, nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return claim, err
+	}
 	// Separate fixed predicates let PostgreSQL use the partial due indexes even
 	// with a large catalog. Expired leases are recovered before new work.
 	queries := []struct{ predicate, order string }{

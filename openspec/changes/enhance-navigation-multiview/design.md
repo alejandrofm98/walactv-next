@@ -1,0 +1,8 @@
+# Design
+
+- La paleta se centraliza en tokens `:root` de `apps/web/src/styles.css`; todos los componentes usan `var(--color-*)` para acentos y superficies, y los colores hardcodeados se migraron de tonos cálidos (hue 60–95) a grafito frío (hue 264) o acento rosa coral (hue 338–352).
+- El orden del catálogo (`default|az|za`) se aplica en `visibleCatalogItems()` sobre la página cargada y se persiste por usuario y sección en `localStorage`; no altera la consulta ni la paginación del servidor.
+- La guía TV reutiliza `LiveGuide.programs` (máximo 32 entradas del proveedor) y el lote `GET /live/guides`. El cliente guarda la marca de tiempo de cada guía, la considera caducada a los 180 s y programa un refresco acotado (máximo 4 canales por ciclo) solo en Directo sin búsqueda. Un cooldown de 60 s evita repetir peticiones cuando el lote llega incompleto por el límite del proveedor.
+- Multivista usa los endpoints existentes `POST /playbacks`, `POST /playbacks/{id}/heartbeat`, `DELETE /playbacks/{id}` y el proxy de medios. Cada recuadro es un componente independiente que abre su propio playback, mantiene heartbeat cada 5 s, destruye Hls/vídeo y cierra el playback al desmontarse o cambiar de canal. El límite `max_connections` del proveedor se respeta en la API; un 409 `PLAYBACK_LIMIT` se presenta como error recuperable del recuadro.
+- Picture-in-Picture usa la API nativa `HTMLVideoElement.requestPictureInPicture()` cuando `document.pictureInPictureEnabled` es true; si no está disponible, el botón no se muestra. Al salir de la ruta del reproductor el elemento vídeo se desmonta y el navegador cierra el PiP.
+- La sección inicial solo redirige la primera carga de `/` cuando hay una única fuente activa; evita interceptar clics posteriores en Inicio.

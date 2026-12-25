@@ -8,10 +8,10 @@ export interface Session { user: User; csrfToken: string; }
 export interface AccountLanguageOption { code: string; name: string; catalogLanguage: string; }
 export interface AccountPreferences { language: string; languages: AccountLanguageOption[]; progressSource: 'trakt'|'local'; }
 export interface Source { id: string; label: string; accountKey: string; expiresAt: string; saved?: boolean; }
-export interface Category { id: string; name: string; }
+export interface Category { id: string; name: string; count?: number; }
 export interface CatalogItem { id: string; title: string; kind: CatalogKind; containerExtension?: string; contentKey?: string; categoryId: string; categoryName?: string; language: string; imageUrl?: string; fallbackImageUrl?: string; rating?: number; genres?: string[]; variantCount?: number; }
 export interface LiveGuideProgram { title: string; startsAt: string; endsAt: string; }
-export interface LiveGuide { status: 'ready' | 'empty' | 'unsupported' | 'unavailable'; current?: LiveGuideProgram; next?: LiveGuideProgram; }
+export interface LiveGuide { status: 'ready' | 'empty' | 'unsupported' | 'unavailable'; current?: LiveGuideProgram; next?: LiveGuideProgram; programs?: LiveGuideProgram[]; }
 export interface LiveChannelNavigation { current: CatalogItem; previous?: CatalogItem; next?: CatalogItem; number: number; total: number; }
 export interface CatalogPage { items: CatalogItem[]; total: number; page: number; pageSize: number; hasMore?: boolean; }
 export interface DiscoveryItem extends CatalogItem { externalId: string; }
@@ -22,7 +22,8 @@ export interface CatalogStatus { status: 'empty' | 'syncing' | 'ready' | 'error'
 export interface Episode { id: string; title: string; season: number; episode: number; containerExtension: string; contentKey?: string; externalId?: string; }
 export interface Playback { id: string; url: string; format: 'hls' | 'file'; title: string; contentKey: string; identityKeys?: string[]; expiresAt: string; }
 export interface VodTrack { id: string; type: 'audio' | 'subtitle'; language?: string; label: string; codec?: string; selectable: boolean; unavailable?: string; }
-export interface VodTracks { status: 'complete' | 'partial' | 'unavailable'; revision?: string; tracks: VodTrack[]; reason?: string; }
+export interface VodTrackVideoInfo { codec?: string; width?: number; height?: number; frameRate?: number; }
+export interface VodTracks { status: 'complete' | 'partial' | 'unavailable'; revision?: string; tracks: VodTrack[]; video?: VodTrackVideoInfo; reason?: string; }
 export interface TranscodePlayback { playbackId: string; generation: string; manifestUrl: string; offsetSeconds: number; durationSeconds: number; audioTrackId?: string; subtitleTrackId?: string; }
 export interface PlaybackFailureDiagnostic {
   cause: string;

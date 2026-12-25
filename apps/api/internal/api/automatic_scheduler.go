@@ -61,6 +61,9 @@ func (a *API) runAutomaticScheduler(ctx context.Context) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for {
+		reconcileCtx, reconcileCancel := context.WithTimeout(ctx, 5*time.Second)
+		a.reconcileProgressIdentityQueue(reconcileCtx)
+		reconcileCancel()
 		a.scheduleDueCatalogs(ctx)
 		select {
 		case <-ctx.Done():

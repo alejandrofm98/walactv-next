@@ -20,32 +20,32 @@
   border: 1px solid oklch(100% 0 0 / 0.07);
   border-radius: 18px;
   background:
-    radial-gradient(ellipse at 64% 26%, oklch(38% 0.045 72 / 0.42), transparent 58%),
-    linear-gradient(155deg, oklch(22% 0.018 72), oklch(13% 0.012 70));
+    radial-gradient(ellipse at 64% 26%, oklch(38% 0.052 338 / 0.42), transparent 58%),
+    linear-gradient(155deg, oklch(22% 0.011 264), oklch(13% 0.007 264));
   box-shadow: var(--shadow-card);
   transition: transform 0.24s var(--ease-out), border-color 0.24s var(--ease-out), box-shadow 0.24s var(--ease-out);
 }
 .favorite-card:hover .saved-poster {
   transform: translateY(-5px);
   border-color: color-mix(in oklab, var(--color-accent) 46%, var(--color-line));
-  box-shadow: 0 22px 46px oklch(2% 0.008 70 / 0.52);
+  box-shadow: 0 22px 46px oklch(2% 0.005 264 / 0.52);
 }
-.saved-tone-0 { background: radial-gradient(ellipse at 25% 28%, oklch(40% 0.06 70 / 0.5), transparent 55%), linear-gradient(150deg, oklch(23% 0.022 68), oklch(13% 0.012 70) 78%); }
-.saved-tone-1 { background: radial-gradient(ellipse at 70% 60%, oklch(35% 0.06 250 / 0.42), transparent 55%), linear-gradient(150deg, oklch(21% 0.022 250), oklch(13% 0.012 70) 78%); }
-.saved-tone-2 { background: radial-gradient(ellipse at 30% 70%, oklch(38% 0.07 25 / 0.46), transparent 55%), linear-gradient(150deg, oklch(22% 0.03 25), oklch(13% 0.012 70) 78%); }
-.saved-tone-3 { background: radial-gradient(ellipse at 70% 25%, oklch(38% 0.06 95 / 0.42), transparent 55%), linear-gradient(150deg, oklch(22% 0.025 88), oklch(13% 0.012 70) 78%); }
-.saved-tone-4 { background: radial-gradient(ellipse at 35% 40%, oklch(34% 0.05 160 / 0.42), transparent 55%), linear-gradient(150deg, oklch(21% 0.025 160), oklch(13% 0.012 70) 78%); }
+.saved-tone-0 { background: radial-gradient(ellipse at 25% 28%, oklch(40% 0.069 338 / 0.5), transparent 55%), linear-gradient(150deg, oklch(23% 0.013 264), oklch(13% 0.007 264) 78%); }
+.saved-tone-1 { background: radial-gradient(ellipse at 70% 60%, oklch(35% 0.06 250 / 0.42), transparent 55%), linear-gradient(150deg, oklch(21% 0.022 250), oklch(13% 0.007 264) 78%); }
+.saved-tone-2 { background: radial-gradient(ellipse at 30% 70%, oklch(38% 0.07 25 / 0.46), transparent 55%), linear-gradient(150deg, oklch(22% 0.03 25), oklch(13% 0.007 264) 78%); }
+.saved-tone-3 { background: radial-gradient(ellipse at 70% 25%, oklch(38% 0.069 338 / 0.42), transparent 55%), linear-gradient(150deg, oklch(22% 0.015 264), oklch(13% 0.007 264) 78%); }
+.saved-tone-4 { background: radial-gradient(ellipse at 35% 40%, oklch(34% 0.05 160 / 0.42), transparent 55%), linear-gradient(150deg, oklch(21% 0.025 160), oklch(13% 0.007 264) 78%); }
 .saved-poster::after {
   position: absolute;
   inset: 44% 0 0;
   content: "";
-  background: linear-gradient(0deg, oklch(5% 0.008 70 / 0.7), transparent);
+  background: linear-gradient(0deg, oklch(5% 0.005 264 / 0.7), transparent);
   pointer-events: none;
 }
 .saved-poster .poster-art { position: absolute; z-index: 0; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: transform 0.45s var(--ease-out); }
 .favorite-card:hover .saved-poster .poster-art { transform: scale(1.04); }
 .saved-poster.is-live .poster-art { inset: 16% 14%; width: 72%; height: 52%; object-fit: contain; filter: drop-shadow(0 6px 14px oklch(0% 0 0 / 0.42)); }
-.saved-poster .poster-art-fallback { position: absolute; z-index: 0; inset: 0; display: grid; place-items: center; color: oklch(92% 0.012 82 / 0.24); }
+.saved-poster .poster-art-fallback { position: absolute; z-index: 0; inset: 0; display: grid; place-items: center; color: oklch(92% 0.006 264 / 0.24); }
 .saved-poster .poster-art-fallback svg { width: 42px; height: 42px; stroke-width: 1.3; }
 .saved-poster .poster-tag {
   position: absolute;
@@ -56,7 +56,7 @@
   padding: 4px 9px;
   border: 1px solid oklch(100% 0 0 / 0.14);
   border-radius: var(--radius-pill);
-  background: oklch(7% 0.008 70 / 0.66);
+  background: oklch(7% 0.005 264 / 0.66);
   color: var(--color-text);
   font-size: 0.75rem;
   font-weight: 600;
@@ -110,7 +110,7 @@
   padding: 12px 14px 12px 12px;
   border: 1px solid oklch(100% 0 0 / 0.065);
   border-radius: 18px;
-  background: linear-gradient(150deg, oklch(17% 0.013 72 / 0.86), oklch(13% 0.01 70 / 0.86));
+  background: linear-gradient(150deg, oklch(17% 0.008 264 / 0.86), oklch(13% 0.006 264 / 0.86));
   transition: border-color 0.18s var(--ease-out), background-color 0.18s var(--ease-out);
 }
 .followed-series-card:hover { border-color: color-mix(in oklab, var(--color-accent) 30%, var(--color-line)); }
@@ -125,7 +125,7 @@
   border-radius: 12px;
   background: linear-gradient(150deg, var(--color-raised), var(--color-rail));
   color: var(--color-accent);
-  box-shadow: 0 8px 20px oklch(2% 0.008 70 / 0.32);
+  box-shadow: 0 8px 20px oklch(2% 0.005 264 / 0.32);
 }
 .followed-series-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .followed-series-art svg { width: 20px; height: 20px; opacity: 0.35; }
@@ -134,7 +134,7 @@
 .followed-series-copy h3 { margin: 0; overflow: hidden; color: var(--color-text); font-family: var(--font-display); font-size: 1rem; font-weight: 600; letter-spacing: -0.02em; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
 .followed-series-copy p { margin: 4px 0 0; color: var(--color-text-muted); font-size: 0.8125rem; line-height: 1.45; }
 .followed-series-copy .followed-series-continuation { color: var(--color-accent); font-weight: 600; }
-.followed-series-copy .followed-series-continuation.is-warning { color: oklch(86% 0.07 78); }
+.followed-series-copy .followed-series-continuation.is-warning { color: oklch(86% 0.081 352); }
 .followed-series-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .followed-series-actions .outline-button,
 .followed-series-actions .lime-button { min-height: 44px; padding: 0 12px; font-size: 0.8125rem; }
@@ -199,3 +199,54 @@
 @media (max-width: 420px) {
   .media-grid.favorites-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 12px; }
 }
+
+/* Capa «Coral editorial»: Mi lista */
+.favorites-heading { margin-bottom: 22px; }
+.favorites-heading h1 { font-family: var(--font-display); font-size: clamp(2.2rem, 3.4vw, 3rem); font-weight: 400; letter-spacing: -0.014em; }
+.favorites-heading .page-count { color: var(--color-text-muted); font-size: 0.7813rem; }
+.media-grid.favorites-grid { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 26px 18px; }
+.saved-poster {
+  border: 1px solid var(--color-line);
+  border-radius: 14px;
+  background: radial-gradient(ellipse at 64% 26%, rgba(255, 111, 125, 0.16), transparent 58%), var(--color-surface);
+  box-shadow: 0 18px 32px -24px rgba(0, 0, 0, 0.9);
+}
+.favorite-card:hover .saved-poster { transform: translateY(-3px); border-color: var(--color-line-strong); box-shadow: 0 24px 40px -24px rgba(0, 0, 0, 0.95); }
+.saved-tone-0 { background: radial-gradient(ellipse at 25% 28%, rgba(255, 111, 125, 0.34), transparent 58%), linear-gradient(150deg, #24181e, #141018); }
+.saved-tone-1 { background: radial-gradient(ellipse at 70% 60%, rgba(127, 224, 184, 0.2), transparent 58%), linear-gradient(150deg, #17211f, #121417); }
+.saved-tone-2 { background: radial-gradient(ellipse at 30% 70%, rgba(240, 195, 109, 0.24), transparent 58%), linear-gradient(150deg, #241c16, #151215); }
+.saved-tone-3 { background: radial-gradient(ellipse at 70% 25%, rgba(255, 111, 125, 0.24), transparent 58%), linear-gradient(150deg, #201820, #131116); }
+.saved-tone-4 { background: radial-gradient(ellipse at 35% 40%, rgba(160, 150, 200, 0.2), transparent 58%), linear-gradient(150deg, #1a1924, #121217); }
+.saved-poster::after { background: linear-gradient(180deg, rgba(8, 8, 10, 0.22) 0%, transparent 34%, rgba(8, 8, 10, 0.44) 100%); }
+.saved-poster .poster-tag { border-color: rgba(255, 255, 255, 0.14); background: rgba(8, 8, 10, 0.58); font-size: 0.6875rem; font-weight: 600; }
+.saved-poster .poster-title { font-family: var(--font-display); font-weight: 400; letter-spacing: -0.012em; }
+.favorite-card .media-meta { margin-top: 9px; }
+.favorite-card .media-meta strong { font-size: 0.875rem; font-weight: 600; letter-spacing: -0.006em; line-height: 1.32; }
+.favorite-actions { margin-top: 8px; }
+.favorite-actions .outline-button { border-color: var(--color-line-strong); font-size: 0.7813rem; font-weight: 600; }
+.favorite-actions .outline-button:hover { border-color: var(--color-accent); background: var(--color-accent-soft); color: var(--color-accent); }
+
+.followed-series-section { margin-top: 36px; padding-top: 26px; border-top-color: var(--color-line); }
+.followed-series-heading h2 { font-family: var(--font-display); font-size: 1.75rem; font-weight: 400; letter-spacing: -0.014em; }
+.followed-series-list { gap: 10px; }
+.followed-series-card { border-color: var(--color-line); border-radius: 14px; background: color-mix(in srgb, var(--color-surface) 68%, transparent); }
+.followed-series-card:hover { border-color: var(--color-line-strong); }
+.followed-series-art { border-color: var(--color-line); border-radius: 10px; box-shadow: none; }
+.followed-series-copy h3 { font-family: var(--font-sans); font-size: 0.9375rem; font-weight: 600; letter-spacing: -0.008em; }
+.followed-series-copy p { font-size: 0.7813rem; }
+.followed-series-actions .lime-button,
+.followed-series-actions .outline-button { min-height: 44px; padding: 0 14px; font-size: 0.7813rem; }
+.followed-series-remove { color: var(--color-text-muted); font-size: 0.75rem; }
+
+@media (max-width: 760px) {
+  .favorites-heading h1 { font-size: 2rem; }
+  .media-grid.favorites-grid { grid-template-columns: repeat(auto-fill, minmax(142px, 1fr)); gap: 22px 12px; }
+  .followed-series-heading h2 { font-size: 1.55rem; }
+}
+
+/* Estado vacío de Mi lista */
+.favorites-empty { border: 1px solid var(--color-line); border-radius: 20px; background: color-mix(in srgb, var(--color-surface) 60%, transparent); }
+.favorites-empty .empty-icon,
+.empty-icon { background: var(--color-accent-soft); color: var(--color-accent); border-color: transparent; }
+.favorites-empty strong,
+.empty-state strong { font-family: var(--font-display); font-size: 1.55rem; font-weight: 400; letter-spacing: -0.014em; }

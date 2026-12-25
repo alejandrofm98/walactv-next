@@ -68,17 +68,31 @@ func validIdentityKind(kind string) bool { return kind == "movie" || kind == "se
 
 var errIdentityConsentInactive = errors.New("identity consent inactive")
 
+func identityNormalizationKey(x identityCatalogRow) string {
+	if strings.TrimSpace(x.searchTitle) == "" || x.yearConflict {
+		return ""
+	}
+	key := metadataSearchKey(x.searchTitle, x.searchYear)
+	if x.tmdb != nil || x.imdb != nil {
+		return "v2d:" + strings.TrimPrefix(key, "v2:")
+	}
+	return key
+}
+
 func identitySearchKey(x identityCatalogRow) string {
 	if x.tmdb != nil || x.imdb != nil || x.yearConflict {
 		return ""
 	}
-	return metadataSearchKey(x.searchTitle, x.searchYear)
+	return identityNormalizationKey(x)
 }
 
 func prepareIdentitySearch(raw string, supplied *int) (string, *int, bool) {
 	clean := mediaExtension.ReplaceAllString(raw, " ")
+	clean = stripMetadataLeadingTags(clean)
+	clean = episodeTagTail.ReplaceAllString(clean, " ")
+	clean = seasonSuffix.ReplaceAllString(clean, " ")
 	clean = qualityTag.ReplaceAllString(clean, " ")
-	clean = leadingReleaseTag.ReplaceAllString(clean, " ")
+	clean = stripMetadataRegionTail(clean)
 	searchYear := supplied
 	var extracted *int
 	if match := yearTail.FindStringSubmatch(clean); len(match) == 2 {
@@ -92,6 +106,7 @@ func prepareIdentitySearch(raw string, supplied *int) (string, *int, bool) {
 			}
 		}
 	}
+	clean = stripMetadataRegionTail(clean)
 	conflict := supplied != nil && extracted != nil && *supplied != *extracted
 	if searchYear == nil && !conflict {
 		searchYear = extracted
@@ -443,9 +458,13 @@ func (a *API) persistSharedIdentityResult(ctx context.Context, userID, sourceID,
 	return out
 }
 
+func terminalIdentityMismatch(err error) bool {
+	return errors.Is(err, errProviderIdentityInvalid) || errors.Is(err, errProviderYearMismatch)
+}
+
 func (a *API) enrichIdentityItem(ctx context.Context, userID, sourceID, kind string, x identityCatalogRow, generation int64, runID string, sessionHash []byte) (out identityWorkResult) {
 	out.x = x
-	identity := metadataIdentity{userID: userID, sourceID: sourceID, kind: kind, itemID: x.id, title: x.searchTitle, year: x.searchYear, tmdbID: x.tmdb, imdbID: x.imdb}
+	identity := metadataIdentity{userID: userID, sourceID: sourceID, kind: kind, itemID: x.id, title: x.searchTitle, year: x.searchYear, tmdbID: x.tmdb, imdbID: x.imdb, searchKey: identityNormalizationKey(x)}
 	queryComplete := false
 	identity.queryComplete = &queryComplete
 	identity.fingerprint = metadataFingerprint(x.title, x.year, x.tmdb, x.imdb)
@@ -456,15 +475,11 @@ func (a *API) enrichIdentityItem(ctx context.Context, userID, sourceID, kind str
 	var expires time.Time
 	var externalChecked bool
 	if err := a.cfg.DB.QueryRow(ctx, `SELECT fingerprint,status,canonical_id,imdb_id,expires_at,external_ids_checked,canonical_year,search_key FROM tmdb_item_resolutions WHERE user_id=$1 AND source_id=$2 AND kind=$3 AND item_id=$4`, userID, sourceID, kind, x.id).Scan(&existingFingerprint, &status, &existingID, &existingIMDb, &expires, &externalChecked, &existingYear, &existingSearchKey); err == nil && existingFingerprint == identity.fingerprint && time.Now().Before(expires) && (status != "resolved" || externalChecked) {
-		desiredSearchKey := identitySearchKey(x)
-		if desiredSearchKey == "" && existingSearchKey != "" {
-			if _, err := a.saveEnrichmentResolution(ctx, identity, x, status, existingID, existingIMDb, existingYear, &expires, runID, sessionHash); err != nil {
-				out.err = err
-				out.reason = "catalog_changed"
-				return out
-			}
-		}
-		cacheKeyMatches := desiredSearchKey == "" || existingSearchKey == desiredSearchKey && strings.HasPrefix(existingSearchKey, "v2:")
+		// A resolution is reusable only when it was computed with the same
+		// normalization result. A changed normalization/search key must retry
+		// once; direct-ID resolutions also store this signature in search_key.
+		desiredSearchKey := identity.searchKey
+		cacheKeyMatches := desiredSearchKey == existingSearchKey && (desiredSearchKey == "" || metadataResolutionKeyMatches(desiredSearchKey))
 		if cacheKeyMatches {
 			out.status = status
 			if status == "resolved" {
@@ -482,7 +497,7 @@ func (a *API) enrichIdentityItem(ctx context.Context, userID, sourceID, kind str
 			out.imdbID = existingIMDb
 			out.canonicalYear = existingYear
 			out.expiresAt = expires
-			if strings.HasPrefix(existingSearchKey, "v2:") && existingSearchKey == desiredSearchKey {
+			if metadataResolutionKeyMatches(existingSearchKey) {
 				out.searchKey = existingSearchKey
 			}
 			return out
@@ -492,6 +507,19 @@ func (a *API) enrichIdentityItem(ctx context.Context, userID, sourceID, kind str
 		guard := a.identityTMDBGuard(userID, sourceID, kind, x, generation, runID, sessionHash)
 		imdb, canonicalYear, err := a.fetchExternalIdentity(ctx, identity, *existingID, guard)
 		if err != nil {
+			if terminalIdentityMismatch(err) {
+				expiresAt, saveErr := a.saveEnrichmentResolution(ctx, identity, x, "unresolved", nil, nil, nil, nil, runID, sessionHash)
+				if saveErr != nil {
+					out.err = saveErr
+					out.reason = "catalog_changed"
+					return out
+				}
+				out.status = "unresolved"
+				out.unresolved = 1
+				out.expiresAt = expiresAt
+				out.searchKey = identity.searchKey
+				return out
+			}
 			out.err = err
 			out.reason = identityProviderReason(err)
 			return out
@@ -571,17 +599,24 @@ func (a *API) enrichIdentityItem(ctx context.Context, userID, sourceID, kind str
 		out.reason = identityProviderReason(err)
 		return out
 	}
-	if queryComplete {
-		identity.searchKey = identitySearchKey(x)
-	}
+	identity.searchKey = identityNormalizationKey(x)
 	var imdb *string
 	var canonicalYear *int
 	if status == "resolved" {
 		imdb, canonicalYear, err = a.fetchExternalIdentity(ctx, identity, id, guard)
 		if err != nil {
-			out.err = err
-			out.reason = identityProviderReason(err)
-			return out
+			if terminalIdentityMismatch(err) {
+				// A provider title/year contradiction is deterministic for this
+				// catalog row. Persist a negative decision so workers do not retry
+				// it in a loop until the cache expires or the catalog changes.
+				status = "unresolved"
+				imdb = nil
+				canonicalYear = nil
+			} else {
+				out.err = err
+				out.reason = identityProviderReason(err)
+				return out
+			}
 		}
 	}
 	expiresAt, err := a.saveEnrichmentResolution(ctx, identity, x, status, nullableInt64(id, status), imdb, canonicalYear, nil, runID, sessionHash)
@@ -1007,7 +1042,7 @@ func (a *API) fetchExternalIdentity(ctx context.Context, identity metadataIdenti
 	// The job's input title is intentionally not sent through this request.
 	want := normalizeMetadataTitle(identity.title)
 	if want == "" || (normalizeMetadataTitle(canonicalTitle) != want && normalizeMetadataTitle(originalTitle) != want) {
-		return nil, nil, errors.New("provider identity invalid")
+		return nil, nil, errProviderIdentityInvalid
 	}
 	dateKey := "release_date"
 	if kind == "series" {
@@ -1016,7 +1051,7 @@ func (a *API) fetchExternalIdentity(ctx context.Context, identity metadataIdenti
 	date, _ := payload[dateKey].(string)
 	year := yearFromDate(date)
 	if identity.year != nil && year != *identity.year {
-		return nil, nil, errors.New("provider year mismatch")
+		return nil, nil, errProviderYearMismatch
 	}
 	var yearPtr *int
 	if year > 0 {
@@ -1024,7 +1059,7 @@ func (a *API) fetchExternalIdentity(ctx context.Context, identity metadataIdenti
 	}
 	ids, ok := payload["external_ids"].(map[string]any)
 	if !ok {
-		return nil, nil, errors.New("provider response invalid")
+		return nil, nil, errProviderResponseInvalid
 	}
 	// The same verified detail response also contains the localized metadata.
 	// Only cache complete detail responses and never replace a separately loaded

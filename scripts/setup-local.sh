@@ -42,6 +42,7 @@ if [ -e "$env_file" ]; then
         exit 1
     fi
     ensure_env_key IPTV_ALLOWED_HOSTS ""
+    ensure_env_key IPTV_PROVIDER_PORTS ""
     ensure_env_key IPTV_PROVIDER_URL ""
     ensure_env_key TMDB_API_TOKEN ""
     ensure_env_key VOD_TRANSCODING_ENABLED "false"
@@ -56,7 +57,7 @@ if [ -e "$env_file" ]; then
     fi
     chmod 600 "$env_file"
     printf '%s\n' 'La configuración de .env existente se conserva (permisos ajustados a 600).'
-    printf '%s\n' 'Comprueba localmente BOOTSTRAP_ADMIN_USERNAME/PASSWORD, IPTV_PROVIDER_URL (necesario para conectar desde la interfaz) y TRAKT_CLIENT_ID antes de iniciar.'
+    printf '%s\n' 'La web pide el servidor Xtream por cuenta; IPTV_PROVIDER_URL solo es compatibilidad opcional. Configura IPTV_PROVIDER_PORTS solo si tu proveedor usa un puerto personalizado.'
     exit 0
 fi
 
@@ -84,7 +85,9 @@ IPTV_ENCRYPTION_KEY=$iptv_encryption_key
 TRAKT_CLIENT_ID=
 TRAKT_ENCRYPTION_KEY=$trakt_encryption_key
 IPTV_ALLOWED_HOSTS=
-# Origen HTTP(S) del proveedor, sin ruta ni credenciales; necesario para conectar desde la interfaz.
+# Puertos TCP adicionales (1024-65535) solo si el panel Xtream usa un puerto personalizado.
+IPTV_PROVIDER_PORTS=
+# Compatibilidad opcional; la web pide el servidor Xtream por cuenta.
 IPTV_PROVIDER_URL=
 TMDB_API_TOKEN=
 VOD_TRANSCODING_ENABLED=false
@@ -97,4 +100,4 @@ chmod 600 "$env_file"
 printf '%s\n' 'Entorno local creado con permisos 600 en .env.'
 printf '%s\n' 'Usuario inicial: admin. La contraseña se encuentra en .env; no se muestra aquí.'
 printf '%s\n' 'IPTV_ALLOWED_HOSTS vacío permite proveedores públicos; puedes restringirlo en .env.'
-printf '%s\n' 'Configura IPTV_PROVIDER_URL en .env (origen del proveedor, sin credenciales) antes de conectar desde la interfaz.'
+printf '%s\n' 'La interfaz pide el servidor Xtream y las credenciales al conectar; IPTV_PROVIDER_PORTS solo es necesario para puertos personalizados.'

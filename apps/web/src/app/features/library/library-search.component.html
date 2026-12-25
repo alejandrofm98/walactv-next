@@ -1,0 +1,75 @@
+<div class="search-backdrop" (click)="onBackdropClick()">
+  <section #dialog class="search-dialog" role="dialog" aria-modal="true" aria-labelledby="global-search-title" (click)="$event.stopPropagation()" (keydown)="onDialogKeydown($event)" tabindex="-1">
+    <h2 id="global-search-title" class="visually-hidden">Buscar en WalacTV</h2>
+    <header class="search-head">
+      <span class="search-head-icon" aria-hidden="true"><svg><use href="/icons.svg#search"/></svg></span>
+      <input #searchInput class="search-input" type="search" [ngModel]="query()" (ngModelChange)="onQuery($event)" (keydown)="onInputKeydown($event)" placeholder="Buscar canales, películas y series…" aria-label="Buscar canales, películas y series" aria-controls="global-search-results" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="150">
+      <button type="button" class="search-close" aria-label="Cerrar búsqueda" (click)="close()"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button>
+    </header>
+
+    <div id="global-search-results" class="search-body" role="region" aria-live="polite">
+      @if (trimmed().length < 2) {
+        <div class="search-quick">
+          <p class="search-label">Ir a</p>
+          <div class="search-quick-grid">
+            @for (link of quickLinks; track link.id) {
+              <button type="button" class="search-quick-link" (click)="go(link.id)"><svg aria-hidden="true"><use [attr.href]="'/icons.svg#' + link.glyph"/></svg>{{ link.label }}</button>
+            }
+          </div>
+          <p class="search-empty-copy">Busca canales, películas o series.</p>
+          @if (history().length) {
+            <div class="search-recent">
+              <div class="search-recent-head">
+                <p class="search-label">Recientes</p>
+                <button type="button" class="search-recent-clear" (click)="clearHistory()">Borrar</button>
+              </div>
+              <div class="search-recent-list">
+                @for (term of history(); track term) {
+                  <button type="button" class="search-recent-item" (click)="useRecent(term)"><svg aria-hidden="true"><use href="/icons.svg#clock"/></svg><span>{{ term }}</span></button>
+                }
+              </div>
+            </div>
+          }
+        </div>
+      } @else if (loading()) {
+        <div class="search-state" role="status"><span class="search-spinner" aria-hidden="true"></span>Buscando «{{ trimmed() }}»…</div>
+      } @else if (error()) {
+        <div class="search-state search-state-error" role="alert">{{ error() }}</div>
+      } @else if (searched() && !totalResults()) {
+        <div class="search-state"><strong>Sin resultados para «{{ trimmed() }}»</strong><small>Prueba otro término.</small></div>
+      } @else if (searched()) {
+        @for (group of groups(); track group.section) {
+          <section class="search-group" [attr.aria-label]="group.label">
+            <div class="search-group-head">
+              <p class="search-label"><svg aria-hidden="true"><use [attr.href]="'/icons.svg#' + group.glyph"/></svg>{{ group.label }}</p>
+              <button type="button" class="search-view-all" (click)="viewAll(group.section)">Ver todos <svg aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg></button>
+            </div>
+            <div class="search-list">
+              @for (item of group.items; track item.kind + ':' + item.id) {
+                <button type="button" class="search-result" [class.is-active]="isActive(item)" [id]="resultId(item)" [attr.aria-label]="'Abrir ' + displayTitle(item) + ' (' + group.label + ')'" (mouseenter)="activate(item)" (focus)="activate(item)" (click)="choose(item)">
+                  <span class="search-result-art" [class.is-live]="item.kind === 'live'">
+                    <svg aria-hidden="true"><use [attr.href]="item.kind === 'live' ? '/icons.svg#live' : item.kind === 'series' ? '/icons.svg#series' : '/icons.svg#movie'"/></svg>
+                    @if (item.imageUrl) {
+                      <img [src]="item.imageUrl" alt="" loading="lazy" decoding="async" (error)="host.showPosterFallback($event, item.fallbackImageUrl)">
+                    }
+                  </span>
+                  <span class="search-result-copy">
+                    <strong [title]="displayTitle(item)">{{ displayTitle(item) }}</strong>
+                    <small>{{ resultMeta(item) }}</small>
+                  </span>
+                  <svg class="search-result-arrow" aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg>
+                </button>
+              }
+            </div>
+          </section>
+        }
+      }
+    </div>
+
+    <footer class="search-foot" aria-hidden="true">
+      <span><kbd>↑</kbd><kbd>↓</kbd> moverse</span>
+      <span><kbd>Enter</kbd> abrir</span>
+      <span><kbd>Esc</kbd> cerrar</span>
+    </footer>
+  </section>
+</div>

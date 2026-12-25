@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -337,5 +338,79 @@ func TestColdSeasonFlightAdmitsEveryCallerBeforeJoining(t *testing.T) {
 	first := <-firstResult
 	if first.err != nil || first.season == nil || loads.Load() != 1 {
 		t.Fatalf("first admitted load = %+v, loads=%d", first, loads.Load())
+	}
+}
+
+func TestMetadataNormalizationStripsProviderPrefixesAndRegionalSuffixes(t *testing.T) {
+	yearDexter := 2006
+	year2024, year2025, year2026, year2005 := 2024, 2025, 2026, 2005
+	tests := []struct {
+		raw, clean string
+		year       *int
+		conflict   bool
+		supplied   *int
+	}{
+		{"ES - Dexter (2006) (US)", "dexter", &yearDexter, false, nil},
+		{"EN - Absolution  (2024)", "absolution", &year2024, false, nil},
+		{"FR - Dexter", "dexter", nil, false, nil},
+		{"4K-AR - Challengers (2024)", "challengers", &year2024, false, nil},
+		{"4K-FR-HDR - Allen (2026)", "allen", &year2026, false, nil},
+		{"AR-ANM-S - A Wild Last Boss Appeared! (2025) (JP)", "a wild last boss appeared!", &year2025, false, nil},
+		{"SC - 4K-Challengers (2024)", "challengers", &year2024, false, nil},
+		{"Dexter (2006) (US)", "dexter", &yearDexter, false, nil},
+		{"The Office (US)", "the office", nil, false, nil},
+		{"ES - Dexter (2006) (US)", "dexter", &year2005, true, intPtr(2005)},
+		{"1917", "1917", nil, false, nil},
+		{"Blade Runner 2049", "blade runner 2049", nil, false, nil},
+	}
+	for _, tt := range tests {
+		clean, year, conflict := prepareIdentitySearch(tt.raw, tt.supplied)
+		if clean != tt.clean || conflict != tt.conflict {
+			t.Errorf("prepareIdentitySearch(%q) = (%q, %v, %v), want (%q, %v, conflict=%v)", tt.raw, clean, year, conflict, tt.clean, tt.year, tt.conflict)
+			continue
+		}
+		if tt.year == nil && year != nil || tt.year != nil && (year == nil || *year != *tt.year) {
+			gotYear, wantYear := "nil", "nil"
+			if year != nil {
+				gotYear = strconv.Itoa(*year)
+			}
+			if tt.year != nil {
+				wantYear = strconv.Itoa(*tt.year)
+			}
+			t.Errorf("prepareIdentitySearch(%q) year = %s, want %s", tt.raw, gotYear, wantYear)
+		}
+	}
+	if got := normalizeMetadataTitle("Spider-Man: No Way Home"); got != "spider-man: no way home" {
+		t.Fatalf("legitimate punctuation was removed: %q", got)
+	}
+	if got := normalizeMetadataTitle("Mission: Impossible - Fallout"); got != "mission: impossible - fallout" {
+		t.Fatalf("legitimate title separator was removed: %q", got)
+	}
+	releaseYear, _, _ := providerVODIdentity(map[string]any{}, "ES - Dexter (2006) (US)")
+	if releaseYear == nil || *releaseYear != 2006 {
+		t.Fatalf("regional suffix hid provider year: %v", releaseYear)
+	}
+	if year := extractMetadataYear("Dexter (2006) (US)"); year == nil || *year != 2006 {
+		t.Fatalf("extractMetadataYear = %v, want 2006", year)
+	}
+	if year := extractMetadataYear("1917"); year != nil {
+		t.Fatalf("bare numeric title was treated as a year: %v", *year)
+	}
+}
+
+func intPtr(value int) *int { return &value }
+
+func TestMetadataSearchKeysKeepRemakesDistinct(t *testing.T) {
+	firstYear, secondYear := 1984, 2021
+	first := metadataSearchKey("ES - Dune (1984) (US)", &firstYear)
+	second := metadataSearchKey("ES - Dune (2021) (US)", &secondYear)
+	if first == "" || second == "" || first == second {
+		t.Fatalf("distinct remake years collided: %q vs %q", first, second)
+	}
+	if metadataFingerprint("ES - Dune (1984) (US)", &firstYear, nil, nil) == metadataFingerprint("ES - Dune (2021) (US)", &secondYear, nil, nil) {
+		t.Fatal("raw metadata fingerprint collapsed distinct years")
+	}
+	if got := metadataSearchKey("ES - Dune (1984) (US)", &firstYear); got != metadataNormalizationKey("ES - Dune (1984) (US)", &firstYear) {
+		t.Fatalf("normalization key differs from search key: %q != %q", got, metadataNormalizationKey("ES - Dune (1984) (US)", &firstYear))
 	}
 }

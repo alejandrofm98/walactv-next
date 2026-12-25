@@ -205,7 +205,7 @@ func (a *API) traktProgress(ctx context.Context, userID string) ([]map[string]an
 			updatedAt = parsed.UTC()
 			updatedAtKnown = true
 		}
-		items = append(items, map[string]any{
+		progressItem := map[string]any{
 			"progressId":       progressID,
 			"contentKey":       match.contentKey,
 			"title":            progressTitle,
@@ -218,7 +218,11 @@ func (a *API) traktProgress(ctx context.Context, userID string) ([]map[string]an
 			"resolutionStatus": resolutionStatus,
 			"updatedAt":        updatedAt,
 			"_updatedAtKnown":  updatedAtKnown,
-		})
+		}
+		if identityYear != nil {
+			progressItem["_presentationYear"] = *identityYear
+		}
+		items = append(items, progressItem)
 	}
 	sort.SliceStable(items, func(i, j int) bool {
 		left, _ := items[i]["updatedAt"].(time.Time)

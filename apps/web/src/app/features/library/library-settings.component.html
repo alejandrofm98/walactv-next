@@ -1,13 +1,14 @@
 <section class="content-page settings-page">
   <header class="page-heading settings-heading">
-    <div><h1>Ajustes</h1><p class="settings-lead">Personaliza tu catálogo y decide dónde guardar tu progreso.</p></div>
+    <h1>Ajustes</h1>
+    <p class="settings-lead">Preferencias de la cuenta, la biblioteca y la fuente</p>
   </header>
 
   <div class="settings-grid">
     <article class="integration-card language-preference-card">
       <div class="integration-heading">
         <span class="language-mark" aria-hidden="true"><svg><use href="/icons.svg#globe"/></svg></span>
-        <div><h2>Idioma</h2><p>Idioma preferido para catálogo y metadatos.</p></div>
+        <div><h2>Idioma</h2><p>Idioma de la interfaz y de los metadatos.</p></div>
       </div>
       <div class="settings-field">
         <label class="language-preference-label" for="account-language">Idioma de la cuenta</label>
@@ -20,23 +21,47 @@
       <button class="lime-button settings-action" [disabled]="host.languageLoading() || host.languageSaving() || host.languageDraft() === host.accountLanguage()" (click)="host.saveAccountLanguage()">{{ host.languageSaving() ? 'Guardando…' : 'Guardar idioma' }} <svg aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg></button>
     </article>
 
+    <article class="integration-card navigation-preference-card">
+      <div class="integration-heading">
+        <span class="language-mark" aria-hidden="true"><svg><use href="/icons.svg#grid"/></svg></span>
+        <div><h2>Navegación</h2><p>Cómo se muestran los canales y dónde empieza la app.</p></div>
+      </div>
+      <div class="settings-field">
+        <span class="language-preference-label" id="live-layout-label">Vista de canales</span>
+        <div class="layout-preference-choice" role="group" aria-labelledby="live-layout-label">
+          <button type="button" [class.is-active]="host.liveLayout() === 'grid'" [attr.aria-pressed]="host.liveLayout() === 'grid'" (click)="host.toggleLiveLayout('grid')"><svg aria-hidden="true"><use href="/icons.svg#grid"/></svg>Cuadrícula</button>
+          <button type="button" [class.is-active]="host.liveLayout() === 'list'" [attr.aria-pressed]="host.liveLayout() === 'list'" (click)="host.toggleLiveLayout('list')"><svg aria-hidden="true"><use href="/icons.svg#list"/></svg>Lista</button>
+          <button type="button" [class.is-active]="host.liveLayout() === 'guide'" [attr.aria-pressed]="host.liveLayout() === 'guide'" (click)="host.toggleLiveLayout('guide')"><svg aria-hidden="true"><use href="/icons.svg#calendar"/></svg>Guía TV</button>
+        </div>
+      </div>
+      <div class="settings-field">
+        <label class="language-preference-label" for="start-section-select">Sección inicial</label>
+        <select id="start-section-select" class="language-preference-select" [ngModel]="host.startSection()" (ngModelChange)="host.chooseStartSection($event)">
+          <option value="home">Inicio</option>
+          <option value="live">En directo</option>
+          <option value="movie">Películas</option>
+          <option value="series">Series</option>
+        </select>
+      </div>
+    </article>
+
     <article class="integration-card trakt-card">
       <div class="integration-heading">
-        <span class="integration-mark" aria-hidden="true">T</span>
-        <div><h2>Trakt</h2><p>Vincula tu cuenta para sincronizar películas y episodios.</p></div>
+        <span class="language-mark" aria-hidden="true"><svg><use href="/icons.svg#clock"/></svg></span>
+        <div><h2>Progreso</h2><p>Elige dónde se guarda lo que ves.</p></div>
       </div>
 
       <fieldset class="progress-source-choice" [disabled]="host.languageLoading() || host.progressSourceSaving()">
-        <legend>Progreso</legend>
+        <legend>Dónde se guarda el progreso</legend>
         <label>
           <input type="radio" name="progress-source" value="local" [ngModel]="host.progressPreferenceDraft()" (ngModelChange)="host.chooseProgressSource($event)">
           <span>WalacTV</span>
-          <small>Guardar el progreso en esta cuenta</small>
+          <small>En esta cuenta</small>
         </label>
         <label [class.is-unavailable]="!host.traktStatus()?.connected">
           <input type="radio" name="progress-source" value="trakt" [ngModel]="host.progressPreferenceDraft()" (ngModelChange)="host.chooseProgressSource($event)" [disabled]="!host.traktStatus()?.configured">
           <span>Trakt</span>
-          <small>{{ host.traktStatus()?.connected ? 'Sincronizar películas y episodios' : 'Vincula Trakt para usarlo' }}</small>
+          <small>{{ host.traktStatus()?.connected ? 'Sincronizado' : 'Sin conectar' }}</small>
         </label>
       </fieldset>
 
@@ -52,24 +77,22 @@
       } @else if (host.traktStatus(); as status) {
         <div class="trakt-status-note" [class.is-warning]="status.state === 'degraded' || status.state === 'sync_pending' || status.state === 'reauthorization_required'">
           <strong>{{ host.traktStateLabel(status) }}</strong>
-          <p>{{ host.traktHealthDescription(status) }}</p>
+          @if (host.traktHealthDescription(status); as description) { <p>{{ description }}</p> }
           <button class="text-action trakt-refresh" [disabled]="host.traktStatusLoading()" (click)="host.loadTraktStatus(true)">{{ host.traktStatusLoading() ? 'Comprobando…' : 'Comprobar Trakt' }}</button>
         </div>
       }
 
       @if (host.traktDevice()) {
         <div class="trakt-device">
-          <p class="settings-copy">Introduce este código en Trakt antes de que caduque:</p>
+          <p class="settings-copy">Introduce el código en Trakt:</p>
           <strong class="trakt-code">{{ host.traktDevice()?.userCode }}</strong>
           <div class="settings-actions-row">
             <a class="lime-button trakt-verify" [href]="host.traktDevice()?.verificationUrl" target="_blank" rel="noopener noreferrer">Abrir Trakt <svg aria-hidden="true"><use href="/icons.svg#external"/></svg></a>
             <button class="outline-button settings-action" type="button" [disabled]="host.traktChecking() || host.traktBusy()" (click)="host.checkTraktNow()">{{ host.traktChecking() ? 'Comprobando…' : 'Ya lo autoricé' }}</button>
             <button class="text-action settings-cancel" [disabled]="host.traktBusy() || host.traktChecking()" (click)="host.cancelTraktConnect()">Cancelar autorización</button>
           </div>
-          <p class="settings-copy" role="status">La conexión se comprueba automáticamente; pulsa «Ya lo autoricé» para verificar al instante.</p>
+          <p class="settings-copy" role="status">Se comprueba automáticamente.</p>
         </div>
-      } @else if (host.traktStatusUnavailable()) {
-        <p class="settings-copy">Actualiza el estado antes de cambiar la vinculación.</p>
       } @else if (host.traktStatus(); as status) {
         <div class="settings-actions-row">
           @if (status.state === 'reauthorization_required') {
@@ -83,6 +106,34 @@
         </div>
       }
       @if (host.traktError()) { <p class="inline-error" role="alert">{{ host.traktError() }}</p> }
+    </article>
+
+    <article class="integration-card source-session-card">
+      <div class="integration-heading">
+        <span class="language-mark" aria-hidden="true"><svg><use href="/icons.svg#shield"/></svg></span>
+        <div><h2>Fuente y sesión</h2><p>Tu lista privada se guarda cifrada en el servidor.</p></div>
+      </div>
+
+      <div class="source-settings-row">
+        <span class="source-settings-mark" aria-hidden="true"><svg><use href="/icons.svg#layers"/></svg></span>
+        <div class="source-settings-copy">
+          <strong>{{ host.source() ? (host.source()?.label || 'Lista privada') : 'Sin fuente conectada' }}</strong>
+          <small>{{ host.source() ? 'Fuente guardada y cifrada · Solo visible para tu cuenta' : 'Conecta una lista para cargar tu biblioteca' }}</small>
+        </div>
+        <span class="source-settings-status" [class.is-ok]="host.source()"><i aria-hidden="true"></i>{{ host.source() ? 'Conectada' : 'Sin conectar' }}</span>
+      </div>
+
+      <div class="settings-actions-row">
+        @if (host.source()) {
+          <button class="outline-button settings-action" type="button" (click)="host.openDeleteConfirmation($event)"><svg aria-hidden="true"><use href="/icons.svg#trash"/></svg>Eliminar fuente</button>
+        }
+        <button class="outline-button settings-action" type="button" (click)="host.logout()"><svg aria-hidden="true"><use href="/icons.svg#logout"/></svg>Cerrar sesión</button>
+      </div>
+
+      <div class="session-row">
+        <span class="avatar" aria-hidden="true">{{ host.initials() }}</span>
+        <div class="session-copy"><strong>{{ host.auth.user()?.username }}</strong><small>Sesión iniciada en este dispositivo</small></div>
+      </div>
     </article>
   </div>
 </section>

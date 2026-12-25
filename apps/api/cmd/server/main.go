@@ -214,11 +214,16 @@ func serve(pool *pgxpool.Pool) error {
 			return errors.New("TRAKT_ENCRYPTION_KEY must be base64 encoding of 32 bytes")
 		}
 	}
+	providerPorts, err := api.ParseProviderPorts(os.Getenv("IPTV_PROVIDER_PORTS"))
+	if err != nil {
+		return errors.New("IPTV_PROVIDER_PORTS must be a comma-separated list of ports between 1024 and 65535")
+	}
 	app := api.New(api.Config{
 		DB: pool, Origin: appOrigin, SessionSecret: []byte(os.Getenv("SESSION_SECRET")),
 		IdentityKey: []byte(os.Getenv("PROVIDER_IDENTITY_KEY")), EncryptionKey: encryptionKey,
 		AllowedHosts:          strings.Split(os.Getenv("IPTV_ALLOWED_HOSTS"), ","),
 		ProviderURL:           strings.TrimSpace(os.Getenv("IPTV_PROVIDER_URL")),
+		ProviderPorts:         providerPorts,
 		TMDBToken:             os.Getenv("TMDB_API_TOKEN"),
 		TraktClientID:         strings.TrimSpace(os.Getenv("TRAKT_CLIENT_ID")),
 		TraktEncryptionKey:    traktEncryptionKey,

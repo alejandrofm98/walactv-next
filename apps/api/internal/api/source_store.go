@@ -35,7 +35,7 @@ func (s *privateState) saveSource(ctx context.Context, src *source, sessionToken
 	if s.cfg.DB == nil {
 		return nil
 	}
-	ciphertext, err := encryptSourceSecret(s.cfg.EncryptionKey, src.UserID, src.ID, sourceSecret{OriginalURL: src.PlaylistURL, Base: src.Base, Username: src.Username, Password: src.Password})
+	ciphertext, err := encryptSourceSecret(s.cfg.EncryptionKey, src.UserID, src.ID, sourceSecret{Kind: normalizeSourceKind(src.Kind), OriginalURL: src.PlaylistURL, Base: src.Base, Username: src.Username, Password: src.Password})
 	if err != nil {
 		return errSourceStore
 	}
@@ -111,19 +111,32 @@ func (s *privateState) loadSource(ctx context.Context, userID, sourceID string, 
 	if err != nil {
 		return nil, errSourceStore
 	}
-	base, username, password, host, err := parsePlaylistURL(secret.OriginalURL)
-	if err != nil || !s.allowedHost(host) || base != secret.Base || username != secret.Username || password != secret.Password {
-		return nil, errSourceStore
+	kind := normalizeSourceKind(secret.Kind)
+	var base, username, password, host string
+	if kind == sourceKindM3U {
+		parsedURL, parseErr := parseM3USourceURL(secret.OriginalURL, s.cfg.ProviderPorts)
+		if parseErr != nil || !s.allowedHost(parsedURL.Host) || parsedURL.Base != secret.Base || parsedURL.URL != secret.OriginalURL || secret.Username != "" || secret.Password != "" {
+			return nil, errSourceStore
+		}
+		base, username, password, host = parsedURL.Base, "", "", parsedURL.Host
+		src.PlaylistURL = parsedURL.URL
+	} else {
+		base, username, password, host, err = parsePlaylistURLWithPorts(secret.OriginalURL, s.cfg.ProviderPorts)
+		if err != nil || !s.allowedHost(host) || base != secret.Base || username != secret.Username || password != secret.Password {
+			return nil, errSourceStore
+		}
+		src.PlaylistURL = secret.OriginalURL
 	}
-	if src.AccountKey != s.identityKey(base, username) || src.Fingerprint != s.fingerprint(base, username) {
+	accountKey, fingerprint := s.sourceIdentity(kind, base, username, src.PlaylistURL)
+	if src.AccountKey != accountKey || src.Fingerprint != fingerprint {
 		return nil, errSourceStore
 	}
 	parsed, err := url.Parse(base)
 	if err != nil || parsed == nil || parsed.Host == "" {
 		return nil, errSourceStore
 	}
+	src.Kind = kind
 	src.Base, src.Username, src.Password = base, username, password
-	src.PlaylistURL = secret.OriginalURL
 	s.mu.Lock()
 	src.workContext = s.sourceWorkContextLocked(sourceID)
 	s.mu.Unlock()

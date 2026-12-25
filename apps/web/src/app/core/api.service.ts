@@ -29,8 +29,8 @@ export class ApiService {
   }
 
   sources(): Observable<{ sources: Source[] }> { return this.http.get<{ sources: Source[] }>(`${BASE}/sources`); }
-  connect(username: string, password: string): Observable<Source> {
-    return this.http.post<Source>(`${BASE}/sources`, { username, password }, { headers: this.writeHeaders });
+  connect(payload: { sourceType: 'xtream'; serverUrl: string; username: string; password: string } | { sourceType: 'm3u'; playlistUrl: string }): Observable<Source> {
+    return this.http.post<Source>(`${BASE}/sources`, payload, { headers: this.writeHeaders });
   }
   removeSource(id: string): Observable<void> {
     return this.http.delete<void>(`${BASE}/sources/${encodeURIComponent(id)}`, { headers: this.writeHeaders });
@@ -45,6 +45,9 @@ export class ApiService {
   }
   liveGuide(sourceId: string, channelId: string): Observable<LiveGuide> {
     return this.http.get<LiveGuide>(`${BASE}/sources/${encodeURIComponent(sourceId)}/live/${encodeURIComponent(channelId)}/guide`);
+  }
+  liveGuides(sourceId: string, ids: string[]): Observable<{ guides: Record<string, LiveGuide> }> {
+    return this.http.get<{ guides: Record<string, LiveGuide> }>(`${BASE}/sources/${encodeURIComponent(sourceId)}/live/guides`, { params: new HttpParams().set('ids', ids.join(',')) });
   }
   liveChannelNavigation(sourceId: string, channelId: string): Observable<LiveChannelNavigation> {
     return this.http.get<LiveChannelNavigation>(`${BASE}/sources/${encodeURIComponent(sourceId)}/live/${encodeURIComponent(channelId)}/neighbors`);
