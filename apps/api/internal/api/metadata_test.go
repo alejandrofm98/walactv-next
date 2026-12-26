@@ -87,6 +87,12 @@ func TestMetadataAdapterUsesFixedHostAndNormalizesSpanishFields(t *testing.T) {
 	if got := tmdbImage("/../private.jpg"); got != "" {
 		t.Fatalf("accepted unsafe image path: %q", got)
 	}
+	if got := tmdbBackdropImage("/bg.jpg"); got != "https://image.tmdb.org/t/p/original/bg.jpg" {
+		t.Fatalf("backdrop URL = %q, want original", got)
+	}
+	if got := tmdbStillImage("/still.jpg"); got != "https://image.tmdb.org/t/p/w780/still.jpg" {
+		t.Fatalf("still URL = %q, want w780", got)
+	}
 }
 
 func TestRetryAfterAndEmptySpanishOverview(t *testing.T) {
@@ -146,6 +152,26 @@ func TestFetchSeasonRejectsMalformedPayloadAndInitializesEpisodes(t *testing.T) 
 		if _, err = m.fetchSeason(context.Background(), 10, 2); err == nil {
 			t.Fatalf("malformed numeric season/episode payload was accepted: %s", malformed)
 		}
+	}
+}
+
+func TestFetchSeasonParsesEpisodeDetails(t *testing.T) {
+	response := `{"season_number":1,"episodes":[{"episode_number":2,"name":"Piloto","overview":"Una sinopsis.","air_date":"2025-01-17","still_path":"/still.jpg","runtime":48,"vote_average":8.42},{"episode_number":3,"name":"Sin datos","runtime":-1,"vote_average":11}]}`
+	client := &http.Client{Transport: metadataRoundTripper(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(response))}, nil
+	})}
+	m := newMetadataService(Config{TMDBToken: "mock-token", HTTPClient: client})
+	season, err := m.fetchSeason(context.Background(), 10, 1)
+	if err != nil || len(season.Episodes) != 2 {
+		t.Fatalf("season = (%+v, %v), want two episodes", season, err)
+	}
+	first := season.Episodes[0]
+	if first.Number != 2 || first.Name != "Piloto" || first.Overview != "Una sinopsis." || first.AirDate != "2025-01-17" || first.StillURL != "https://image.tmdb.org/t/p/w780/still.jpg" || first.Runtime != 48 || first.Rating == nil || *first.Rating != 8.42 {
+		t.Fatalf("unexpected episode details: %+v", first)
+	}
+	second := season.Episodes[1]
+	if second.Runtime != 0 || second.Rating != nil {
+		t.Fatalf("invalid episode details were kept: %+v", second)
 	}
 }
 

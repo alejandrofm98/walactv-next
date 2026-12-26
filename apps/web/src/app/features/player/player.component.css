@@ -290,7 +290,7 @@
   padding: 12px 0;
 }
 .vod-player-page .playback-surface { position: relative; width: 100%; }
-.vod-player-page .player-content:has(.next-episode-offer) .video-shell { max-width: min(100%, calc(177.78dvh - 310px)); }
+.vod-player-page .player-content:has(.next-episode-offer:not(.is-credit-overlay)) .video-shell { max-width: min(100%, calc(177.78dvh - 400px)); }
 .vod-player-page .video-shell {
   width: 100%;
   max-width: min(100%, calc(177.78dvh - 64px));

@@ -18,26 +18,28 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/text/unicode/norm"
 )
 
 const (
-	externalEPGMaxFeeds           = 8
-	externalEPGFetchTimeout       = 120 * time.Second
-	externalEPGMaxCompressedBytes = 64 << 20
-	externalEPGMaxXMLBytes        = 256 << 20
-	externalEPGMaxChannels        = 50_000
-	externalEPGMaxPrograms        = 500_000
-	externalEPGProgramPastKeep    = 24 * time.Hour
-	externalEPGProgramFutureKeep  = 14 * 24 * time.Hour
-	externalEPGRefreshInterval    = 6 * time.Hour
-	externalEPGRetryInterval      = 15 * time.Minute
-	externalEPGCheckInterval      = 15 * time.Minute
-	externalEPGGuidePastWindow    = 6 * time.Hour
-	externalEPGGuideRowLimit      = 512
-	externalEPGTitleRuneLimit     = 240
-	externalEPGChannelIDByteLimit = 160
-	externalEPGBatchInsertChunk   = 500
-	externalEPGStatusTimeout      = 5 * time.Second
+	externalEPGMaxFeeds             = 8
+	externalEPGFetchTimeout         = 120 * time.Second
+	externalEPGMaxCompressedBytes   = 64 << 20
+	externalEPGMaxXMLBytes          = 256 << 20
+	externalEPGMaxChannels          = 50_000
+	externalEPGMaxPrograms          = 500_000
+	externalEPGProgramPastKeep      = 24 * time.Hour
+	externalEPGProgramFutureKeep    = 14 * 24 * time.Hour
+	externalEPGRefreshInterval      = 6 * time.Hour
+	externalEPGRetryInterval        = 15 * time.Minute
+	externalEPGCheckInterval        = 15 * time.Minute
+	externalEPGGuidePastWindow      = 24 * time.Hour
+	externalEPGGuideRowLimit        = 512
+	externalEPGTitleRuneLimit       = 240
+	externalEPGDescriptionRuneLimit = 600
+	externalEPGChannelIDByteLimit   = 160
+	externalEPGBatchInsertChunk     = 500
+	externalEPGStatusTimeout        = 5 * time.Second
 )
 
 var (
@@ -51,17 +53,19 @@ type externalEPGDocument struct {
 }
 
 type externalEPGProgram struct {
-	ChannelKey string
-	StartsAt   time.Time
-	EndsAt     time.Time
-	Title      string
+	ChannelKey  string
+	StartsAt    time.Time
+	EndsAt      time.Time
+	Title       string
+	Description string
 }
 
 type externalEPGXMLProgram struct {
-	Channel string `xml:"channel,attr"`
-	Start   string `xml:"start,attr"`
-	Stop    string `xml:"stop,attr"`
-	Title   string `xml:"title"`
+	Channel     string `xml:"channel,attr"`
+	Start       string `xml:"start,attr"`
+	Stop        string `xml:"stop,attr"`
+	Title       string `xml:"title"`
+	Description string `xml:"desc"`
 }
 
 // ParseEPGURLs validates the optional operator-configured XMLTV feed list.
@@ -208,6 +212,153 @@ func externalEPGLookupKey(epgID string) string {
 	return key
 }
 
+// Some Xtream panels omit or reuse epg_channel_id for Spanish channels even
+// when the external feed publishes their schedule. Match only well-known
+// peninsular names under Spanish operator prefixes and prefer that explicit
+// mapping, so foreign channels with similar names never borrow another
+// country's programming.
+var externalEPGTitlePrefixes = map[string]struct{}{
+	"es": {}, "av": {}, "tv": {}, "go": {}, "m+": {}, "mplus": {},
+	"tf": {}, "prime": {}, "player": {}, "atres": {}, "4k": {}, "8k": {},
+}
+
+var externalEPGTitleKeys = map[string]string{
+	"24h":                   "24horases",
+	"24h tve":               "24horases",
+	"7rm":                   "7tvregionmurciaes",
+	"antena 3":              "antena3es",
+	"aragon tv":             "aragontves",
+	"aragon tv int":         "aragontvintes",
+	"aragontv":              "aragontves",
+	"atreseries":            "atreserieses",
+	"a3series":              "atreserieses",
+	"axn":                   "axnes",
+	"axn movies":            "axnmovieses",
+	"bemad":                 "bemades",
+	"boing":                 "boinges",
+	"calle 13":              "calle13es",
+	"canal cocina":          "canalcocinaes",
+	"canal decasa":          "canaldecasaes",
+	"canal extremadura":     "canalextremaduraes",
+	"canal historia":        "canalhistoriaes",
+	"canal hollywood":       "canalhollywoodes",
+	"canal sur":             "canalsurandaluciaes",
+	"canal sur 2":           "canalsur2es",
+	"canal sur andalucia":   "canalsurandaluciaes",
+	"canal sur andalucia 2": "canalsur2es",
+	"clan":                  "clanes",
+	"clan tve":              "clantvees",
+	"clantve":               "clantvees",
+	"cmm":                   "cmmes",
+	"cmmtv":                 "cmmes",
+	"cosmo":                 "cosmoes",
+	"cuatro":                "cuatroes",
+	"decasa":                "canaldecasaes",
+	"divinity":              "divinityes",
+	"dkiss":                 "dkisses",
+	"dmax":                  "dmaxes",
+	"energy":                "energyes",
+	"escapa tv":             "escapatveses",
+	"esport3":               "esport3es",
+	"etb 1":                 "etb1es",
+	"etb 2":                 "etb2es",
+	"extremadura sat":       "canalextremadurasates",
+	"fdf":                   "fdfes",
+	"gol play":              "golplayes",
+	"historia":              "historiaes",
+	"ib3":                   "ib3es",
+	"la 1":                  "la1es",
+	"la 2":                  "la2es",
+	"la otra":               "laotraes",
+	"la septima":            "laseptimaes",
+	"la sexta":              "lasextaes",
+	"mega":                  "megaes",
+	"moto adv":              "motoadves",
+	"navarra tv":            "navarratelevisiones",
+	"negocios tv":           "negociostves",
+	"nova":                  "novaes",
+	"real madrid tv":        "realmadridtves",
+	"somos":                 "somoses",
+	"sundance tv":           "sundancetves",
+	"surf channel":          "surfchanneles",
+	"tdp":                   "tdpes",
+	"tele madrid":           "telemadrides",
+	"teledeporte":           "teledeportees",
+	"telecinco":             "telecincoes",
+	"telemadrid":            "telemadrides",
+	"trece":                 "13tves",
+	"trece tv":              "13tves",
+	"tv canaria":            "tvcanariaes",
+	"tv galicia":            "tvgtvgaliciaes",
+	"tv3":                   "tv3cates",
+	"tv3 cataluna":          "tv3cates",
+	"tvg":                   "tvgtvgaliciaes",
+	"u beat":                "ubeates",
+	"ubeat":                 "ubeates",
+	"xtrm":                  "xtrmes",
+	"apunt":                 "apuntes",
+}
+
+var externalEPGTitleQualityTokens = map[string]struct{}{
+	"sd": {}, "hd": {}, "fhd": {}, "uhd": {}, "4k": {}, "8k": {},
+	"raw": {}, "3840p": {}, "2160p": {}, "1080p": {}, "720p": {},
+	"hevc": {}, "h264": {}, "h265": {}, "hdr": {}, "dv": {},
+}
+
+func normalizeEPGTitleTokens(value string) []string {
+	value = norm.NFD.String(strings.ToLower(strings.TrimSpace(value)))
+	tokens := make([]string, 0, 8)
+	var token strings.Builder
+	flush := func() {
+		if token.Len() > 0 {
+			tokens = append(tokens, token.String())
+			token.Reset()
+		}
+	}
+	for _, r := range value {
+		if unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Lm, r) || unicode.Is(unicode.No, r) {
+			continue
+		}
+		if unicode.IsLetter(r) || unicode.IsNumber(r) {
+			token.WriteRune(r)
+			continue
+		}
+		flush()
+	}
+	flush()
+	for len(tokens) > 0 {
+		if _, quality := externalEPGTitleQualityTokens[tokens[len(tokens)-1]]; !quality {
+			break
+		}
+		tokens = tokens[:len(tokens)-1]
+	}
+	return tokens
+}
+
+// externalEPGTitleLookupKey derives a feed key for channels whose provider
+// listing has no epg_channel_id. Titles from non-Spanish prefixes are never
+// considered, and only exact normalized base names in the table match.
+func externalEPGTitleLookupKey(title string) string {
+	title = strings.TrimSpace(title)
+	colon := strings.Index(title, ":")
+	if colon <= 0 || colon > 16 {
+		return ""
+	}
+	prefix := strings.ToLower(strings.TrimSpace(title[:colon]))
+	if _, allowed := externalEPGTitlePrefixes[prefix]; !allowed {
+		return ""
+	}
+	tokens := normalizeEPGTitleTokens(title[colon+1:])
+	if len(tokens) == 0 {
+		return ""
+	}
+	key := externalEPGTitleKeys[strings.Join(tokens, " ")]
+	if key == "" {
+		return ""
+	}
+	return key
+}
+
 func parseXMLTVTimestamp(raw string) (time.Time, bool) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || len(raw) > 40 {
@@ -250,6 +401,43 @@ func sanitizeExternalEPGTitle(value string) string {
 		out.WriteRune(r)
 		count++
 		if count >= externalEPGTitleRuneLimit {
+			break
+		}
+	}
+	return strings.TrimSpace(out.String())
+}
+
+func sanitizeExternalEPGDescription(value string) string {
+	if !utf8.ValidString(value) {
+		return ""
+	}
+	var out strings.Builder
+	count := 0
+	space := true
+	for _, r := range value {
+		if unicode.IsControl(r) {
+			if r == '\n' || r == '\r' || r == '\t' {
+				if count > 0 && !space {
+					out.WriteByte(' ')
+					count++
+					space = true
+				}
+			}
+			continue
+		}
+		if unicode.IsSpace(r) {
+			if space {
+				continue
+			}
+			space = true
+			out.WriteByte(' ')
+			count++
+			continue
+		}
+		space = false
+		out.WriteRune(r)
+		count++
+		if count >= externalEPGDescriptionRuneLimit {
 			break
 		}
 	}
@@ -371,10 +559,11 @@ func parseExternalEPGXMLTV(ctx context.Context, raw []byte, now time.Time) (exte
 			if title == "" {
 				continue
 			}
+			description := sanitizeExternalEPGDescription(row.Description)
 			if len(programs) >= externalEPGMaxPrograms {
 				return externalEPGDocument{}, errExternalEPGTooLarge
 			}
-			programs = append(programs, externalEPGProgram{ChannelKey: channelKey, StartsAt: startsAt, EndsAt: endsAt, Title: title})
+			programs = append(programs, externalEPGProgram{ChannelKey: channelKey, StartsAt: startsAt, EndsAt: endsAt, Title: title, Description: description})
 		}
 	}
 	return externalEPGDocument{ChannelCount: len(channels), Programs: programs}, nil
@@ -532,9 +721,9 @@ func (a *API) storeExternalEPGDocument(ctx context.Context, feedKey string, docu
 		}
 		end := min(start+externalEPGBatchInsertChunk, len(document.Programs))
 		query, args := multiRowInsert("external_epg_programs",
-			[]string{"feed_key", "channel_key", "starts_at", "ends_at", "title"}, end-start, func(index int) []any {
+			[]string{"feed_key", "channel_key", "starts_at", "ends_at", "title", "description"}, end-start, func(index int) []any {
 				program := document.Programs[start+index]
-				return []any{feedKey, program.ChannelKey, program.StartsAt, program.EndsAt, program.Title}
+				return []any{feedKey, program.ChannelKey, program.StartsAt, program.EndsAt, program.Title, program.Description}
 			})
 		if _, err := tx.Exec(ctx, query+" ON CONFLICT DO NOTHING", args...); err != nil {
 			return errSourceStore
@@ -612,24 +801,92 @@ func (a *API) syncStaleExternalEPGFeeds(ctx context.Context) {
 	}
 }
 
+// externalEPGGuideChannelIDs returns the active live channels that can be
+// served from the configured XMLTV feeds, so the TV guide can list channels
+// that actually have programming without asking the provider for every row.
+func (a *API) externalEPGGuideChannelIDs(ctx context.Context, tx pgx.Tx, sourceID string, generation int64, now time.Time) ([]string, bool, error) {
+	feedKeys := externalEPGFeedKeys(a.cfg.EPGURLs)
+	if len(feedKeys) == 0 {
+		return nil, false, nil
+	}
+	keyRows, err := tx.Query(ctx, `SELECT DISTINCT channel_key FROM external_epg_programs
+		WHERE feed_key = ANY($1::text[]) AND ends_at > $2`, feedKeys, now)
+	if err != nil {
+		return nil, true, err
+	}
+	readyKeys := make(map[string]struct{}, 512)
+	for keyRows.Next() {
+		var key string
+		if err := keyRows.Scan(&key); err != nil {
+			keyRows.Close()
+			return nil, true, err
+		}
+		readyKeys[key] = struct{}{}
+	}
+	if err := keyRows.Err(); err != nil {
+		keyRows.Close()
+		return nil, true, err
+	}
+	keyRows.Close()
+	if len(readyKeys) == 0 {
+		return nil, false, nil
+	}
+	rows, err := tx.Query(ctx, `SELECT e.id,COALESCE(m.epg_channel_id,''),e.title
+		FROM source_catalog_entries e
+		LEFT JOIN source_live_epg_ids m ON m.source_id=e.source_id AND m.generation=e.generation AND m.channel_id=e.id
+		WHERE e.source_id=$1 AND e.generation=$2 AND e.kind='live'
+			AND (m.epg_channel_id IS NOT NULL OR e.title ~* '^(es|av|tv|go|m\+|mplus|tf|prime|player|atres|4k|8k):')`,
+		sourceID, generation)
+	if err != nil {
+		return nil, true, err
+	}
+	defer rows.Close()
+	ids := make([]string, 0, 256)
+	for rows.Next() {
+		var id, epgID, title string
+		if err := rows.Scan(&id, &epgID, &title); err != nil {
+			return nil, true, err
+		}
+		key := externalEPGTitleLookupKey(title)
+		if key == "" {
+			key = externalEPGLookupKey(epgID)
+		}
+		if key == "" {
+			continue
+		}
+		if _, ok := readyKeys[key]; ok {
+			ids = append(ids, id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, true, err
+	}
+	return ids, true, nil
+}
+
 func (a *API) externalChannelGuide(ctx context.Context, src *source, channelID string, generation int64, now time.Time) (liveGuide, bool) {
 	feedKeys := externalEPGFeedKeys(a.cfg.EPGURLs)
 	if a.cfg.DB == nil || len(feedKeys) == 0 {
 		return liveGuide{}, false
 	}
-	var epgID string
-	err := a.cfg.DB.QueryRow(ctx, `SELECT m.epg_channel_id
+	var epgID, title string
+	var activeGeneration int64
+	err := a.cfg.DB.QueryRow(ctx, `SELECT s.active_generation,COALESCE(m.epg_channel_id,''),e.title
 		FROM source_catalog_state s
-		JOIN source_live_epg_ids m ON m.source_id=s.source_id AND m.generation=s.active_generation
-		WHERE s.source_id=$1 AND s.active_generation=$2 AND m.channel_id=$3`, src.ID, generation, channelID).Scan(&epgID)
-	if err != nil {
+		JOIN source_catalog_entries e ON e.source_id=s.source_id AND e.generation=s.active_generation AND e.kind='live' AND e.id=$3
+		LEFT JOIN source_live_epg_ids m ON m.source_id=s.source_id AND m.generation=s.active_generation AND m.channel_id=e.id
+		WHERE s.source_id=$1 AND s.active_generation=$2`, src.ID, generation, channelID).Scan(&activeGeneration, &epgID, &title)
+	if err != nil || activeGeneration != generation {
 		return liveGuide{}, false
 	}
-	channelKey := externalEPGLookupKey(epgID)
+	channelKey := externalEPGTitleLookupKey(title)
+	if channelKey == "" {
+		channelKey = externalEPGLookupKey(epgID)
+	}
 	if channelKey == "" {
 		return liveGuide{}, false
 	}
-	rows, err := a.cfg.DB.Query(ctx, `SELECT title,starts_at,ends_at
+	rows, err := a.cfg.DB.Query(ctx, `SELECT title,starts_at,ends_at,description
 		FROM external_epg_programs
 		WHERE feed_key = ANY($1::text[]) AND channel_key=$2 AND ends_at > $3
 		ORDER BY starts_at,ends_at
@@ -640,12 +897,12 @@ func (a *API) externalChannelGuide(ctx context.Context, src *source, channelID s
 	defer rows.Close()
 	programs := make([]guideProgram, 0, 16)
 	for rows.Next() {
-		var title string
+		var title, description string
 		var startsAt, endsAt time.Time
-		if err := rows.Scan(&title, &startsAt, &endsAt); err != nil {
+		if err := rows.Scan(&title, &startsAt, &endsAt, &description); err != nil {
 			return liveGuide{}, false
 		}
-		programs = append(programs, guideProgram{Title: title, StartsAt: startsAt.UTC(), EndsAt: endsAt.UTC()})
+		programs = append(programs, guideProgram{Title: title, StartsAt: startsAt.UTC(), EndsAt: endsAt.UTC(), Description: description})
 	}
 	if rows.Err() != nil || len(programs) == 0 {
 		return liveGuide{}, false
@@ -668,10 +925,11 @@ func (a *API) externalGuidesBatch(ctx context.Context, src *source, targets []gu
 		targetByID[target.id] = target
 		ids = append(ids, target.id)
 	}
-	rows, err := a.cfg.DB.Query(ctx, `SELECT m.generation,m.channel_id,m.epg_channel_id
+	rows, err := a.cfg.DB.Query(ctx, `SELECT s.active_generation,e.id,COALESCE(m.epg_channel_id,''),e.title
 		FROM source_catalog_state s
-		JOIN source_live_epg_ids m ON m.source_id=s.source_id AND m.generation=s.active_generation
-		WHERE s.source_id=$1 AND m.channel_id = ANY($2::text[])`, src.ID, ids)
+		JOIN source_catalog_entries e ON e.source_id=s.source_id AND e.generation=s.active_generation AND e.kind='live' AND e.id = ANY($2::text[])
+		LEFT JOIN source_live_epg_ids m ON m.source_id=s.source_id AND m.generation=s.active_generation AND m.channel_id=e.id
+		WHERE s.source_id=$1`, src.ID, ids)
 	if err != nil {
 		return nil
 	}
@@ -679,8 +937,8 @@ func (a *API) externalGuidesBatch(ctx context.Context, src *source, targets []gu
 	keySet := make(map[string]struct{})
 	for rows.Next() {
 		var generation int64
-		var channelID, epgID string
-		if err := rows.Scan(&generation, &channelID, &epgID); err != nil {
+		var channelID, epgID, title string
+		if err := rows.Scan(&generation, &channelID, &epgID, &title); err != nil {
 			rows.Close()
 			return nil
 		}
@@ -688,7 +946,10 @@ func (a *API) externalGuidesBatch(ctx context.Context, src *source, targets []gu
 		if !ok || target.generation != generation {
 			continue
 		}
-		key := externalEPGLookupKey(epgID)
+		key := externalEPGTitleLookupKey(title)
+		if key == "" {
+			key = externalEPGLookupKey(epgID)
+		}
 		if key == "" {
 			continue
 		}
@@ -707,10 +968,10 @@ func (a *API) externalGuidesBatch(ctx context.Context, src *source, targets []gu
 	for key := range keySet {
 		keys = append(keys, key)
 	}
-	programRows, err := a.cfg.DB.Query(ctx, `SELECT k.channel_key,p.title,p.starts_at,p.ends_at
+	programRows, err := a.cfg.DB.Query(ctx, `SELECT k.channel_key,p.title,p.starts_at,p.ends_at,p.description
 		FROM unnest($2::text[]) AS k(channel_key)
 		CROSS JOIN LATERAL (
-			SELECT p.title,p.starts_at,p.ends_at
+			SELECT p.title,p.starts_at,p.ends_at,p.description
 			FROM external_epg_programs p
 			WHERE p.feed_key = ANY($1::text[]) AND p.channel_key=k.channel_key AND p.ends_at > $3
 			ORDER BY p.starts_at,p.ends_at
@@ -723,12 +984,12 @@ func (a *API) externalGuidesBatch(ctx context.Context, src *source, targets []gu
 	defer programRows.Close()
 	programsByKey := make(map[string][]guideProgram, len(keys))
 	for programRows.Next() {
-		var channelKey, title string
+		var channelKey, title, description string
 		var startsAt, endsAt time.Time
-		if err := programRows.Scan(&channelKey, &title, &startsAt, &endsAt); err != nil {
+		if err := programRows.Scan(&channelKey, &title, &startsAt, &endsAt, &description); err != nil {
 			return nil
 		}
-		programsByKey[channelKey] = append(programsByKey[channelKey], guideProgram{Title: title, StartsAt: startsAt.UTC(), EndsAt: endsAt.UTC()})
+		programsByKey[channelKey] = append(programsByKey[channelKey], guideProgram{Title: title, StartsAt: startsAt.UTC(), EndsAt: endsAt.UTC(), Description: description})
 	}
 	if programRows.Err() != nil {
 		return nil

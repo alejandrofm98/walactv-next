@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WalacTV · Reproductor · Propuesta 1 · Píldora de sala</title>
+  <meta name="description" content="Mockup interactivo de avisos de resumen, intro y siguiente episodio con cuenta atrás: propuesta Píldora de sala.">
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+  <link rel="stylesheet" href="assets/fonts.css">
+  <link rel="stylesheet" href="assets/base.css">
+  <link rel="stylesheet" href="assets/player.css">
+  <link rel="stylesheet" href="assets/p1.css">
+</head>
+<body class="proto-page" data-proposal="1">
+  <header class="proto-shell">
+    <div class="proto-bar">
+      <div class="proto-brand"><img src="assets/logo.png" alt=""><span>Reproductor · avisos y siguiente episodio</span></div>
+      <span class="proto-tag">Propuesta 1 · Píldora de sala</span>
+      <nav class="proto-links" aria-label="Propuestas">
+        <a href="index.html">Inicio</a>
+        <a href="propuesta-1.html" aria-current="page">1 · Píldora de sala</a>
+        <a href="propuesta-2.html">2 · Ficha editorial</a>
+        <a href="propuesta-3.html">3 · Riel de sala</a>
+      </nav>
+    </div>
+    <div class="proto-controls" aria-label="Controles del mockup">
+      <div class="pc-group">
+        <span class="pc-label">Escena</span>
+        <div class="seg" role="group" aria-label="Escena del episodio">
+          <button type="button" data-scene="recap" aria-pressed="false">Resumen</button>
+          <button type="button" data-scene="intro" aria-pressed="false">Intro</button>
+          <button type="button" data-scene="credits" aria-pressed="true">Créditos</button>
+          <button type="button" data-scene="final" aria-pressed="false">Fin de serie</button>
+        </div>
+      </div>
+      <div class="pc-group">
+        <span class="pc-label">Aviso</span>
+        <div class="seg" role="group" aria-label="Duración del aviso de salto">
+          <button type="button" data-prompt="3" aria-pressed="false">3 s</button>
+          <button type="button" data-prompt="5" aria-pressed="false">5 s</button>
+          <button type="button" data-prompt="7" aria-pressed="true">7 s</button>
+          <button type="button" data-prompt="10" aria-pressed="false">10 s</button>
+        </div>
+      </div>
+      <div class="pc-group">
+        <span class="pc-label">Siguiente</span>
+        <div class="seg" role="group" aria-label="Cuenta atrás para el siguiente episodio">
+          <button type="button" data-next="5" aria-pressed="false">5 s</button>
+          <button type="button" data-next="8" aria-pressed="true">8 s</button>
+          <button type="button" data-next="12" aria-pressed="false">12 s</button>
+        </div>
+      </div>
+      <div class="pc-group">
+        <span class="pc-label">Imagen</span>
+        <div class="seg" role="group" aria-label="Imagen del siguiente episodio">
+          <button type="button" data-image="1" aria-pressed="true">Con imagen</button>
+          <button type="button" data-image="0" aria-pressed="false">Sin imagen</button>
+        </div>
+      </div>
+      <div class="pc-group">
+        <span class="pc-label">Vista</span>
+        <div class="seg" role="group" aria-label="Tamaño del lienzo">
+          <button type="button" data-view="desktop" aria-pressed="true">Escritorio</button>
+          <button type="button" data-view="tablet" aria-pressed="false">Tablet</button>
+          <button type="button" data-view="mobile" aria-pressed="false">Móvil 390</button>
+          <button type="button" data-view="small" aria-pressed="false">320</button>
+        </div>
+      </div>
+      <span class="proto-hint">Demo pausada · pulsa <kbd>▶</kbd> o <kbd>Espacio</kbd></span>
+    </div>
+  </header>
+
+  <main class="proto-stage">
+    <div class="proto-frame" id="protoFrame" data-view="desktop">
+      <div id="playerMount"></div>
+    </div>
+  </main>
+
+  <script src="assets/data.js"></script>
+  <script src="assets/art.js"></script>
+  <script src="assets/player.js"></script>
+</body>
+</html>

@@ -27,3 +27,10 @@ Todas las tareas se ejecutan localmente, en bloques de hasta dos horas. No usar 
 
 - [x] 4.1 Ejecutar `gofmt`, `go build ./...`, pruebas Go afectadas con `-race`, `npm run build` y `git diff --check`; registrar límites y no consultar proveedores reales.
 - [x] 4.2 Actualizar `docs/local-verification.md` con las comprobaciones deterministas realizadas y los pendientes reales; completar revisión estática de privacidad, autorización, degradación y compatibilidad de migración.
+
+## 5. Propuesta 1 · Píldora de sala
+
+- [x] 5.1 Convertir «Saltar resumen» y «Saltar intro» en avisos temporales de 7 s con anillo de progreso, segundos restantes, pausa al pasar el ratón o enfocar, reactivación al volver a entrar o buscar en el tramo, y marca de resumen en la línea de tiempo.
+- [x] 5.2 Añadir la tarjeta superpuesta de siguiente episodio en créditos con still desde la metadata de temporada (o respaldo editorial), código, título, temporada/episodio, duración y valoración conocidas, cuenta atrás pausable de 8 s, auto-avance validado con las reglas de progreso/visto/lease y acciones «Ver ahora», «Volver a la serie» y descartar.
+- [x] 5.3 Adaptar la oferta inferior existente al mismo lenguaje visual para el fin natural y los errores, y como tarjeta equivalente en móvil (< 760 px), conservando el respaldo al final natural y los estados de `save_failed`/error.
+- [x] 5.4 Verificar con `tsc`, `npm run build` y Chromium real sobre un arnés local con API simulada y vídeo de prueba: avisos, pausa/reanudación, salto de resumen/intro, cuenta atrás, auto-avance, descarte, fin natural, respaldo sin still y vistas 1440/390/320 sin desbordamiento. La verificación con el stack real y proveedor externo sigue pendiente en la tarea 3.6.

@@ -45,7 +45,7 @@ Mapear `stream_icon` de live y `stream_icon`/`cover` de VOD a ciphertext; nunca 
 
 Máximo 5 MiB y 10 s por imagen, tres redirecciones; MIME permitido JPEG/PNG/WebP/GIF con comprobación de firma. No SVG/HTML. Caché acotada en RAM por identidad/generación, respuesta `Cache-Control: private,max-age=3600`, `X-Content-Type-Options: nosniff`, sin propagar cookies o Location del proveedor. Fallo 404/502 genérico y fallback UI. Autorización siempre antes de caché.
 
-En películas y series se reutiliza en las tarjetas la carátula TMDB ya guardada cuando la resolución privada sigue vigente y coincide con la huella de la entrada activa. Se admiten solo URLs HTTPS del CDN oficial de TMDB y se conserva la imagen IPTV autorizada como alternativa si falla la carga. Consultar el catálogo no inicia peticiones de metadatos por tarjeta.
+En películas y series se reutiliza en las tarjetas la carátula TMDB ya guardada cuando la resolución privada sigue vigente y coincide con la huella de la entrada activa. Se admiten solo URLs HTTPS del CDN oficial de TMDB y se conserva la imagen IPTV autorizada como alternativa si falla la carga. Consultar el catálogo no inicia peticiones de metadatos por tarjeta. Los pósters TMDB se sirven en `w500` (la ficha y la portada grande piden `w780` al navegador), las panorámicas en `original` y los stills de episodio en `w780`; la migración aditiva `024` actualiza esas tallas en la caché TMDB existente sin tocar los pósters. La ficha también reutiliza el póster TMDB cacheado al resolver el ítem. Cinemeta/Metahub no se usa para imágenes: solo aporta orden y géneros en el modo Explorar explícito; abrir su CDN exigiría ampliar CSP y privacidad sin mejorar la resolución de las fichas.
 
 ## Películas, series y enriquecimiento
 

@@ -647,6 +647,20 @@ func (a *API) getItems(w http.ResponseWriter, r *http.Request) {
 		var items []CatalogItem
 		var total int
 		var hasMore bool
+		guideOnly := false
+		if rawGuide := r.URL.Query().Get("guide"); rawGuide != "" {
+			if rawGuide != "0" && rawGuide != "1" {
+				writeError(w, 400, "INVALID_INPUT", "Filtro de catálogo no válido.")
+				return
+			}
+			if rawGuide == "1" {
+				if kind != "live" {
+					writeError(w, 400, "INVALID_INPUT", "Filtro de catálogo no válido.")
+					return
+				}
+				guideOnly = true
+			}
+		}
 		if r.URL.Query().Get("unified") == "1" && (kind == "movie" || kind == "series") {
 			genre, valid := unifiedGenreID(kind, r.URL.Query().Get("genre"))
 			other := r.URL.Query().Get("unidentified")
@@ -662,7 +676,7 @@ func (a *API) getItems(w http.ResponseWriter, r *http.Request) {
 				items, total, err = a.queryUnifiedCatalog(r.Context(), requestSession(r).User.ID, src.ID, kind, cat, lang, search, genre, other == "1", year, page, pageSize)
 			}
 		} else {
-			items, total, err = a.queryCatalogItems(r.Context(), src.ID, kind, cat, lang, strings.TrimSpace(r.URL.Query().Get("search")), year, page, pageSize)
+			items, total, err = a.queryCatalogItems(r.Context(), src.ID, kind, cat, lang, strings.TrimSpace(r.URL.Query().Get("search")), year, page, pageSize, guideOnly)
 		}
 		if err != nil {
 			writeError(w, 503, "SOURCE_STORE_UNAVAILABLE", "No se pudieron cargar los elementos del catálogo.")
@@ -760,7 +774,9 @@ func (a *API) getCatalogItem(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "NOT_FOUND", "No se encontró el elemento del catálogo.")
 			return
 		}
-		writeJSON(w, http.StatusOK, item)
+		items := []CatalogItem{item}
+		a.applyCachedPosters(r.Context(), requestSession(r).User.ID, src.ID, kind, items)
+		writeJSON(w, http.StatusOK, items[0])
 		return
 	}
 

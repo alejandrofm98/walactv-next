@@ -17,7 +17,17 @@
           }
         </nav>
         <div class="sidebar-bottom">
-          <div class="source-status" [class.connected]="source()"><span class="status-ring"></span><div><strong>{{ source() ? 'Fuente conectada' : 'Sin fuente IPTV' }}</strong><small>{{ source()?.label || 'Conectar lista IPTV' }}</small></div></div>
+          @if (source() && catalogStatus()) {
+            <div class="source-sync" aria-live="polite">
+              @if (catalogSyncStatusLabel(); as syncState) {
+                <strong class="source-sync-state" [class.is-syncing]="catalogStatus()?.status === 'syncing'" [class.is-error]="catalogStatus()?.status === 'error'">{{ syncState }}</strong>
+              }
+              <span><span class="source-sync-key">Actualizado</span><span class="source-sync-value">{{ catalogUpdatedLabel() }}</span></span>
+              @if (catalogNextSyncLabel(); as nextSync) {
+                <span><span class="source-sync-key">Próxima</span><span class="source-sync-value">{{ nextSync }}</span></span>
+              }
+            </div>
+          }
           <div class="profile-line"><span class="avatar">{{ initials() }}</span><span class="profile-name">{{ auth.user()?.username }}</span><button class="logout" title="Cerrar sesión" aria-label="Cerrar sesión" (click)="logout()"><svg aria-hidden="true"><use href="/icons.svg#logout"/></svg></button></div>
         </div>
       </aside>

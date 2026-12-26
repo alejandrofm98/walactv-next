@@ -7,7 +7,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import type Hls from 'hls.js';
 import { ApiService } from '../../core/api.service';
 import { PlaybackStateService } from '../../core/playback-state.service';
-import type { CatalogItem, CatalogKind, Episode, EpisodeSegments, LiveChannelNavigation, Playback, PlaybackKind, PlaybackSegment, Source, TranscodePlayback, VodTrack, VodTracks } from '../../models';
+import type { CatalogItem, CatalogKind, Episode, EpisodeSegments, LiveChannelNavigation, MetadataEpisode, Playback, PlaybackKind, PlaybackSegment, Source, TranscodePlayback, VodTrack, VodTracks } from '../../models';
 import { ContentRoutes } from '../../core/content-routes';
 import { AuthService } from '../../core/auth.service';
 import { PlayerTimers } from '../../core/player-timers';
@@ -15,11 +15,16 @@ import { ConfirmDialogComponent } from '../../shared/confirm-dialog.component';
 import { PlayerLiveChannelsComponent } from './player-live-channels.component';
 import { PlayerControlsComponent } from './player-controls.component';
 import { PlayerNextEpisodeComponent } from './player-next-episode.component';
+import { PlayerEpisodePromptsComponent } from './player-episode-prompts.component';
 import { displayMediaTitle, formatMediaCodec, inferMediaQuality, normalizeFrameRate } from '../../core/media-info';
 
 type NativeAudioTrack = { language: string; label: string; enabled: boolean };
 type NativeAudioTrackList = { length: number; [index: number]: NativeAudioTrack; addEventListener(type: string, listener: () => void): void; removeEventListener(type: string, listener: () => void): void };
 const VOD_CUE_TRACK_LABEL = 'WalacTV · Subtítulos compatibles';
+const SEGMENT_PROMPT_DURATION_MS = 7_000;
+const NEXT_EPISODE_COUNTDOWN_MS = 8_000;
+const EPISODE_PROMPT_TICK_MS = 250;
+const SKIP_RING_CIRCUMFERENCE = 2 * Math.PI * 16;
 
 /** Bounded retry budget for one active live playback. */
 export class LiveRecoveryBudget {
@@ -71,11 +76,13 @@ type LandscapeScreenOrientation = ScreenOrientation & {
   lock?: (orientation: 'landscape') => Promise<void>;
 };
 type SegmentMarkerStyle = { leftPercent: number; widthPercent: number };
+type SkipPromptKind = 'recap' | 'intro';
+type SkipPromptState = { kind: SkipPromptKind; segment: PlaybackSegment; remainingMs: number; durationMs: number };
 
 @Component({
   selector: 'wtv-player',
   standalone: true,
-  imports: [PlayerLiveChannelsComponent, PlayerControlsComponent, PlayerNextEpisodeComponent, ConfirmDialogComponent],
+  imports: [PlayerLiveChannelsComponent, PlayerControlsComponent, PlayerNextEpisodeComponent, PlayerEpisodePromptsComponent, ConfirmDialogComponent],
   templateUrl: './player.component.html',
   styleUrl: './player.component.css',
 })
@@ -97,11 +104,30 @@ export class PlayerComponent implements OnInit, OnDestroy {
   readonly nextEpisode = signal<Episode | null>(null);
   readonly nextEpisodeStatus = signal<''|'loading'|'ready'|'finished'|'ambiguous'|'unavailable'|'error'|'save_failed'|'dismissed'>('');
   readonly nextEpisodeBusy = signal(false);
+  readonly nextEpisodeMetadata = signal<MetadataEpisode | null>(null);
+  readonly nextEpisodeStillUrl = computed(() => (this.nextEpisodeMetadata()?.stillUrl || '').trim());
+  readonly nextEpisodeHovered = signal(false);
+  readonly nextEpisodeFocused = signal(false);
+  readonly nextEpisodeCountdownMs = signal(0);
   readonly episodeSegments = signal<EpisodeSegments | null>(null);
+  readonly recapSegment = computed(() => this.episodeSegments()?.recap ?? null);
   readonly introSegment = computed(() => this.episodeSegments()?.intro ?? null);
   readonly outroSegment = computed(() => this.episodeSegments()?.outro ?? null);
+  readonly skipPrompt = signal<SkipPromptState | null>(null);
+  readonly skipPromptHovered = signal(false);
+  readonly skipPromptFocused = signal(false);
+  readonly skipPromptPaused = computed(() => this.skipPromptHovered() || this.skipPromptFocused());
   readonly nativeDurationValue = signal(0);
   readonly timelineDuration = computed(() => this.transcoding() ? this.transcodeDuration() : this.nativeDurationValue());
+  readonly creditOfferCardVisible = computed(() => {
+    if (this.playbackState.kind() !== 'episode' || this.failed() || this.loading() || this.naturalEndState()) return false;
+    const outro = this.outroSegment();
+    if (!outro || this.shownPosition() < outro.startSeconds) return false;
+    return this.nextEpisodeStatus() === 'ready' && !!this.nextEpisode();
+  });
+  readonly nextEpisodeCountdownVisible = computed(() => this.creditOfferCardVisible());
+  readonly nextEpisodeCountdownPaused = computed(() =>
+    this.creditOfferCardVisible() && (this.nextEpisodeBusy() || !this.isPlaying() || this.nextEpisodeHovered() || this.nextEpisodeFocused()));
   readonly activeIntroSkip = computed<PlaybackSegment | null>(() => {
     if (this.playbackState.kind() !== 'episode' || this.failed() || this.loading() || this.needsTap() || this.naturalEndState()) return null;
     const intro = this.introSegment();
@@ -111,23 +137,27 @@ export class PlayerComponent implements OnInit, OnDestroy {
     const duration = this.timelineDuration();
     return duration > 0 && position >= duration ? null : intro;
   });
-  readonly showOutroNextAction = computed(() => {
-    if (this.playbackState.kind() !== 'episode' || this.failed() || this.loading() || this.naturalEndState()) return false;
-    const outro = this.outroSegment();
-    if (!outro || this.shownPosition() < outro.startSeconds) return false;
-    return this.nextEpisodeStatus() === 'ready' && !!this.nextEpisode();
+  readonly showOutroNextAction = computed(() => this.creditOfferCardVisible());
+  readonly inOutroOffer = computed(() => this.creditOfferCardVisible());
+  readonly readyOfferVisible = computed(() => {
+    if (this.playbackState.kind() !== 'episode' || this.failed() || this.loading()) return false;
+    if (this.nextEpisodeStatus() !== 'ready' || !this.nextEpisode()) return false;
+    return this.naturalEndState() || this.creditOfferCardVisible();
   });
-  readonly inOutroOffer = computed(() => {
-    if (this.playbackState.kind() !== 'episode' || this.naturalEndState()) return false;
-    const outro = this.outroSegment();
-    return !!outro && this.shownPosition() >= outro.startSeconds && this.nextEpisodeStatus() === 'ready';
+  readonly nextEpisodeOfferVisible = computed(() => {
+    const status = this.nextEpisodeStatus();
+    if (!status || status === 'dismissed') return false;
+    return status === 'ready' ? this.readyOfferVisible() : true;
   });
+  readonly recapMarker = computed<SegmentMarkerStyle | null>(() => this.markerFor(this.recapSegment()));
   readonly introMarker = computed<SegmentMarkerStyle | null>(() => this.markerFor(this.introSegment()));
   readonly outroMarker = computed<SegmentMarkerStyle | null>(() => this.markerFor(this.outroSegment()));
   readonly segmentSummary = computed(() => {
     const duration = this.timelineDuration();
     if (duration <= 0) return '';
     const parts: string[] = [];
+    const recap = this.recapSegment();
+    if (recap && this.markerFor(recap)) parts.push(`resumen ${this.formatTime(recap.startSeconds)}–${this.formatTime(recap.endSeconds)}`);
     const intro = this.introSegment();
     if (intro && this.markerFor(intro)) parts.push(`intro ${this.formatTime(intro.startSeconds)}–${this.formatTime(intro.endSeconds)}`);
     const outro = this.outroSegment();
@@ -277,6 +307,9 @@ export class PlayerComponent implements OnInit, OnDestroy {
   private nextEpisodeContext?: { playbackId: string; routeGeneration: number; routeUrl: string; sourceId: string; seriesId: string; episodeId: string };
   private segmentsRequestGeneration = 0;
   private outroOfferPlaybackId = '';
+  private skipPromptSegmentKey = '';
+  private nextEpisodeMetadataGeneration = 0;
+  private nextEpisodeCountdownKey = '';
 
   displayPlaybackTitle(title: string, kind: PlaybackKind): string {
     return displayMediaTitle(title, kind);
@@ -602,7 +635,10 @@ export class PlayerComponent implements OnInit, OnDestroy {
     this.resetEpisodeSegments();
     this.sourcePlayback = playback;
     if (this.playbackState.kind() === 'live') this.loadLiveChannelNavigation();
-    if (this.playbackState.kind() === 'episode') this.loadEpisodeSegments(playback);
+    if (this.playbackState.kind() === 'episode') {
+      this.loadEpisodeSegments(playback);
+      this.timers.setInterval('episodePrompts', () => this.tickEpisodePrompts(), EPISODE_PROMPT_TICK_MS);
+    }
     void this.initializePlayback(playback);
     if (this.playbackState.kind() !== 'live') {
       this.timers.setInterval('heartbeat', () => this.sendHeartbeat(playback.id), 5_000);
@@ -1022,6 +1058,13 @@ export class PlayerComponent implements OnInit, OnDestroy {
     if (this.transcoding()) {
       const duration = this.transcodeDuration();
       if (duration <= 0 || target >= duration || this.transcodeBusy()) return;
+      this.skipPromptSegmentKey = '';
+      this.skipPrompt.set(null);
+      this.skipPromptHovered.set(false);
+      this.skipPromptFocused.set(false);
+      this.nextEpisodeCountdownKey = '';
+      this.nextEpisodeHovered.set(false);
+      this.nextEpisodeFocused.set(false);
       const task = this.performTranscode(target);
       this.transcodeTask = task;
       void task.finally(() => { if (this.transcodeTask === task) this.transcodeTask = undefined; });
@@ -1029,7 +1072,9 @@ export class PlayerComponent implements OnInit, OnDestroy {
     }
     const video = this.videoRef?.nativeElement;
     if (!video || !Number.isFinite(video.duration) || target > video.duration) return;
-    try { video.currentTime = target; this.shownPosition.set(target); } catch { /* seek range not ready */ }
+    let moved = false;
+    try { video.currentTime = target; this.shownPosition.set(target); moved = true; } catch { /* seek range not ready */ }
+    if (moved) this.resetPromptsForSeek();
   }
   seek(event: Event): void {
     const target = Number((event.target as HTMLInputElement).value);
@@ -1040,6 +1085,15 @@ export class PlayerComponent implements OnInit, OnDestroy {
     this.segmentsRequestGeneration++;
     this.episodeSegments.set(null);
     this.outroOfferPlaybackId = '';
+    this.skipPromptSegmentKey = '';
+    this.skipPrompt.set(null);
+    this.skipPromptHovered.set(false);
+    this.skipPromptFocused.set(false);
+    this.nextEpisodeHovered.set(false);
+    this.nextEpisodeFocused.set(false);
+    this.nextEpisodeCountdownKey = '';
+    this.nextEpisodeCountdownMs.set(0);
+    this.resetNextEpisodeMetadata();
   }
   private validSegment(segment?: PlaybackSegment | null): PlaybackSegment | null {
     if (!segment) return null;
@@ -1058,10 +1112,12 @@ export class PlayerComponent implements OnInit, OnDestroy {
       next: segments => {
         if (generation !== this.segmentsRequestGeneration || this.playback()?.id !== playback.id || this.closing) return;
         if (!segments || segments.status !== 'ready') return;
+        const recap = this.validSegment(segments.recap);
         const intro = this.validSegment(segments.intro);
         const outro = this.validSegment(segments.outro);
-        if (!intro && !outro) return;
-        this.episodeSegments.set({ ...segments, intro: intro ?? undefined, outro: outro ?? undefined });
+        if (!recap && !intro && !outro) return;
+        this.episodeSegments.set({ ...segments, recap: recap ?? undefined, intro: intro ?? undefined, outro: outro ?? undefined });
+        this.syncEpisodePromptState();
         this.maybeOfferNextEpisodeAtOutro();
       },
       error: () => { /* optional enhancement: keep playback untouched */ },
@@ -1077,15 +1133,184 @@ export class PlayerComponent implements OnInit, OnDestroy {
     const width = Math.max(0.8, Math.min(100 - left, ((end - start) / duration) * 100));
     return { leftPercent: Math.round(left * 100) / 100, widthPercent: Math.round(width * 100) / 100 };
   }
-  skipIntro(segment: PlaybackSegment | null = this.activeIntroSkip()): void {
+  skipPromptLabel(prompt: SkipPromptState): string { return prompt.kind === 'recap' ? 'Saltar resumen' : 'Saltar intro'; }
+  skipPromptSeconds(prompt: SkipPromptState): number { return Math.max(0, Math.ceil(prompt.remainingMs / 1000)); }
+  skipPromptAriaLabel(prompt: SkipPromptState): string {
+    const segmentName = prompt.kind === 'recap' ? 'Resumen' : 'Intro';
+    return `${this.skipPromptLabel(prompt)}. ${segmentName} de ${this.formatTime(prompt.segment.endSeconds - prompt.segment.startSeconds)}. El aviso se oculta automáticamente.`;
+  }
+  skipPromptRingOffset(prompt: SkipPromptState): number {
+    const progress = prompt.durationMs > 0 ? Math.max(0, Math.min(1, prompt.remainingMs / prompt.durationMs)) : 0;
+    return Number((SKIP_RING_CIRCUMFERENCE * (1 - progress)).toFixed(2));
+  }
+  setSkipPromptHovered(value: boolean): void { this.skipPromptHovered.set(value); }
+  setSkipPromptFocused(value: boolean): void { this.skipPromptFocused.set(value); }
+  skipIntro(segment: PlaybackSegment | null = this.activeIntroSkip()): void { this.skipSegment(segment); }
+  skipSegmentPrompt(prompt: SkipPromptState | null = this.skipPrompt()): void { if (prompt) this.skipSegment(prompt.segment); }
+  private skipSegment(segment: PlaybackSegment | null): void {
     if (!segment || this.transcodeBusy() || this.failed() || this.naturalEndState()) return;
     const duration = this.seekDuration();
     let target = segment.endSeconds;
     if (!Number.isFinite(target) || target <= 0) return;
     if (duration > 0) target = Math.min(target, Math.max(0, duration - 0.25));
     if (target <= this.logicalPosition() + 0.05) return;
+    this.skipPrompt.set(null);
+    this.skipPromptHovered.set(false);
+    this.skipPromptFocused.set(false);
     this.seekTo(target);
+    const current = this.segmentForPosition(this.logicalPosition());
+    if (current && current.segment.startSeconds === segment.startSeconds && current.segment.endSeconds === segment.endSeconds) {
+      this.skipPromptSegmentKey = this.segmentPromptKey(current.kind, current.segment);
+      this.skipPrompt.set(null);
+    }
     this.revealControls();
+  }
+  private segmentPromptKey(kind: SkipPromptKind, segment: PlaybackSegment): string {
+    return `${this.playback()?.id || ''}:${kind}:${segment.startSeconds}:${segment.endSeconds}`;
+  }
+  private segmentForPosition(position: number): { kind: SkipPromptKind; segment: PlaybackSegment } | null {
+    const recap = this.recapSegment();
+    if (recap && position >= recap.startSeconds && position < recap.endSeconds) return { kind: 'recap', segment: recap };
+    const intro = this.introSegment();
+    if (intro && position >= intro.startSeconds && position < intro.endSeconds) return { kind: 'intro', segment: intro };
+    return null;
+  }
+  private syncEpisodePromptState(): void {
+    const playback = this.playback();
+    const eligible = !!playback && this.playbackState.kind() === 'episode'
+      && !this.failed() && !this.loading() && !this.needsTap() && !this.naturalEndState() && !this.closing;
+    const current = eligible ? this.segmentForPosition(this.logicalPosition()) : null;
+    if (!current) {
+      this.skipPromptSegmentKey = '';
+      if (this.skipPrompt()) this.skipPrompt.set(null);
+      if (this.skipPromptHovered()) this.skipPromptHovered.set(false);
+      if (this.skipPromptFocused()) this.skipPromptFocused.set(false);
+      return;
+    }
+    const key = this.segmentPromptKey(current.kind, current.segment);
+    if (key === this.skipPromptSegmentKey) return;
+    this.skipPromptSegmentKey = key;
+    this.skipPromptHovered.set(false);
+    this.skipPromptFocused.set(false);
+    this.skipPrompt.set({
+      kind: current.kind,
+      segment: current.segment,
+      remainingMs: SEGMENT_PROMPT_DURATION_MS,
+      durationMs: SEGMENT_PROMPT_DURATION_MS,
+    });
+  }
+  private resetPromptsForSeek(): void {
+    this.skipPromptSegmentKey = '';
+    this.skipPrompt.set(null);
+    this.skipPromptHovered.set(false);
+    this.skipPromptFocused.set(false);
+    this.nextEpisodeCountdownKey = '';
+    this.nextEpisodeHovered.set(false);
+    this.nextEpisodeFocused.set(false);
+    this.syncEpisodePromptState();
+    this.syncNextEpisodeCountdownState();
+  }
+  nextEpisodeDisplayTitle(): string {
+    const next = this.nextEpisode();
+    return (this.nextEpisodeMetadata()?.name || next?.title || '').trim();
+  }
+  episodeNumberCode(number: number): string {
+    return `E${String(Math.max(0, Math.trunc(number))).padStart(2, '0')}`;
+  }
+  episodeCode(episode: Pick<Episode, 'season' | 'episode'>): string {
+    const season = String(Math.max(0, Math.trunc(episode.season))).padStart(2, '0');
+    return `T${season} ${this.episodeNumberCode(episode.episode)}`;
+  }
+  nextEpisodeRuntimeText(): string {
+    const runtime = this.nextEpisodeMetadata()?.runtime;
+    return typeof runtime === 'number' && Number.isFinite(runtime) && runtime > 0 ? `${Math.round(runtime)} min` : '';
+  }
+  nextEpisodeRatingText(): string {
+    const rating = this.nextEpisodeMetadata()?.rating;
+    return typeof rating === 'number' && Number.isFinite(rating) && rating > 0 ? rating.toFixed(1).replace('.', ',') : '';
+  }
+  nextEpisodeCardAriaLabel(): string {
+    const next = this.nextEpisode();
+    if (!next) return 'Siguiente episodio';
+    return `Siguiente episodio: ${this.episodeCode(next)}, ${this.nextEpisodeDisplayTitle()}`;
+  }
+  nextEpisodeCountdownLabel(): string {
+    if (this.nextEpisodeBusy()) return 'Preparando…';
+    if (!this.isPlaying() || this.nextEpisodeHovered() || this.nextEpisodeFocused()) return 'En pausa';
+    return `Empieza en ${Math.max(0, Math.ceil(this.nextEpisodeCountdownMs() / 1000))} s`;
+  }
+  nextEpisodeCountdownPercent(): number {
+    return Math.max(0, Math.min(100, (this.nextEpisodeCountdownMs() / NEXT_EPISODE_COUNTDOWN_MS) * 100));
+  }
+  setNextEpisodeHovered(value: boolean): void { this.nextEpisodeHovered.set(value); }
+  setNextEpisodeFocused(value: boolean): void { this.nextEpisodeFocused.set(value); }
+  onNextEpisodeFocusOut(event: FocusEvent): void {
+    const container = event.currentTarget as HTMLElement | null;
+    const related = event.relatedTarget;
+    if (container && related instanceof Node && container.contains(related)) return;
+    this.nextEpisodeFocused.set(false);
+  }
+  hideNextEpisodeStill(event: Event): void {
+    const image = event.currentTarget as HTMLImageElement | null;
+    if (image) image.hidden = true;
+  }
+  private resetNextEpisodeMetadata(): void {
+    this.nextEpisodeMetadataGeneration++;
+    this.nextEpisodeMetadata.set(null);
+  }
+  private loadNextEpisodeMetadata(sourceId: string, seriesId: string, episode: Episode, playbackId: string): void {
+    const generation = ++this.nextEpisodeMetadataGeneration;
+    this.nextEpisodeMetadata.set(null);
+    this.api.seasonMetadata(sourceId, seriesId, episode.season).pipe(timeout({ first: 5_000 }), takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: response => {
+        if (generation !== this.nextEpisodeMetadataGeneration || this.playback()?.id !== playbackId || this.closing) return;
+        if (!response || (response.status !== 'ready' && response.status !== 'stale')) return;
+        const metadata = response.season?.episodes?.find(item => item.number === episode.episode) || null;
+        if (metadata) this.nextEpisodeMetadata.set(metadata);
+      },
+      error: () => { /* optional metadata: keep episode title and fallback tile */ },
+    });
+  }
+  private syncNextEpisodeCountdownState(): void {
+    const playback = this.playback();
+    const next = this.nextEpisode();
+    const visible = this.creditOfferCardVisible();
+    if (!visible) {
+      this.nextEpisodeCountdownKey = '';
+      if (this.nextEpisodeCountdownMs() !== 0) this.nextEpisodeCountdownMs.set(0);
+      if (this.nextEpisodeHovered()) this.nextEpisodeHovered.set(false);
+      if (this.nextEpisodeFocused()) this.nextEpisodeFocused.set(false);
+      return;
+    }
+    const key = `${playback?.id || ''}:${next?.id || ''}:${next?.season || 0}:${next?.episode || 0}`;
+    if (key === this.nextEpisodeCountdownKey) return;
+    this.nextEpisodeCountdownKey = key;
+    this.nextEpisodeCountdownMs.set(NEXT_EPISODE_COUNTDOWN_MS);
+    this.nextEpisodeHovered.set(false);
+    this.nextEpisodeFocused.set(false);
+  }
+  private tickEpisodePrompts(): void {
+    if (this.playbackState.kind() !== 'episode' || this.closing) return;
+    this.syncEpisodePromptState();
+    const prompt = this.skipPrompt();
+    if (prompt && this.isPlaying() && !this.skipPromptPaused() && !this.transcodeBusy()) {
+      const remainingMs = Math.max(0, prompt.remainingMs - EPISODE_PROMPT_TICK_MS);
+      if (remainingMs <= 0) {
+        this.skipPrompt.set(null);
+        this.skipPromptHovered.set(false);
+        this.skipPromptFocused.set(false);
+      } else {
+        this.skipPrompt.set({ ...prompt, remainingMs });
+      }
+    }
+    this.syncNextEpisodeCountdownState();
+    if (this.creditOfferCardVisible() && this.isPlaying() && !this.nextEpisodeBusy() && !this.nextEpisodeHovered() && !this.nextEpisodeFocused()) {
+      const remainingMs = Math.max(0, this.nextEpisodeCountdownMs() - EPISODE_PROMPT_TICK_MS);
+      this.nextEpisodeCountdownMs.set(remainingMs);
+      if (remainingMs <= 0 && !this.nextEpisodeBusy() && this.nextEpisodeStatus() === 'ready' && this.nextEpisode()) {
+        void this.playNextEpisode();
+      }
+    }
   }
   private maybeOfferNextEpisodeAtOutro(): void {
     const playback = this.playback();
@@ -1111,7 +1336,10 @@ export class PlayerComponent implements OnInit, OnDestroy {
       if (result?.status === 'ready' && result.episode) {
         this.nextEpisode.set(result.episode);
         this.nextEpisodeStatus.set('ready');
+        this.loadNextEpisodeMetadata(context.sourceId, context.seriesId, result.episode, context.playbackId);
+        this.syncNextEpisodeCountdownState();
       } else {
+        this.resetNextEpisodeMetadata();
         this.nextEpisode.set(null);
         this.nextEpisodeStatus.set('');
       }
@@ -1123,7 +1351,12 @@ export class PlayerComponent implements OnInit, OnDestroy {
       const duration = this.transcodeDuration();
       if (duration <= 0 || this.transcodeBusy()) return;
       const target = Math.max(0, Math.min(duration, this.logicalPosition() + delta));
-      if (target !== this.logicalPosition()) this.startTranscode(true, target);
+      if (target !== this.logicalPosition()) {
+        this.skipPromptSegmentKey = '';
+        this.skipPrompt.set(null);
+        this.nextEpisodeCountdownKey = '';
+        this.startTranscode(true, target);
+      }
       this.revealControls();
       return;
     }
@@ -1132,6 +1365,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
     if (!video || duration <= 0) return;
     const target = Math.max(0, Math.min(duration, video.currentTime + delta));
     try { video.currentTime = target; this.shownPosition.set(target); } catch { /* the browser may not have a seekable range yet */ }
+    this.resetPromptsForSeek();
     this.revealControls();
   }
   onPlayerKeydown(event: KeyboardEvent): void {
@@ -1353,7 +1587,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
       this.revealControls();
       return;
     }
-    if (target.closest('.vod-controls-dock,.vod-overlay-title,.video-message,.tap-to-play,button,input,select,summary,details')) return;
+    if (target.closest('.vod-controls-dock,.vod-overlay-title,.next-episode-overlay-card,.video-message,.tap-to-play,button,input,select,summary,details')) return;
     if (target.closest('.video-shell')) void this.togglePlayback();
   }
   scheduleControlHide(): void {
@@ -1681,7 +1915,9 @@ export class PlayerComponent implements OnInit, OnDestroy {
     }
     if (!this.transcoding() && video && this.playbackState.resumePosition() > 0 && video.currentTime >= this.playbackState.resumePosition() - 1) this.playbackState.resumePosition.set(0);
     this.shownPosition.set(this.logicalPosition());
+    this.syncEpisodePromptState();
     this.maybeOfferNextEpisodeAtOutro();
+    this.syncNextEpisodeCountdownState();
   }
 
   onWaiting(): void {
@@ -1786,6 +2022,14 @@ export class PlayerComponent implements OnInit, OnDestroy {
     }
     this.naturalEndPlaybackId = playback.id;
     this.naturalEndState.set(true);
+    this.skipPromptSegmentKey = '';
+    this.skipPrompt.set(null);
+    this.skipPromptHovered.set(false);
+    this.skipPromptFocused.set(false);
+    this.nextEpisodeCountdownKey = '';
+    this.nextEpisodeCountdownMs.set(0);
+    this.nextEpisodeHovered.set(false);
+    this.nextEpisodeFocused.set(false);
     this.timers.clearInterval('progress');
     this.stopSubtitlePolling();
     if (kind === 'episode') {
@@ -1851,12 +2095,15 @@ export class PlayerComponent implements OnInit, OnDestroy {
     this.nextEpisodeBusy.set(true);
     this.nextEpisode.set(null);
     this.nextEpisodeStatus.set('loading');
+    this.resetNextEpisodeMetadata();
     try {
       const result = await firstValueFrom(this.api.seriesContinuation(context.sourceId, context.seriesId, context.episodeId));
       if (!this.isCurrentNextEpisodeContext(context)) return;
       if (result.status === 'ready' && result.episode) {
         this.nextEpisode.set(result.episode);
         this.nextEpisodeStatus.set('ready');
+        this.loadNextEpisodeMetadata(context.sourceId, context.seriesId, result.episode, context.playbackId);
+        this.syncNextEpisodeCountdownState();
       } else if (result.status === 'finished' || result.status === 'ambiguous' || result.status === 'unavailable') {
         this.nextEpisodeStatus.set(result.status);
       } else {
@@ -1890,6 +2137,11 @@ export class PlayerComponent implements OnInit, OnDestroy {
     if (this.nextEpisodeBusy()) return;
     this.nextEpisode.set(null);
     this.nextEpisodeStatus.set('dismissed');
+    this.resetNextEpisodeMetadata();
+    this.nextEpisodeCountdownKey = '';
+    this.nextEpisodeCountdownMs.set(0);
+    this.nextEpisodeHovered.set(false);
+    this.nextEpisodeFocused.set(false);
   }
 
   private async finalizeEpisodeBeforeNext(context: { playbackId: string; routeGeneration: number; routeUrl: string }): Promise<boolean> {
@@ -1970,6 +2222,12 @@ export class PlayerComponent implements OnInit, OnDestroy {
       this.finalProgressConfirmed = false;
       this.nextEpisode.set(null);
       this.nextEpisodeStatus.set('dismissed');
+      this.resetNextEpisodeMetadata();
+      this.skipPromptSegmentKey = '';
+      this.nextEpisodeCountdownKey = '';
+      this.nextEpisodeCountdownMs.set(0);
+      this.nextEpisodeHovered.set(false);
+      this.nextEpisodeFocused.set(false);
       this.timelinePreview.set(null);
       this.shownPosition.set(0);
       this.playbackState.resumePosition.set(0);
@@ -2858,6 +3116,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
       this.playbackState.resumePosition.set(0);
       this.activeManifest = manifest.href;
       this.transcoding.set(true);
+      this.resetPromptsForSeek();
       await this.loadMedia(manifest.href, 'hls', playback.id, this.transcodeResumeAfterStart);
       this.startSubtitlePolling();
     } catch (error) {

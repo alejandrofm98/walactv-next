@@ -1,0 +1,78 @@
+/* Propuesta 1 · Píldora de sala (familiar, compacta, Netflix × Nuvio) */
+.topbar { background: linear-gradient(180deg, rgba(4, 6, 6, 0.78), rgba(4, 6, 6, 0.28) 58%, transparent); padding-bottom: 36px; }
+
+.controls-dock {
+  left: 0; right: 0; bottom: 0; padding: 46px 16px 8px;
+  background: linear-gradient(180deg, transparent 0%, rgba(4, 5, 6, 0.68) 44%, rgba(4, 5, 6, 0.95) 100%);
+}
+.timeline-row { margin-bottom: 2px; }
+
+/* Aviso de salto: píldora con anillo que se agota */
+.skip-slot { right: 20px; bottom: 104px; }
+.skip-prompt { padding: 6px 15px 6px 7px; gap: 10px; }
+.skip-icon-box {
+  width: 34px; height: 34px;
+  background: conic-gradient(var(--accent) calc(var(--skip-p) * 360deg), rgba(255, 255, 255, 0.18) 0);
+}
+.skip-icon-box::before { content: ''; position: absolute; inset: 3px; border-radius: 50%; background: #15151b; }
+.skip-icon { width: 16px; height: 16px; color: #fff; }
+.skip-sub, .skip-line { display: none; }
+.skip-timer { min-width: 22px; text-align: right; }
+
+/* Siguiente episodio: tarjeta horizontal de cristal */
+.next-card {
+  right: 20px; bottom: 102px; width: min(424px, calc(100% - 40px));
+  display: grid; grid-template-columns: 142px minmax(0, 1fr);
+  grid-template-areas: "still body" "count count" "actions actions";
+  gap: 9px 12px; padding: 10px; border-radius: 20px;
+}
+.next-still { grid-area: still; align-self: start; aspect-ratio: 16 / 9; border-radius: 11px; }
+.next-body { grid-area: body; align-self: start; padding: 2px 36px 0 0; gap: 0; }
+.next-kicker { font-size: 0.65625rem; margin-bottom: 3px; }
+.next-title { font-size: 1.42rem; margin-bottom: 4px; }
+.next-meta { font-size: 0.65625rem; }
+.next-overview { display: none; }
+.next-count-row { grid-area: count; flex-direction: row; align-items: center; gap: 9px; }
+.next-count-label { flex: 0 0 auto; white-space: nowrap; }
+.next-count-line { flex: 1 1 auto; }
+.next-ring { display: none; }
+.next-actions { grid-area: actions; gap: 4px 6px; }
+.next-actions .next-primary { flex: 1 1 auto; min-height: 42px; padding: 0 15px; }
+.next-actions .next-secondary { min-height: 42px; padding: 0 7px; }
+.next-close { top: 8px; right: 8px; }
+.next-code-chip { top: 6px; left: 6px; min-height: 21px; font-size: 0.5625rem; }
+.next-fallback { padding: 8px 9px; justify-content: flex-end; }
+.next-fallback small { font-size: 0.5rem; }
+.next-fallback strong { font-size: 1.5rem; }
+.next-card[data-mode="final"] {
+  display: block; width: min(392px, calc(100% - 40px)); padding: 22px;
+}
+.next-card[data-mode="final"] .next-body { padding: 0 0 12px; }
+.next-card[data-mode="final"] .next-actions { padding: 0; flex-wrap: wrap; }
+.next-card[data-mode="final"] .next-primary { flex: 1 1 auto; }
+
+@container player (max-width: 680px) {
+  .controls-dock { padding: 30px 10px 8px; }
+  .timeline-row { gap: 8px; }
+  .skip-slot { left: 12px; right: 12px; bottom: 100px; display: flex; justify-content: flex-end; }
+  .skip-prompt { padding-right: 13px; }
+  .next-card {
+    left: 10px; right: 10px; bottom: 100px; width: auto;
+    grid-template-columns: 106px minmax(0, 1fr); gap: 8px 10px; padding: 8px; border-radius: 18px;
+  }
+  .next-body { padding-right: 34px; }
+  .next-title { font-size: 1.28rem; }
+  .next-meta { gap: 2px 6px; }
+  .next-meta span + span::before { margin-right: 6px; }
+  .next-actions .next-primary { min-height: 44px; }
+  .next-actions .next-secondary { min-height: 44px; font-size: 0.72rem; }
+  .next-card[data-mode="final"] { width: auto; padding: 18px; }
+}
+@container player (max-width: 380px) {
+  .next-card { grid-template-columns: 88px minmax(0, 1fr); }
+  .next-title { font-size: 1.15rem; }
+  .next-kicker { font-size: 0.59375rem; }
+  .next-meta { font-size: 0.59375rem; }
+  .next-actions .next-primary { padding: 0 12px; font-size: 0.75rem; }
+  .next-actions .next-secondary { padding: 0 4px; font-size: 0.6875rem; }
+}

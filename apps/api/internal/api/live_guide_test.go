@@ -11,6 +11,16 @@ import (
 	"time"
 )
 
+func TestSafeGuideDescriptionCollapsesWhitespaceAndDropsControls(t *testing.T) {
+	if got := safeGuideDescription("  Hola\u0000   mundo\n\tdesde  "); got != "Hola mundo desde" {
+		t.Fatalf("safeGuideDescription = %q", got)
+	}
+	long := strings.Repeat("á", guideDescriptionRuneLimit+10)
+	if got := safeGuideDescription(long); len([]rune(got)) != guideDescriptionRuneLimit {
+		t.Fatalf("description not capped: %d", len([]rune(got)))
+	}
+}
+
 func TestParseLiveGuideAcceptsOversizedPanelResponseAndTrimsPrograms(t *testing.T) {
 	base := time.Now().Add(-time.Hour).Truncate(time.Minute)
 	list := make([]any, 0, 60)

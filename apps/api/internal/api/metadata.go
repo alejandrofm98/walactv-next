@@ -86,11 +86,13 @@ type metadataSeason struct {
 	Episodes []metadataEpisode `json:"episodes"`
 }
 type metadataEpisode struct {
-	Number   int    `json:"number"`
-	Name     string `json:"name,omitempty"`
-	Overview string `json:"overview,omitempty"`
-	StillURL string `json:"stillUrl,omitempty"`
-	AirDate  string `json:"airDate,omitempty"`
+	Number   int      `json:"number"`
+	Name     string   `json:"name,omitempty"`
+	Overview string   `json:"overview,omitempty"`
+	StillURL string   `json:"stillUrl,omitempty"`
+	AirDate  string   `json:"airDate,omitempty"`
+	Runtime  int      `json:"runtime,omitempty"`
+	Rating   *float64 `json:"rating,omitempty"`
 }
 
 type metadataService struct {
@@ -1705,7 +1707,15 @@ func (m *metadataService) fetchSeasonForLanguage(ctx context.Context, id int64, 
 		overview, _ := e["overview"].(string)
 		air, _ := e["air_date"].(string)
 		still, _ := e["still_path"].(string)
-		out.Episodes = append(out.Episodes, metadataEpisode{Number: int(num), Name: title, Overview: overview, AirDate: air, StillURL: tmdbImage(still)})
+		runtime := 0
+		if n, ok := e["runtime"].(float64); ok && n > 0 && n <= 1440 {
+			runtime = int(n)
+		}
+		var rating *float64
+		if n, ok := e["vote_average"].(float64); ok && n > 0 && n <= 10 {
+			rating = &n
+		}
+		out.Episodes = append(out.Episodes, metadataEpisode{Number: int(num), Name: title, Overview: overview, AirDate: air, StillURL: tmdbStillImage(still), Runtime: runtime, Rating: rating})
 	}
 	return out, nil
 }
@@ -1731,7 +1741,7 @@ func normalizeTMDBRecord(kind string, p map[string]any) metadataRecord {
 	poster, _ := p["poster_path"].(string)
 	backdrop, _ := p["backdrop_path"].(string)
 	r.PosterURL = tmdbImage(poster)
-	r.BackdropURL = tmdbImage(backdrop)
+	r.BackdropURL = tmdbBackdropImage(backdrop)
 	if n, ok := p["vote_average"].(float64); ok && n >= 0 && n <= 10 {
 		r.Rating = &n
 	}
@@ -1778,11 +1788,14 @@ func normalizeTMDBRecord(kind string, p map[string]any) metadataRecord {
 	}
 	return r
 }
-func tmdbImage(path string) string {
+func tmdbImage(path string) string         { return tmdbImageSized(path, "w500") }
+func tmdbBackdropImage(path string) string { return tmdbImageSized(path, "original") }
+func tmdbStillImage(path string) string    { return tmdbImageSized(path, "w780") }
+func tmdbImageSized(path, size string) string {
 	if path == "" || !strings.HasPrefix(path, "/") || strings.Contains(path, "..") || strings.ContainsAny(path, "?#") {
 		return ""
 	}
-	return "https://image.tmdb.org/t/p/w500" + path
+	return "https://image.tmdb.org/t/p/" + size + path
 }
 
 func retryAfter(value string, now time.Time) time.Time {

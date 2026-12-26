@@ -153,9 +153,14 @@ func TestCachedPosterURLValidation(t *testing.T) {
 		valid bool
 	}{
 		{"https://image.tmdb.org/t/p/w500/poster.jpg", true},
+		{"https://image.tmdb.org/t/p/w780/still.jpg", true},
+		{"https://image.tmdb.org/t/p/w1280/backdrop.jpg", true},
+		{"https://image.tmdb.org/t/p/original/backdrop.jpg", true},
+		{"https://image.tmdb.org/t/p/w500/../secret", false},
+		{"https://image.tmdb.org/t/p/w999/poster.jpg", false},
 		{"https://image.tmdb.org.evil.example/t/p/w500/poster.jpg", false},
 		{"http://image.tmdb.org/t/p/w500/poster.jpg", false},
-		{"https://image.tmdb.org/t/p/w500/../secret", false},
+		{"https://image.tmdb.org/t/p/w500/poster.jpg?x=1", false},
 	} {
 		if safeCachedPosterURL(tc.url) != tc.valid {
 			t.Errorf("poster URL validation: %q", tc.url)

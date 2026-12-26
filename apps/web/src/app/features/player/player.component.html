@@ -17,8 +17,7 @@
             </div>
           }
           <wtv-player-live-channels [host]="self" />
-          @if (activeIntroSkip(); as intro) { <button type="button" class="segment-skip-action" [disabled]="transcodeBusy()" (click)="skipIntro(intro)">Saltar intro</button> }
-          @if (showOutroNextAction()) { <button type="button" class="segment-skip-action segment-next-action" [disabled]="nextEpisodeBusy()" (click)="playNextEpisode()">{{ nextEpisodeBusy() ? 'Preparando…' : 'Siguiente episodio' }}</button> }
+          <wtv-player-episode-prompts [host]="self" />
           @if (loading() && !failed()) { <div class="video-message loading-message" role="status" aria-live="polite"><span class="loader"></span><b>{{ playbackState.kind() === 'live' ? liveStateLabel() : 'Cargando vídeo' }}</b></div> }
           @if (needsTap() && !failed()) { <button class="tap-to-play" (click)="play()" aria-label="Reproducir"><span aria-hidden="true"><svg><use href="/icons.svg#play"/></svg></span><b>Reproducir</b></button> }
           @if (failed()) { <div class="video-message failure-message" role="alert" aria-live="assertive"><span aria-hidden="true"><svg><use href="/icons.svg#alert"/></svg></span><b>{{ failureTitle() }}</b><small>{{ failureDetail() }}</small>@if (canOfferTranscode()) { <button (click)="startTranscode(true)" [disabled]="transcodeBusy()">{{ transcodeBusy() ? 'Preparando…' : 'Probar versión compatible' }}</button> }<button class="secondary-action" (click)="retry()">Reintentar</button></div> }

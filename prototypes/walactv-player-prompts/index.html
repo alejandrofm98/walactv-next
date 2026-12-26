@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WalacTV · Reproductor · Avisos y siguiente episodio · 3 propuestas</title>
+  <meta name="description" content="Tres mockups HTML interactivos para los avisos de resumen, intro y siguiente episodio del reproductor de WalacTV, con duración ajustable y still del siguiente capítulo.">
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+  <link rel="stylesheet" href="assets/fonts.css">
+  <link rel="stylesheet" href="assets/base.css">
+  <style>
+    .hub-page { width: min(100%, 1320px); margin: 0 auto; padding: 54px 34px 80px; }
+    .hub-intro { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(280px, 0.85fr); gap: 40px; align-items: end; margin-bottom: 42px; }
+    .hub-kicker { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 16px; color: var(--accent-strong); font-family: var(--font-mono); font-size: 0.6875rem; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; }
+    .hub-kicker i { width: 7px; height: 7px; border-radius: 50%; background: var(--live); }
+    .hub-intro h1 { font-family: var(--font-display); font-size: clamp(3.2rem, 6.3vw, 5.5rem); font-weight: 400; line-height: 0.88; letter-spacing: -0.018em; }
+    .hub-intro h1 em { color: var(--accent); font-style: italic; }
+    .hub-lede { max-width: 46ch; color: var(--text-soft); font-size: 0.9375rem; line-height: 1.68; }
+    .hub-lede strong { color: var(--text); font-weight: 650; }
+    .hub-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+    .hub-meta span { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 0 11px; border: 1px solid var(--line); border-radius: var(--radius-pill); background: rgba(24, 24, 30, 0.6); color: var(--text-muted); font-size: 0.6875rem; }
+    .hub-meta span::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+
+    .hub-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+    .hub-card { position: relative; display: flex; flex-direction: column; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.085); border-radius: 24px; background: linear-gradient(160deg, rgba(28, 28, 35, 0.9), rgba(18, 18, 24, 0.96)); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.32); text-decoration: none; transition: border-color 0.18s var(--ease-out), transform 0.18s var(--ease-out); }
+    .hub-card:hover { border-color: rgba(255, 111, 125, 0.48); transform: translateY(-3px); }
+    .hub-badge { position: absolute; top: 14px; right: 14px; z-index: 5; padding: 4px 9px; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: var(--radius-pill); background: rgba(10, 10, 14, 0.66); color: var(--text-soft); font-size: 0.5625rem; font-weight: 650; letter-spacing: 0.02em; backdrop-filter: blur(8px); }
+    .hub-card:hover .hub-badge { border-color: rgba(255, 111, 125, 0.45); color: var(--accent-strong); }
+
+    /* Vistas previas en miniatura */
+    .hub-preview { position: relative; height: 214px; padding: 16px; overflow: hidden; border-bottom: 1px solid rgba(255, 255, 255, 0.07); background: radial-gradient(260px 130px at 85% 0%, rgba(255, 111, 125, 0.12), transparent 65%), rgba(14, 14, 19, 0.68); }
+    .pv-screen { position: absolute; inset: 16px 16px 0; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.13); border-bottom: 0; border-radius: 12px 12px 0 0; background: #050808; box-shadow: 0 16px 38px rgba(0, 0, 0, 0.5); }
+    .pv-art { position: absolute; inset: 0; }
+    .pv-art.corridor { background: radial-gradient(120% 90% at 63% 46%, rgba(224, 242, 228, 0.34), transparent 36%), linear-gradient(135deg, #0a1a17 0%, #1e3b34 48%, #0a1513 100%); }
+    .pv-art.corridor::before { content: ''; position: absolute; left: 22%; right: 18%; top: 28%; bottom: 0; border-left: 1px solid rgba(190, 226, 214, 0.16); border-right: 1px solid rgba(190, 226, 214, 0.16); background: linear-gradient(180deg, transparent 55%, rgba(3, 8, 7, 0.6)); clip-path: polygon(34% 0, 66% 0, 100% 100%, 0 100%); }
+    .pv-art.snow { background: radial-gradient(80% 70% at 80% 24%, rgba(255, 240, 216, 0.4), transparent 36%), linear-gradient(155deg, #0b1634 0%, #25376b 48%, #9f7780 76%, #b8c7df 100%); }
+    .pv-art.snow::before { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 34%; background: linear-gradient(180deg, transparent, rgba(18, 30, 58, 0.8)); clip-path: polygon(0 40%, 22% 8%, 43% 44%, 68% 12%, 100% 38%, 100% 100%, 0 100%); }
+    .pv-shade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(4, 6, 6, 0.68), transparent 34%, transparent 55%, rgba(4, 6, 6, 0.8)); }
+    .pv-top { position: absolute; top: 9px; left: 10px; right: 10px; z-index: 2; display: flex; align-items: center; gap: 6px; }
+    .pv-dot { width: 14px; height: 14px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.26); background: rgba(8, 8, 10, 0.5); }
+    .pv-titlebar { display: grid; gap: 3px; }
+    .pv-titlebar b { width: 58px; height: 6px; border-radius: 3px; background: rgba(246, 241, 233, 0.9); display: block; }
+    .pv-titlebar span { width: 76px; height: 4px; border-radius: 2px; background: rgba(246, 241, 233, 0.36); display: block; }
+    .pv-timeline { position: absolute; left: 12px; right: 12px; bottom: 11px; z-index: 3; }
+    .pv-timeline i { display: block; height: 3px; border-radius: 99px; background: rgba(255, 255, 255, 0.2); position: relative; }
+    .pv-timeline i::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 68%; border-radius: inherit; background: var(--accent); }
+    .pv-timeline i::after { content: ''; position: absolute; right: 12%; top: 0; bottom: 0; width: 10%; border-radius: inherit; background: var(--live); opacity: 0.9; }
+    .pv-chip-pill { display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px 4px 5px; border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 999px; background: rgba(14, 14, 19, 0.88); color: #fff; font-size: 0.5rem; font-weight: 650; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.4); }
+    .pv-chip-pill em { display: grid; place-items: center; width: 15px; height: 15px; border-radius: 50%; background: conic-gradient(var(--accent) 62%, rgba(255, 255, 255, 0.18) 0); font-style: normal; }
+    .pv-chip-pill em::after { content: ''; width: 9px; height: 9px; border-radius: 50%; background: #15151b; }
+    .pv-chip-pill small { color: var(--text-muted); font-family: var(--font-mono); font-size: 0.44rem; font-weight: 400; }
+
+    /* Preview 1: píldora + tarjeta horizontal */
+    .pv1-skip { position: absolute; left: 12px; top: 34px; z-index: 4; }
+    .pv1-card { position: absolute; right: 10px; bottom: 24px; z-index: 4; display: grid; grid-template-columns: 46px 1fr; gap: 7px; width: 68%; padding: 6px; border: 1px solid rgba(255, 255, 255, 0.17); border-radius: 10px; background: rgba(16, 16, 22, 0.92); box-shadow: 0 12px 26px rgba(0, 0, 0, 0.5); backdrop-filter: blur(10px); }
+    .pv1-thumb { aspect-ratio: 16 / 10; border-radius: 6px; background: radial-gradient(80% 70% at 78% 22%, rgba(255, 239, 211, 0.4), transparent 40%), linear-gradient(150deg, #16264e, #65739e 64%, #c4d1e6); }
+    .pv1-copy { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .pv1-copy small { color: var(--accent-strong); font-size: 0.38rem; font-weight: 700; }
+    .pv1-copy strong { font-family: var(--font-display); font-weight: 400; font-size: 0.66rem; line-height: 1; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .pv1-copy i { font-style: normal; font-family: var(--font-mono); font-size: 0.38rem; color: var(--text-muted); }
+    .pv1-line { grid-column: 1 / -1; height: 2px; margin: 1px 0; border-radius: 99px; background: rgba(255, 255, 255, 0.16); position: relative; overflow: hidden; }
+    .pv1-line::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 64%; background: var(--accent); }
+    .pv1-btn { grid-column: 1 / -1; height: 13px; border-radius: 99px; background: var(--accent); width: 46px; }
+
+    /* Preview 2: ficha editorial */
+    .pv2-card { position: absolute; right: 10px; bottom: 16px; z-index: 4; width: 66%; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.17); border-radius: 12px; background: rgba(16, 16, 22, 0.94); box-shadow: 0 14px 30px rgba(0, 0, 0, 0.55); }
+    .pv2-still { position: relative; height: 56px; background: radial-gradient(70% 70% at 78% 24%, rgba(255, 239, 211, 0.44), transparent 38%), linear-gradient(150deg, #0c1736 0%, #2a3d72 50%, #9d7884 76%, #c3d0e4 100%); }
+    .pv2-still span { position: absolute; left: 6px; top: 6px; padding: 2px 4px; border-radius: 4px; background: rgba(6, 7, 10, 0.58); color: #fff; font-family: var(--font-mono); font-size: 0.4rem; }
+    .pv2-body { padding: 7px 8px 8px; }
+    .pv2-body small { display: block; margin-bottom: 2px; color: var(--accent-strong); font-size: 0.4rem; font-weight: 700; }
+    .pv2-body strong { display: block; font-family: var(--font-display); font-weight: 400; font-size: 0.94rem; line-height: 1; color: #fff; margin-bottom: 3px; }
+    .pv2-body i { display: block; font-family: var(--font-mono); font-style: normal; font-size: 0.4rem; color: var(--text-muted); }
+    .pv2-line { height: 2px; margin: 6px 0 5px; border-radius: 99px; background: rgba(255, 255, 255, 0.16); overflow: hidden; }
+    .pv2-line::before { content: ''; display: block; height: 100%; width: 74%; background: var(--accent); }
+    .pv2-actions { display: flex; align-items: center; gap: 4px; }
+    .pv2-actions .pv1-btn { grid-column: auto; width: 56px; }
+    .pv2-actions .linkline { width: 24px; height: 3px; border-radius: 2px; background: rgba(255, 255, 255, 0.22); }
+    .pv2-skip { position: absolute; left: 12px; bottom: 26px; z-index: 4; display: grid; grid-template-columns: 15px 1fr; gap: 5px 6px; padding: 6px 8px 8px; border: 1px solid rgba(255, 255, 255, 0.17); border-radius: 7px; background: rgba(16, 16, 22, 0.92); overflow: hidden; }
+    .pv2-skip em { grid-row: span 2; width: 15px; height: 15px; border-radius: 4px; border: 1px solid rgba(255, 111, 125, 0.45); background: var(--accent-soft); }
+    .pv2-skip b { font-size: 0.5rem; }
+    .pv2-skip small { color: var(--text-muted); font-size: 0.4rem; }
+    .pv2-skip::after { content: ''; position: absolute; left: 0; bottom: 0; width: 58%; height: 2px; background: var(--accent); }
+
+    /* Preview 3: riel lateral + isla */
+    .pv3-rail { position: absolute; right: 10px; top: 36px; z-index: 4; width: 45%; padding: 6px; border: 1px solid rgba(255, 255, 255, 0.17); border-radius: 10px; background: rgba(16, 16, 22, 0.94); box-shadow: 0 14px 30px rgba(0, 0, 0, 0.55); }
+    .pv3-still { height: 44px; border-radius: 6px; background: radial-gradient(70% 70% at 78% 24%, rgba(255, 239, 211, 0.44), transparent 38%), linear-gradient(150deg, #0c1736 0%, #2a3d72 50%, #9d7884 76%, #c3d0e4 100%); }
+    .pv3-body { padding: 6px 3px 1px; }
+    .pv3-body small { display: block; color: var(--accent-strong); font-size: 0.38rem; font-weight: 700; margin-bottom: 2px; }
+    .pv3-body strong { display: block; font-family: var(--font-display); font-weight: 400; font-size: 0.78rem; line-height: 1; color: #fff; }
+    .pv3-row { display: flex; align-items: center; gap: 5px; margin-top: 6px; }
+    .pv3-ring { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: conic-gradient(var(--accent) 70%, rgba(255, 255, 255, 0.16) 0); font-family: var(--font-mono); font-size: 0.38rem; color: #fff; position: relative; }
+    .pv3-ring::before { content: ''; position: absolute; inset: 2px; border-radius: 50%; background: #15151c; }
+    .pv3-ring span { position: relative; z-index: 1; }
+    .pv3-row .pv1-btn { width: 46px; }
+    .pv3-island { position: absolute; left: 50%; bottom: 13px; z-index: 4; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 5px 8px; border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 999px; background: rgba(14, 14, 19, 0.9); box-shadow: 0 8px 22px rgba(0, 0, 0, 0.5); }
+    .pv3-island i { width: 14px; height: 14px; border-radius: 50%; background: var(--accent); }
+    .pv3-island span { width: 18px; height: 2px; border-radius: 2px; background: rgba(255, 255, 255, 0.4); }
+    .pv3-island span:last-child { width: 8px; }
+    .pv3-skip { position: absolute; left: 12px; top: 34px; z-index: 4; white-space: nowrap; }
+
+    .hub-card-body { display: flex; flex-direction: column; flex: 1; padding: 20px 20px 22px; }
+    .hub-num { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 9px; color: var(--text-muted); font-family: var(--font-mono); font-size: 0.625rem; letter-spacing: 0.04em; }
+    .hub-num i { width: 22px; height: 1px; background: var(--accent); }
+    .hub-card h2 { font-family: var(--font-display); font-size: 1.85rem; font-weight: 400; line-height: 1; letter-spacing: -0.012em; margin-bottom: 10px; }
+    .hub-card p { color: var(--text-soft); font-size: 0.8125rem; line-height: 1.58; margin-bottom: 16px; }
+    .hub-card p strong { color: var(--text); font-weight: 650; }
+    .hub-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 22px; }
+    .hub-tags span { padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--text-muted); font-size: 0.625rem; font-weight: 550; }
+    .hub-open { display: inline-flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 44px; margin-top: auto; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: var(--radius-pill); color: var(--text-soft); font-size: 0.8125rem; font-weight: 600; }
+    .hub-card:hover .hub-open { border-color: var(--accent); background: rgba(255, 111, 125, 0.12); color: var(--text); }
+
+    /* Tiempos y comportamiento */
+    .hub-timing { margin-top: 46px; padding-top: 32px; border-top: 1px solid rgba(255, 255, 255, 0.085); display: grid; grid-template-columns: minmax(220px, 0.72fr) minmax(0, 2fr); gap: 38px; align-items: start; }
+    .hub-timing h2 { font-family: var(--font-display); font-size: clamp(2.1rem, 3.6vw, 2.9rem); font-weight: 400; line-height: 0.98; letter-spacing: -0.012em; margin-bottom: 12px; }
+    .hub-timing-copy p { color: var(--text-muted); font-size: 0.8125rem; line-height: 1.6; max-width: 34ch; }
+    .hub-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; margin: 0; padding: 0; list-style: none; }
+    .hub-steps li { position: relative; padding-top: 16px; border-top: 1px solid rgba(255, 255, 255, 0.11); }
+    .hub-steps li::before { content: ''; position: absolute; top: -1px; left: 0; width: 28px; height: 1px; background: var(--accent); }
+    .hub-step-num { display: block; font-family: var(--font-display); font-size: 1.65rem; line-height: 1; color: var(--accent); margin-bottom: 8px; }
+    .hub-steps h3 { font-family: var(--font-sans); font-size: 0.8125rem; font-weight: 650; margin-bottom: 5px; }
+    .hub-steps p { color: var(--text-muted); font-size: 0.75rem; line-height: 1.55; }
+    .hub-steps code { font-family: var(--font-mono); font-size: 0.6875rem; color: var(--text-soft); }
+    .hub-foot { display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap; margin-top: 34px; padding-top: 20px; border-top: 1px solid rgba(255, 255, 255, 0.075); color: var(--text-muted); font-size: 0.75rem; line-height: 1.55; }
+    .hub-foot code { padding: 2px 6px; border: 1px solid var(--line); border-radius: 5px; background: rgba(255, 255, 255, 0.03); font-family: var(--font-mono); font-size: 0.6875rem; color: var(--text-soft); }
+    .hub-foot a { color: var(--text-soft); text-decoration: none; border-bottom: 1px solid rgba(255, 111, 125, 0.45); padding-bottom: 1px; }
+    .hub-foot a:hover { color: var(--accent-strong); }
+
+    @media (max-width: 1080px) {
+      .hub-intro { grid-template-columns: 1fr; gap: 20px; }
+      .hub-grid { grid-template-columns: 1fr; max-width: 640px; }
+      .hub-timing { grid-template-columns: 1fr; gap: 24px; }
+      .hub-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 760px) {
+      .proto-bar { padding: 8px 14px; flex-wrap: wrap; }
+      .proto-links { margin-left: 0; flex: 1; justify-content: flex-end; }
+    }
+    @media (max-width: 560px) {
+      .hub-page { padding: 34px 16px 56px; }
+      .hub-intro h1 { font-size: 3rem; }
+      .hub-grid { max-width: none; }
+      .hub-steps { grid-template-columns: 1fr; gap: 16px; }
+      .hub-preview { height: 204px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="proto-shell">
+    <div class="proto-bar">
+      <div class="proto-brand"><img src="assets/logo.png" alt=""><span>Mockups · Reproductor</span></div>
+      <span class="proto-tag">3 propuestas · HTML interactivo</span>
+      <nav class="proto-links" aria-label="Propuestas">
+        <a href="index.html" aria-current="page">Inicio</a>
+        <a href="propuesta-1.html">1 · Píldora de sala</a>
+        <a href="propuesta-2.html">2 · Ficha editorial</a>
+        <a href="propuesta-3.html">3 · Riel de sala</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="hub-page">
+    <section class="hub-intro">
+      <div>
+        <span class="hub-kicker"><i></i>Reproductor VOD · series</span>
+        <h1>Después del episodio, <em>sin fricción</em>.</h1>
+      </div>
+      <div>
+        <p class="hub-lede">Avisos de <strong>resumen</strong> e <strong>intro</strong> que duran lo justo y desaparecen solos. Al entrar en créditos, una tarjeta con el <strong>still del siguiente episodio</strong> —si la fuente lo trae—, su título, el capítulo y una cuenta atrás que se puede pausar. Tres formas de colocarlo sin salir de la dirección <strong>Coral editorial</strong>.</p>
+        <div class="hub-meta">
+          <span>Aviso 3–10 s</span>
+          <span>Cuenta atrás 5–12 s</span>
+          <span>Con imagen / sin imagen</span>
+          <span>Escritorio · móvil 390 · 320</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="hub-grid" aria-label="Propuestas de diseño">
+      <a class="hub-card" href="propuesta-1.html">
+        <span class="hub-badge">Más familiar</span>
+        <div class="hub-preview" aria-hidden="true">
+          <div class="pv-screen">
+            <div class="pv-art corridor"></div>
+            <div class="pv-shade"></div>
+            <div class="pv-top"><span class="pv-dot"></span><span class="pv-titlebar"><b></b><span></span></span></div>
+            <div class="pv-chip-pill pv1-skip"><em></em>Saltar intro <small>7 s</small></div>
+            <div class="pv1-card">
+              <span class="pv1-thumb"></span>
+              <span class="pv1-copy"><small>Siguiente episodio</small><strong>¿Quién está viva?</strong><i>T02 E03 · 52 min</i></span>
+              <span class="pv1-line"></span>
+              <span class="pv1-btn"></span>
+            </div>
+            <div class="pv-timeline"><i></i></div>
+          </div>
+        </div>
+        <div class="hub-card-body">
+          <span class="hub-num"><i></i>Propuesta 1</span>
+          <h2>Píldora de sala</h2>
+          <p>La lectura más directa de Netflix y Nuvio: <strong>píldora con anillo de tiempo</strong> abajo a la derecha y tarjeta horizontal de cristal con miniatura, título, capítulo y una línea que se agota. Discreta y fácil de ignorar.</p>
+          <div class="hub-tags"><span>Anillo de 7 s</span><span>Tarjeta horizontal</span><span>Controles clásicos</span><span>Móvil: hoja inferior</span></div>
+          <span class="hub-open">Abrir propuesta 1 <span aria-hidden="true">→</span></span>
+        </div>
+      </a>
+
+      <a class="hub-card" href="propuesta-2.html">
+        <span class="hub-badge">Más editorial</span>
+        <div class="hub-preview" aria-hidden="true">
+          <div class="pv-screen">
+            <div class="pv-art corridor"></div>
+            <div class="pv-shade"></div>
+            <div class="pv-top"><span class="pv-dot"></span><span class="pv-titlebar"><b></b><span></span></span></div>
+            <div class="pv2-skip"><em></em><b>Saltar intro</b><small>Intro · 01:04</small></div>
+            <div class="pv2-card">
+              <div class="pv2-still"><span>T02 E03</span></div>
+              <div class="pv2-body"><small>Siguiente episodio</small><strong>¿Quién está viva?</strong><i>Temporada 2 · Episodio 3 · 52 min</i><div class="pv2-line"></div><div class="pv2-actions"><span class="pv1-btn"></span><span class="linkline"></span></div></div>
+            </div>
+            <div class="pv-timeline"><i></i></div>
+          </div>
+        </div>
+        <div class="hub-card-body">
+          <span class="hub-num"><i></i>Propuesta 2</span>
+          <h2>Ficha editorial</h2>
+          <p>El siguiente episodio se presenta como una <strong>ficha de revista</strong>: still grande arriba, título en serif, sinopsis breve y línea coral de cuenta atrás. El aviso de salto es un ticket abajo a la izquierda con su tramo y duración.</p>
+          <div class="hub-tags"><span>Still grande</span><span>Serif + sinopsis</span><span>Ticket de salto</span><span>Botón coral en controles</span></div>
+          <span class="hub-open">Abrir propuesta 2 <span aria-hidden="true">→</span></span>
+        </div>
+      </a>
+
+      <a class="hub-card" href="propuesta-3.html">
+        <span class="hub-badge">Para sala / TV</span>
+        <div class="hub-preview" aria-hidden="true">
+          <div class="pv-screen">
+            <div class="pv-art corridor"></div>
+            <div class="pv-shade"></div>
+            <div class="pv-top"><span class="pv-dot"></span><span class="pv-titlebar"><b></b><span></span></span></div>
+            <div class="pv-chip-pill pv3-skip"><em></em>Saltar intro <small>7 s</small></div>
+            <div class="pv3-rail">
+              <div class="pv3-still"></div>
+              <div class="pv3-body"><small>Siguiente episodio</small><strong>¿Quién está viva?</strong><div class="pv3-row"><span class="pv3-ring"><span>8</span></span><span class="pv1-btn"></span></div></div>
+            </div>
+            <div class="pv3-island"><i></i><span></span><span></span><span></span><span></span></div>
+            <div class="pv-timeline" style="left:74px;right:74px;"><i></i></div>
+          </div>
+        </div>
+        <div class="hub-card-body">
+          <span class="hub-num"><i></i>Propuesta 3</span>
+          <h2>Riel de sala</h2>
+          <p>Pensada para pantalla grande y mando: <strong>isla de controles flotante</strong>, aviso centrado con barra de tiempo y el siguiente episodio en un riel lateral con <strong>anillo de cuenta atrás</strong>. En móvil se convierte en hoja inferior.</p>
+          <div class="hub-tags"><span>Isla flotante</span><span>Riel lateral</span><span>Anillo de 8 s</span><span>Foco visible</span></div>
+          <span class="hub-open">Abrir propuesta 3 <span aria-hidden="true">→</span></span>
+        </div>
+      </a>
+    </section>
+
+    <section class="hub-timing" aria-labelledby="timingTitle">
+      <div class="hub-timing-copy">
+        <h2 id="timingTitle">Un aviso que dura lo justo.</h2>
+        <p>Las tres propuestas comparten el mismo comportamiento. Arriba de cada mockup puedes cambiar la escena y los tiempos para comprobarlo.</p>
+      </div>
+      <ol class="hub-steps">
+        <li>
+          <span class="hub-step-num">01</span>
+          <h3>Resumen e intro</h3>
+          <p>Al entrar en el tramo aparece «Saltar resumen» o «Saltar intro» durante <code>3–10 s</code>. El indicador se agota, se pausa al pasar el ratón o enfocar y se reactiva si vuelves al tramo.</p>
+        </li>
+        <li>
+          <span class="hub-step-num">02</span>
+          <h3>Créditos</h3>
+          <p>Al cruzar el inicio del outro se consulta la continuación y entra la tarjeta con el <strong>still si existe</strong>; si no, un respaldo editorial con el código del episodio, nunca un hueco roto.</p>
+        </li>
+        <li>
+          <span class="hub-step-num">03</span>
+          <h3>Cuenta atrás</h3>
+          <p>La tarjeta muestra <code>T02 E03</code>, título, temporada, episodio, duración y valoración cuando existen. La cuenta atrás dura <code>5–12 s</code> y se pausa mientras la persona lee o decide.</p>
+        </li>
+        <li>
+          <span class="hub-step-num">04</span>
+          <h3>Auto-avance</h3>
+          <p>Al agotarse, reproduce el siguiente episodio. «Ver ahora» salta los créditos al instante; «Ahora no» lo descarta; sin sucesor se muestra el final de la serie.</p>
+        </li>
+      </ol>
+    </section>
+
+    <footer class="hub-foot">
+      <span>Mockups autónomos en <code>prototypes/walactv-player-prompts/</code> · sin red, sin credenciales, arte SVG propio y fuentes locales OFL · no modifica <code>apps/web</code>.</span>
+      <span>Detalles y decisiones en <a href="README.md">README.md</a></span>
+    </footer>
+  </main>
+</body>
+</html>

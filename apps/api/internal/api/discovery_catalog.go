@@ -876,7 +876,7 @@ func (s *privateState) dbLanguages(ctx context.Context, sourceID, kind string) (
 	if s.cfg.DB == nil {
 		return nil, errSourceStore
 	}
-	rows, err := s.cfg.DB.Query(ctx, `SELECT l.id,l.name FROM source_catalog_state s JOIN source_catalog_languages l ON l.source_id=s.source_id AND l.generation=s.active_generation WHERE s.source_id=$1 AND l.kind=$2 ORDER BY l.name,l.id`, sourceID, kind)
+	rows, err := s.cfg.DB.Query(ctx, `SELECT l.id,l.name FROM source_catalog_state s JOIN source_catalog_languages l ON l.source_id=s.source_id AND l.generation=s.active_generation WHERE s.source_id=$1 AND l.kind=$2 ORDER BY CASE l.id WHEN 'und' THEN 2 WHEN 'mul' THEN 1 ELSE 0 END,l.name,l.id`, sourceID, kind)
 	if err != nil {
 		return nil, errSourceStore
 	}
@@ -1104,26 +1104,43 @@ func inferCatalogLanguage(title, categoryName string) string {
 	return "und"
 }
 
-var languagePrefixSeparator = regexp.MustCompile(`\s+-\s+`)
-var languagePipePrefix = regexp.MustCompile(`^([A-Z0-9][A-Z0-9+./_-]{0,15})\s*[|:]\s*`)
+var languageDashPrefix = regexp.MustCompile(`^([A-Z0-9][A-Z0-9+./_-]{0,23}?)\s+-\s*`)
+var languageCompactDashPrefix = regexp.MustCompile(`^([A-Z0-9][A-Z0-9+./_-]{0,23}?)-\s+`)
+var languageHyphenSpacePrefix = regexp.MustCompile(`^([A-Z0-9][A-Z0-9+./_-]*-[A-Z0-9+./_-]+)\s+`)
+var languageSpacePrefix = regexp.MustCompile(`^([A-Z0-9][A-Z0-9+./_-]{0,23})\s{2,}`)
+var languagePipePrefix = regexp.MustCompile(`^([A-Z0-9][A-Z0-9+./_-]{0,23})\s*[|:]\s*`)
 
-// prefixLanguageTag reads the uppercase code block before the first " - "
-// ("EN - Title", "4K-AR - Title", "PT/BR - Filmes") or a leading "CODE|" /
-// "CODE:" marker. Codes are mapped as provider language/country labels:
-// quality/platform tokens (4K, NF, AMZ, D+...) are ignored and unknown tokens
-// never fabricate a language.
+// prefixLanguageTag reads a leading code block such as "EN - Title",
+// "FR- Title", "4K-AR - Title", "PT/BR - Filmes", "AR-EG - Title",
+// "DE  Title", or a leading "CODE|" / "CODE:" marker. Codes are mapped as
+// provider language/country labels: quality/platform tokens (4K, NF, AMZ,
+// D+...) are ignored and unknown tokens never fabricate a language. The
+// prefix must be a single code block; ordinary uppercase prose such as
+// "NO EVENT STREAMING NOW - ..." is not treated as a language tag.
 func prefixLanguageTag(label string) string {
-	trimmed := strings.TrimSpace(label)
+	trimmed := strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) && r != ' ' && r != '\t' && r != '\n' && r != '\r' {
+			return ' '
+		}
+		return r
+	}, label))
 	if trimmed == "" {
 		return ""
 	}
-	var prefix string
-	if loc := languagePrefixSeparator.FindStringIndex(trimmed); loc != nil && loc[0] <= 32 {
-		prefix = strings.TrimSpace(trimmed[:loc[0]])
-	} else if match := languagePipePrefix.FindStringSubmatch(trimmed); len(match) > 1 {
-		prefix = match[1]
+	for _, re := range []*regexp.Regexp{languagePipePrefix, languageDashPrefix, languageCompactDashPrefix, languageHyphenSpacePrefix, languageSpacePrefix} {
+		match := re.FindStringSubmatch(trimmed)
+		if len(match) <= 1 {
+			continue
+		}
+		if lang := prefixLanguageLanguage(match[1]); lang != "" {
+			return lang
+		}
 	}
-	if prefix == "" || len(prefix) > 24 || strings.ToUpper(prefix) != prefix {
+	return ""
+}
+
+func prefixLanguageLanguage(prefix string) string {
+	if prefix == "" || len(prefix) > 24 {
 		return ""
 	}
 	for _, token := range strings.FieldsFunc(prefix, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '+' }) {
@@ -1190,6 +1207,22 @@ var catalogLanguageTokens = map[string]string{
 	"TH": "th", "THA": "th",
 	"VN": "vi", "VNM": "vi",
 	"MT": "mt", "MLT": "mt",
+	// Additional provider market/country codes seen in live groups.
+	"AT": "de", "AUT": "de",
+	"CY": "el", "CYP": "el",
+	"LT": "lt", "LTU": "lt",
+	"LV": "lv", "LVA": "lv",
+	"AM": "hy", "ARM": "hy",
+	"AZ": "az", "AZE": "az",
+	"GE": "ka", "GEO": "ka",
+	"HK": "zh", "HKG": "zh",
+	"KZ": "kk", "KAZ": "kk",
+	"UZ": "uz", "UZB": "uz",
+	"VI": "vi",
+	"TN": "zh", "TWN": "zh",
+	"SR": "sr",
+	"SU": "nl",
+	"CG": "sr",
 }
 
 func catalogLanguageForToken(token string) string {
@@ -1246,6 +1279,28 @@ var catalogLanguageNames = map[string]string{
 	"amharic": "am", "አማርኛ": "am", "georgian": "ka", "ქართული": "ka",
 	"armenian": "hy", "հայերեն": "hy", "azerbaijani": "az", "azərbaycan": "az",
 	"kazakh": "kk", "қазақша": "kk", "uzbek": "uz", "oʻzbekcha": "uz",
+	"tamil": "ta", "தமிழ்": "ta", "telugu": "te", "తెలుగు": "te", "telegu": "te",
+	"punjabi": "pa", "ਪੰਜਾਬੀ": "pa", "malayalam": "ml", "മലയാളം": "ml",
+	"kannada": "kn", "ಕನ್ನಡ": "kn", "gujarati": "gu", "ગુજરાતી": "gu",
+	"assamese": "as", "assam": "as", "marathi": "mr", "मराठी": "mr",
+	"sinhala": "si", "සිංහල": "si", "nepali": "ne", "नेपाली": "ne",
+	"somali": "so", "soomaali": "so",
+	// Provider category names written as countries or localized language names.
+	"france": "fr", "germany": "de", "deutschland": "de", "österreich": "de", "austria": "de",
+	"danske": "da", "danmark": "da", "norge": "no", "norway": "no",
+	"svensk": "sv", "sverige": "sv", "polska": "pl", "poland": "pl",
+	"italia": "it", "españa": "es", "espana": "es", "nederland": "nl", "belgië": "nl",
+	"albania": "sq", "shqipëria": "sq", "greece": "el", "ελλάδα": "el",
+	"românia": "ro", "romania": "ro", "magyarország": "hu", "česko": "cs",
+	"slovensko": "sk", "slovenija": "sl", "hrvatska": "hr", "srbija": "sr", "србија": "sr",
+	"българия": "bg", "україна": "uk", "россия": "ru", "türkiye": "tr", "turkey": "tr",
+	"latvia": "lv", "lithuania": "lt", "armenia": "hy", "azerbaijan": "az", "georgia": "ka",
+	"kazakhstan": "kk", "kazachstan": "kk", "uzbekistan": "uz", "taiwan": "zh",
+	"hongkong": "zh", "vietnam": "vi", "suriname": "nl", "serbia": "sr", "montenegro": "sr",
+	"cyprus": "el", "malaysia": "ms", "malta": "mt", "bangladesh": "bn", "pakistan": "ur",
+	"nepal": "ne", "somalia": "so", "عربي": "ar", "عربية": "ar", "عربيه": "ar",
+	// Regional/provider multi-language collections.
+	"nordic": "mul", "nordico": "mul", "nórdico": "mul", "multi": "mul", "multis": "mul",
 }
 
 func categoryNameLanguage(categoryName string) string {
@@ -1320,7 +1375,7 @@ func isMediaQualifier(v string) bool {
 }
 func languageName(id string) string {
 	id = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(id), "_", "-"))
-	names := map[string]string{"es": "Español (sin especificar)", "es-es": "Castellano", "es-419": "Español latino", "und": "Idioma no especificado"}
+	names := map[string]string{"es": "Español (sin especificar)", "es-es": "Castellano", "es-419": "Español latino", "und": "Idioma no especificado", "mul": "Varios idiomas"}
 	if v := names[id]; v != "" {
 		return v
 	}
@@ -1381,7 +1436,7 @@ func validLanguageID(v string) bool {
 	return true
 }
 func validCatalogLanguage(v string) bool {
-	return v == "" || v == "und" || v == "es-es" || v == "es-419" || validLanguageID(v)
+	return v == "" || v == "und" || v == "mul" || v == "es-es" || v == "es-419" || validLanguageID(v)
 }
 func escapeLike(v string) string {
 	v = strings.ReplaceAll(v, `\`, `\\`)
@@ -1389,7 +1444,7 @@ func escapeLike(v string) string {
 	return strings.ReplaceAll(v, `_`, `\_`)
 }
 
-func (a *API) queryCatalogItems(ctx context.Context, sourceID, kind, cat, lang, search string, year, page, pageSize int) ([]CatalogItem, int, error) {
+func (a *API) queryCatalogItems(ctx context.Context, sourceID, kind, cat, lang, search string, year, page, pageSize int, guideOnly bool) ([]CatalogItem, int, error) {
 	tx, err := a.cfg.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return nil, 0, errSourceStore
@@ -1403,18 +1458,30 @@ func (a *API) queryCatalogItems(ctx context.Context, sourceID, kind, cat, lang, 
 	if err != nil {
 		return nil, 0, errSourceStore
 	}
+	guideIDs := []string{}
+	if guideOnly {
+		ids, active, err := a.externalEPGGuideChannelIDs(ctx, tx, sourceID, g, time.Now())
+		if err != nil {
+			return nil, 0, errSourceStore
+		}
+		if active {
+			guideIDs = ids
+		} else {
+			guideOnly = false
+		}
+	}
 	search = normalizeCatalogSearch(search)
 	pattern := "%" + escapeLike(search) + "%"
 	// title_search stores the normalized value on write; avoid recomputing the
 	// SQL normalization expression for filters and ordering.
-	filters := `source_id=$1 AND generation=$2 AND kind=$3 AND ($4='' OR category_id=$4) AND ($5='' OR language=$5) AND ($6='' OR title_search LIKE $7 ESCAPE E'\\') AND ($8=0 OR release_year=$8)`
-	args := []any{sourceID, g, kind, cat, lang, search, pattern, year}
+	filters := `source_id=$1 AND generation=$2 AND kind=$3 AND ($4='' OR category_id=$4) AND ($5='' OR language=$5) AND ($6='' OR title_search LIKE $7 ESCAPE E'\\') AND ($8=0 OR release_year=$8) AND (NOT $9::boolean OR id = ANY($10::text[]))`
+	args := []any{sourceID, g, kind, cat, lang, search, pattern, year, guideOnly, guideIDs}
 	var total int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM source_catalog_entries WHERE `+filters, args...).Scan(&total); err != nil {
 		return nil, 0, errSourceStore
 	}
 	offset := (page - 1) * pageSize
-	rows, err := tx.Query(ctx, `SELECT id,title,category_id,language,extension,content_key,(image_ciphertext IS NOT NULL) FROM source_catalog_entries WHERE `+filters+` ORDER BY CASE WHEN $6='' THEN 0 WHEN title_search=$6 THEN 0 WHEN title_search LIKE $9 ESCAPE E'\\' THEN 1 WHEN title_search LIKE $7 ESCAPE E'\\' THEN 2 ELSE 3 END,title_search,id LIMIT $10 OFFSET $11`, append(args, escapeLike(search)+"%", pageSize, offset)...)
+	rows, err := tx.Query(ctx, `SELECT id,title,category_id,language,extension,content_key,(image_ciphertext IS NOT NULL) FROM source_catalog_entries WHERE `+filters+` ORDER BY CASE WHEN $6='' THEN 0 WHEN title_search=$6 THEN 0 WHEN title_search LIKE $11 ESCAPE E'\\' THEN 1 WHEN title_search LIKE $7 ESCAPE E'\\' THEN 2 ELSE 3 END,title_search,id LIMIT $12 OFFSET $13`, append(args, escapeLike(search)+"%", pageSize, offset)...)
 	if err != nil {
 		return nil, 0, errSourceStore
 	}

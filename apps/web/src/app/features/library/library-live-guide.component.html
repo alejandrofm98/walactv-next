@@ -2,17 +2,51 @@
   <div class="tv-guide-toolbar">
     <p class="tv-guide-summary">
       <svg aria-hidden="true"><use href="/icons.svg#calendar"/></svg>
-      <span>{{ rows().length }} {{ rows().length === 1 ? 'canal' : 'canales' }} · {{ windowLabel() }}</span>
+      <span>{{ rows().length }} {{ rows().length === 1 ? 'canal' : 'canales' }}</span>
+      <small>{{ dayLabel() }}</small>
     </p>
-    @if (canLoadMore()) {
-      <button type="button" class="tv-guide-more" [disabled]="host.liveGuidesLoading()" (click)="host.loadMoreLiveGuides()">
-        @if (host.liveGuidesLoading()) {
-          <span class="tv-guide-spinner" aria-hidden="true"></span>Cargando guía…
-        } @else {
-          <svg aria-hidden="true"><use href="/icons.svg#refresh"/></svg>Cargar más ({{ missingCount() }})
-        }
+    <div class="tv-guide-time-nav" role="group" aria-label="Navegar por horas">
+      <button type="button" class="tv-guide-nav-btn" (click)="stepWindow(-1)" [disabled]="!canGoPrev()" aria-label="4 horas antes">
+        <svg aria-hidden="true"><use href="/icons.svg#chevron-left"/></svg>
       </button>
-    }
+      <span class="tv-guide-time-range"><span>{{ rangeLabel() }}</span><small>4 h</small></span>
+      <button type="button" class="tv-guide-nav-btn" (click)="stepWindow(1)" [disabled]="!canGoNext()" aria-label="4 horas después">
+        <svg aria-hidden="true"><use href="/icons.svg#chevron-right"/></svg>
+      </button>
+      <button type="button" class="tv-guide-now-btn" [class.is-live]="nowInWindow()" (click)="goNow()" [attr.aria-label]="nowInWindow() ? 'Ventana actual' : 'Volver a la hora actual'">
+        <svg aria-hidden="true"><use href="/icons.svg#clock"/></svg>
+        <span>Ahora</span>
+      </button>
+      <span class="tv-guide-key-hint" aria-hidden="true"><kbd>←</kbd><kbd>→</kbd></span>
+    </div>
+  </div>
+
+  <div class="tv-guide-scrubber" aria-label="Recorrido del día">
+    <div class="tv-guide-scrubber-head">
+      <strong>Recorrido del día</strong>
+      <span class="tv-guide-scrubber-hint">Arrastra la barra, la parrilla o usa <kbd>Shift</kbd> + rueda para avanzar</span>
+    </div>
+    <div class="tv-guide-scrubber-track"
+         role="slider"
+         tabindex="0"
+         [attr.aria-valuemin]="dayStart()"
+         [attr.aria-valuemax]="dayEnd() - 4 * 3600000"
+         [attr.aria-valuenow]="windowStart()"
+         [attr.aria-valuetext]="rangeLabel()"
+         aria-label="Mover la ventana de la guía"
+         (pointerdown)="onScrubPointerDown($event)"
+         (pointermove)="onScrubPointerMove($event)"
+         (pointerup)="onScrubPointerUp($event)"
+         (pointercancel)="onScrubPointerUp($event)"
+         (keydown)="onScrubKeydown($event)">
+      <div class="tv-guide-scrubber-window" [style.left.%]="windowLeftPct()" [style.width.%]="windowWidthPct()">{{ rangeLabel() }}</div>
+      <div class="tv-guide-scrubber-now" [style.left.%]="nowDayPct()" aria-hidden="true"></div>
+    </div>
+    <div class="tv-guide-scrubber-ticks" aria-hidden="true">
+      @for (tick of scrubberTicks(); track tick.time) {
+        <span class="tv-guide-scrubber-tick" [class.is-major]="tick.major" [class.is-first]="tick.first" [class.is-last]="tick.last" [style.left.%]="tick.left">{{ tick.label }}</span>
+      }
+    </div>
   </div>
 
   @if (host.liveGuidesLoading() && !rows().length) {
@@ -24,7 +58,7 @@
     <div class="tv-guide-state">
       <span class="tv-guide-state-icon" aria-hidden="true"><svg><use href="/icons.svg#clock"/></svg></span>
       <strong>Sin programación</strong>
-      <small>{{ host.runtimeSupports('live-guide-batch') ? 'Carga la guía o abre «Ver programación» en un canal.' : 'Abre «Ver programación» en un canal.' }}</small>
+      <small>{{ host.runtimeSupports('live-guide-batch') ? 'Carga la guía o prueba a filtrar por un grupo o buscar un canal.' : 'Abre «Ver programación» en un canal.' }}</small>
       @if (canLoadMore()) {
         <button type="button" class="tv-guide-more" [disabled]="host.liveGuidesLoading()" (click)="host.loadMoreLiveGuides()">
           <svg aria-hidden="true"><use href="/icons.svg#refresh"/></svg>Cargar guía
@@ -32,46 +66,175 @@
       }
     </div>
   } @else {
-    <div class="tv-guide-scroller" #scroller tabindex="0" aria-label="Guía de programación por horas. Desplázate horizontalmente.">
-      <div class="tv-guide-inner" [style.--guide-track-width.px]="trackWidth">
-        <div class="tv-guide-head">
-          <div class="tv-guide-corner">Canal</div>
-          <div class="tv-guide-axis">
-            @for (hour of hours(); track hour.time) {
-              <span class="tv-guide-hour" [style.left.px]="hour.left">{{ hour.label }}</span>
-            }
-            @if (nowLeft() !== null) {
-              <span class="tv-guide-now-line" [style.left.px]="nowLeft()" aria-hidden="true"></span>
-              <span class="tv-guide-now-tag" [style.left.px]="nowLeft()">Ahora</span>
-            }
-          </div>
-        </div>
-
-        @for (row of rows(); track row.item.id) {
-          <div class="tv-guide-row">
-            <a class="tv-guide-channel" [routerLink]="host.itemUrl(row.item)" [state]="host.contentNavigationState(row.item.kind + ':' + row.item.id)" [attr.data-content-key]="row.item.kind + ':' + row.item.id" (click)="host.rememberLiveRecent(row.item); host.rememberCatalogContext($event, row.item.kind + ':' + row.item.id)" [attr.aria-label]="'Reproducir ' + host.displayTitle(row.item.title, row.item.kind)" [title]="host.displayTitle(row.item.title, row.item.kind)">
-              <span class="tv-guide-logo">
-                <svg aria-hidden="true"><use href="/icons.svg#live"/></svg>
-                @if (row.item.imageUrl) {
-                  <img [src]="row.item.imageUrl" alt="" loading="lazy" decoding="async" (error)="host.showPosterFallback($event, row.item.fallbackImageUrl)">
-                }
-              </span>
-              <span class="tv-guide-channel-name">{{ host.displayTitle(row.item.title, row.item.kind) }}</span>
-              @if (host.qualityLabel(row.item); as quality) { <span class="tv-guide-quality">{{ quality }}</span> }
-            </a>
-            <div class="tv-guide-track">
-              @for (block of row.blocks; track block.key) {
-                <a class="tv-guide-block" [class.is-current]="block.current" [class.is-past]="block.past" [routerLink]="host.itemUrl(row.item)" [state]="host.contentNavigationState(row.item.kind + ':' + row.item.id)" [attr.data-content-key]="row.item.kind + ':' + row.item.id" (click)="host.rememberLiveRecent(row.item); host.rememberCatalogContext($event, row.item.kind + ':' + row.item.id)" [style.left.px]="block.left" [style.width.px]="block.width" [attr.title]="block.title + ' · ' + block.time" [attr.aria-label]="(block.current ? 'Ahora: ' : '') + block.title + ' (' + block.time + ') en ' + host.displayTitle(row.item.title, row.item.kind) + '. Reproducir'">
-                  <strong>{{ block.title }}</strong>
-                  <small>{{ block.time }}</small>
-                </a>
+    <div class="tv-guide-board" [class.is-panning]="guidePanning()">
+      <div class="tv-guide-scroller" #scroller tabindex="0" aria-label="Parrilla por horas. Arrastra para moverte en el tiempo." (pointerdown)="onGuidePointerDown($event)" (wheel)="onGuideWheel($event)">
+        <div class="tv-guide-inner">
+          <div class="tv-guide-head">
+            <div class="tv-guide-corner">Canal</div>
+            <div class="tv-guide-axis" #guideAxis>
+              @for (hour of hours(); track hour.time) {
+                <span class="tv-guide-hour" [style.left.%]="hour.left">{{ hour.label }}</span>
               }
-              @if (nowLeft() !== null) { <span class="tv-guide-now-line" [style.left.px]="nowLeft()" aria-hidden="true"></span> }
+              @if (nowPosition() !== null) {
+                <span class="tv-guide-now-line" [style.left.%]="nowPosition()" aria-hidden="true"></span>
+                <span class="tv-guide-now-tag" [style.left.%]="nowPosition()">Ahora · {{ nowTimeLabel() }}</span>
+              }
             </div>
           </div>
-        }
+
+          @for (row of rows(); track row.key) {
+            <div class="tv-guide-row" [class.is-variants-open]="openVariantsKey() === row.key">
+              <div class="tv-guide-channel">
+                <a class="tv-guide-channel-main"
+                   [routerLink]="host.itemUrl(row.item)"
+                   [state]="host.contentNavigationState(row.item.kind + ':' + row.item.id)"
+                   (click)="onChannelClick(row, $event)"
+                   [attr.title]="host.displayTitle(row.item.title, row.item.kind)"
+                   [attr.aria-label]="'Reproducir ' + host.displayTitle(row.item.title, row.item.kind)">
+                  <span class="tv-guide-logo">
+                    <svg aria-hidden="true"><use href="/icons.svg#live"/></svg>
+                    @if (row.item.imageUrl) {
+                      <img [src]="row.item.imageUrl" alt="" loading="lazy" decoding="async" (error)="host.showPosterFallback($event, row.item.fallbackImageUrl)">
+                    }
+                  </span>
+                  <span class="tv-guide-channel-copy">
+                    <strong>{{ row.group.title }}</strong>
+                    <small>{{ row.group.category }}</small>
+                  </span>
+                </a>
+                @if (row.group.variants.length > 1) {
+                  <button type="button" class="tv-guide-variant-trigger" [attr.aria-expanded]="openVariantsKey() === row.group.key" aria-haspopup="menu" [attr.aria-label]="'Elegir calidad de ' + row.group.title" (click)="openVariants(row, $event)">
+                    @if (variantQuality(row); as quality) {
+                      <span>{{ quality }}</span>
+                      <span class="tv-guide-variant-more">+{{ row.group.variants.length - 1 }}</span>
+                    } @else {
+                      <span>{{ row.group.variants.length }} calidades</span>
+                    }
+                    <svg aria-hidden="true"><use href="/icons.svg#chevron-down"/></svg>
+                  </button>
+                } @else if (variantQuality(row); as quality) {
+                  <span class="tv-guide-variant-trigger is-static"><span>{{ quality }}</span></span>
+                }
+                @if (openVariantsKey() === row.group.key) {
+                  <div class="tv-guide-variant-menu" role="menu" [attr.aria-label]="'Calidades de ' + row.group.title">
+                    <p class="tv-guide-variant-menu-title">{{ row.group.title }} · elige calidad</p>
+                    @for (variant of row.group.variants; track variant.item.id) {
+                      <button type="button" role="menuitemradio" [attr.aria-checked]="row.item.id === variant.item.id" class="tv-guide-variant-option" [class.is-selected]="row.item.id === variant.item.id" (click)="chooseVariant(row.group.key, variant.item.id)">
+                        <span class="tv-guide-variant-option-title">{{ variantOptionTitle(variant.item) }}</span>
+                        @if (variant.quality) {
+                          <span class="tv-guide-quality">{{ variant.quality }}</span>
+                        }
+                      </button>
+                    }
+                  </div>
+                }
+              </div>
+              <div class="tv-guide-track">
+                @for (block of row.blocks; track block.key) {
+                  <button type="button"
+                          class="tv-guide-block"
+                          [class.is-current]="block.current"
+                          [class.is-past]="block.past"
+                          [class.is-tiny]="block.tiny"
+                          [class.is-clipped-left]="block.clippedLeft"
+                          [class.is-clipped-right]="block.clippedRight"
+                          [style.left.%]="block.left"
+                          [style.width]="block.widthCss"
+                          [attr.title]="block.title + ' · ' + block.time"
+                          [attr.aria-label]="(block.current ? 'Ahora: ' : '') + block.title + ' (' + block.time + ') en ' + row.group.title + '. Ver detalles'"
+                          (click)="onBlockClick($event, row, block)">
+                    <strong>{{ block.title }}</strong>
+                    <small>{{ block.time }}</small>
+                  </button>
+                }
+                @if (nowPosition() !== null) {
+                  <span class="tv-guide-now-line" [style.left.%]="nowPosition()" aria-hidden="true"></span>
+                }
+              </div>
+            </div>
+          }
+        </div>
       </div>
     </div>
     <div #sentinel class="tv-guide-sentinel" aria-hidden="true"></div>
+  }
+
+  <footer class="tv-guide-footer">
+    <div class="tv-guide-legend" aria-label="Leyenda">
+      <span><i></i>Programación</span>
+      <span class="is-current"><i></i>En emisión</span>
+      <span class="is-now"><i></i>Ahora</span>
+    </div>
+    @if (canLoadMore()) {
+      <button type="button" class="tv-guide-more" [disabled]="host.liveGuidesLoading()" (click)="host.loadMoreLiveGuides()">
+        @if (host.liveGuidesLoading()) {
+          <span class="tv-guide-spinner" aria-hidden="true"></span>Cargando guía…
+        } @else {
+          <svg aria-hidden="true"><use href="/icons.svg#refresh"/></svg>Cargar más ({{ missingCount() }})
+        }
+      </button>
+    }
+    <span class="tv-guide-note">Arrastra la parrilla, mueve la barra de tiempo o usa <kbd>Shift</kbd> + rueda · clic en un programa para ver su sinopsis</span>
+  </footer>
+
+  @if (selectedState(); as state) {
+    <div class="tv-guide-drawer-backdrop" (click)="closeProgram()" aria-hidden="true"></div>
+    <aside class="tv-guide-drawer" role="dialog" aria-modal="true" aria-label="Detalles del programa">
+      <div class="tv-guide-drawer-scroll">
+        <div class="tv-guide-drawer-top">
+          <span class="tv-guide-drawer-channel">
+            <span class="tv-guide-drawer-logo">
+              <svg aria-hidden="true"><use href="/icons.svg#live"/></svg>
+              @if (state.item.imageUrl) {
+                <img [src]="state.item.imageUrl" alt="" loading="lazy" decoding="async" (error)="host.showPosterFallback($event, state.item.fallbackImageUrl)">
+              }
+            </span>
+            {{ state.groupTitle }}
+          </span>
+          <button type="button" class="tv-guide-icon-btn" (click)="closeProgram()" aria-label="Cerrar ficha">
+            <svg aria-hidden="true"><use href="/icons.svg#close"/></svg>
+          </button>
+        </div>
+        <p class="tv-guide-drawer-kicker" [class.is-live]="state.live">
+          @if (state.live) {
+            <i aria-hidden="true"></i> En emisión
+          } @else if (state.future) {
+            A continuación
+          } @else {
+            Programa
+          }
+        </p>
+        <h3>{{ state.program.title }}</h3>
+        <div class="tv-guide-drawer-time">
+          <span class="tv-guide-mono">{{ state.timeLabel }}</span>
+          <span class="tv-guide-mono tv-guide-duration">{{ state.durationLabel }}</span>
+          @if (state.selectedVariant.quality) {
+            <span class="tv-guide-quality">{{ state.selectedVariant.quality }}</span>
+          }
+        </div>
+        @if (state.progress !== null) {
+          <div class="tv-guide-drawer-progress" aria-label="Progreso del programa"><i [style.width.%]="state.progress || 0"></i></div>
+        }
+        <p class="tv-guide-drawer-label">Sinopsis</p>
+        <p class="tv-guide-drawer-synopsis">{{ state.description }}</p>
+        <p class="tv-guide-drawer-label">{{ state.variants.length > 1 ? state.variants.length + ' calidades del mismo canal' : 'Canal' }}</p>
+        <div class="tv-guide-drawer-variants">
+          @for (variant of state.variants; track variant.item.id) {
+            <button type="button" class="tv-guide-drawer-variant" [class.is-selected]="variant.item.id === state.item.id" (click)="chooseVariant(state.groupKey, variant.item.id)">
+              @if (variant.quality) {
+                <span class="tv-guide-quality">{{ variant.quality }}</span>
+              }
+              <span class="tv-guide-drawer-variant-title">{{ variantOptionTitle(variant.item) }}</span>
+            </button>
+          }
+        </div>
+        <p class="tv-guide-drawer-label">Grupo</p>
+        <p class="tv-guide-drawer-meta">{{ state.category }}</p>
+      </div>
+      <div class="tv-guide-drawer-actions">
+        <button type="button" class="tv-guide-drawer-btn" (click)="closeProgram()">Cerrar</button>
+        <a class="tv-guide-drawer-btn is-accent" [routerLink]="host.itemUrl(state.item)" [state]="host.contentNavigationState(state.item.kind + ':' + state.item.id)" (click)="onPlayClick(state.item, $event)">Ver canal</a>
+      </div>
+    </aside>
   }
 </section>

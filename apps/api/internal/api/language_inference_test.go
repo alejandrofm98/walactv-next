@@ -55,6 +55,40 @@ func TestCatalogLanguageInferenceFromProviderPrefixes(t *testing.T) {
 		{"It: Chapter Two", "", "und"},
 		{"In - The Middle", "", "und"},
 		{"No sé de dónde", "Drama", "und"},
+		// Multi-word uppercase prose must not match a country code inside it.
+		{"NO EVENT STREAMING NOW - | 8K EXCLUSIVE | PT: DAZN PPV 11", "PT| DAZN PPV", "pt"},
+		{"NO EVENT STREAMING NOW - | 8K EXCLUSIVE | NO: TV2 PLAY PPV 1", "NO| TV2 PLAY PPV", "no"},
+		{"- NO EVENT STREAMING - | 8K EXCLUSIVE | NO: TV2 PLAY PPV 1", "NO| TV2 PLAY PPV", "no"},
+		// Compact provider prefixes without spaces around the separator.
+		{"FR- Derrière la façade (2024) (US)", "FRANCE NETFLIX", "fr"},
+		{"DK -Jeppe på berget (1995)", "DANSKE FILM", "da"},
+		{"AR-EG -جدو مشاكل", "أفلام مصرية", "ar"},
+		{"AR-IN-D - Halla Bol (2008)", "أفلام هندية مدبلجة", "ar"},
+		{"AR-AS  Castaway on the Moon (2009)", "أفلام أسيوية قديمه", "ar"},
+		{"Película", "SVENSK SERIE", "sv"},
+		{"Película", "ALBANIA SERIALE", "sq"},
+		{"Canal", "ASIA| TAMIL", "ta"},
+		{"Canal", "ASIA| PUNJABI", "pa"},
+		{"Canal", "ASIA| MALAYALAM", "ml"},
+		{"Canal", "ASIA| KANNADA", "kn"},
+		{"Canal", "ASIA| TELUGU", "te"},
+		{"Canal", "AT| AUSTRIA ⱽᴵᴾ", "de"},
+		{"Canal", "LT| LITHUANIA", "lt"},
+		{"Canal", "LV| LATVIA ᴿᴬᵂ", "lv"},
+		{"Canal", "AM| ARMENIA", "hy"},
+		{"Canal", "AZ| AZERBAIJAN", "az"},
+		{"Canal", "GE| GEORGIA", "ka"},
+		{"Canal", "HK| HONGKONG 4K/HD", "zh"},
+		{"Canal", "SR| SERBIA ⱽᴵᴾ ᴿᴬᵂ", "sr"},
+		{"Canal", "CG| MONTENEGRO/CMA GORA ᴿᴬᵂ", "sr"},
+		{"Canal", "ASIA| BANGLADESH", "bn"},
+		{"Canal", "AFR| SOMALI TV LIVE ᴴᴰ", "so"},
+		// Non-breaking spaces and mixed spacing in provider titles.
+		{"AR-KH\u00a0- امس بعد بكرة", "أفلام خليجية", "ar"},
+		{"AR-SUBS Land of Ashes (2020)", "أفلام أجنبية قديمه", "ar"},
+		// Multi-language collections stay distinct from unknown languages.
+		{"4K-SC - Dune: Part Two (2024)", "NORDIC FILM 2022 & OLD", "mul"},
+		{"TOP - Dune: Part Two (2024)", "TOP MOVIES BLURAY (MULTI-SUBS)", "mul"},
 	} {
 		if got := inferCatalogLanguage(tc.title, tc.category); got != tc.want {
 			t.Errorf("inferCatalogLanguage(%q,%q)=%q want %q", tc.title, tc.category, got, tc.want)

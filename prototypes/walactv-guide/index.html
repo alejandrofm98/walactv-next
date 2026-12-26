@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WalacTV · Mockups Guía TV</title>
+  <meta name="description" content="Tres propuestas HTML para mejorar la Guía TV de WalacTV: legibilidad, navegación por horas, canales agrupados y sinopsis.">
+  <link rel="icon" href="assets/favicon.svg">
+  <link rel="stylesheet" href="assets/base.css">
+  <style>
+    .hub-page { width: min(100%, 1280px); margin: 0 auto; padding: 54px 34px 80px; }
+    .hub-intro { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(260px, .85fr); gap: 40px; align-items: end; margin-bottom: 44px; }
+    .hub-kicker { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 16px; color: var(--accent-strong); font-family: var(--font-mono); font-size: .6875rem; font-weight: 500; letter-spacing: .04em; text-transform: uppercase; }
+    .hub-kicker i { width: 7px; height: 7px; border-radius: 50%; background: var(--live); }
+    .hub-intro h1 { max-width: 13ch; font-size: clamp(3.2rem, 6.4vw, 5.5rem); line-height: .88; }
+    .hub-intro h1 em { color: var(--accent); font-style: italic; }
+    .hub-lede { max-width: 45ch; color: var(--text-soft); font-size: .9375rem; line-height: 1.68; }
+    .hub-lede strong { color: var(--text); font-weight: 650; }
+    .hub-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; }
+    .hub-meta span { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 0 11px; border: 1px solid var(--line); border-radius: var(--radius-pill); background: rgba(24,24,30,.6); color: var(--text-muted); font-size: .6875rem; }
+    .hub-meta span::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+    .hub-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+    .hub-card { position: relative; display: flex; flex-direction: column; overflow: hidden; border: 1px solid rgba(255,255,255,.085); border-radius: 24px; background: linear-gradient(160deg, rgba(28,28,35,.9), rgba(18,18,24,.96)); box-shadow: var(--shadow-card); text-decoration: none; transition: border-color .18s var(--ease-out), transform .18s var(--ease-out); }
+    .hub-card:hover { border-color: rgba(255,111,125,.48); transform: translateY(-3px); }
+    .hub-preview { height: 178px; padding: 18px 18px 0; border-bottom: 1px solid rgba(255,255,255,.07); background: radial-gradient(260px 130px at 85% 0%, rgba(255,111,125,.12), transparent 65%), rgba(14,14,19,.68); overflow: hidden; }
+    .preview-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; color: var(--text-muted); font-family: var(--font-mono); font-size: .5625rem; }
+    .preview-dots { display: inline-flex; gap: 4px; }
+    .preview-dots i { width: 5px; height: 5px; border-radius: 50%; background: rgba(255,255,255,.22); }
+    .preview-dots i:first-child { background: var(--accent); }
+    .p1-grid { display: grid; grid-template-columns: 62px 1fr; gap: 5px; }
+    .p1-ch { display: flex; align-items: center; gap: 4px; padding: 5px 4px; border-radius: 5px; background: rgba(255,255,255,.045); }
+    .p1-ch b { width: 14px; height: 10px; border-radius: 2px; background: #7c4a2c; flex: none; }
+    .p1-ch span { height: 4px; width: 25px; border-radius: 2px; background: rgba(255,255,255,.24); }
+    .p1-track { position: relative; height: 22px; border-radius: 5px; background: rgba(255,255,255,.03); overflow: hidden; }
+    .p1-track i { position: absolute; top: 4px; bottom: 4px; border-radius: 4px; background: rgba(68,66,82,.85); border: 1px solid rgba(255,255,255,.08); }
+    .p1-track i.cur { background: rgba(107,47,57,.92); border-color: rgba(255,111,125,.55); }
+    .p1-track em { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--live); left: 44%; }
+    .p2-stack { display: grid; gap: 6px; }
+    .p2-card { padding: 7px 9px; border: 1px solid rgba(255,255,255,.075); border-radius: 8px; background: rgba(255,255,255,.03); }
+    .p2-card header { display: flex; align-items: center; gap: 5px; margin-bottom: 5px; }
+    .p2-card header b { width: 16px; height: 11px; border-radius: 3px; background: #1f5c98; }
+    .p2-card header span { width: 38px; height: 4px; border-radius: 2px; background: rgba(255,255,255,.32); }
+    .p2-row { display: flex; align-items: center; gap: 7px; }
+    .p2-row time { width: 24px; height: 3px; border-radius: 2px; background: rgba(171,164,156,.45); }
+    .p2-row strong { height: 4px; flex: 1; border-radius: 2px; background: rgba(255,255,255,.22); }
+    .p2-row.now strong { background: rgba(255,138,149,.7); }
+    .p2-desc { height: 3px; width: 80%; margin-top: 5px; border-radius: 2px; background: rgba(255,255,255,.10); }
+    .p3-scrub { margin-bottom: 13px; }
+    .p3-line { position: relative; height: 3px; margin: 42px 4px 0; border-radius: 999px; background: rgba(255,255,255,.12); }
+    .p3-line::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 43%; border-radius: inherit; background: linear-gradient(90deg, rgba(255,111,125,.2), rgba(255,111,125,.72)); }
+    .p3-handle { position: absolute; left: 43%; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; border: 2px solid var(--accent); border-radius: 50%; background: #15151b; }
+    .p3-now { position: absolute; left: 21%; top: -5px; width: 1px; height: 13px; background: var(--live); }
+    .p3-time { display: inline-block; margin: 12px 0 0 4px; color: var(--text); font-family: var(--font-display); font-size: 1.35rem; }
+    .p3-rows { display: grid; gap: 5px; }
+    .p3-row { display: grid; grid-template-columns: 44px repeat(3, 1fr); gap: 4px; align-items: stretch; }
+    .p3-row b { height: 22px; border-radius: 4px; background: rgba(255,255,255,.06); }
+    .p3-row i { height: 22px; border-radius: 4px; background: rgba(255,255,255,.045); border: 1px solid rgba(255,255,255,.06); }
+    .p3-row i.sel { background: rgba(91,43,53,.8); border-color: rgba(255,111,125,.5); }
+    .hub-card-body { display: flex; flex-direction: column; flex: 1; padding: 20px 20px 22px; }
+    .hub-num { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 9px; color: var(--text-muted); font-family: var(--font-mono); font-size: .625rem; letter-spacing: .04em; text-transform: uppercase; }
+    .hub-num i { width: 22px; height: 1px; background: var(--accent); }
+    .hub-card h2 { font-size: 1.7rem; line-height: 1; margin-bottom: 10px; }
+    .hub-card p { color: var(--text-soft); font-size: .8125rem; line-height: 1.58; margin-bottom: 16px; }
+    .hub-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 22px; }
+    .hub-tags span { padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--text-muted); font-size: .625rem; font-weight: 550; }
+    .hub-open { display: inline-flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 44px; margin-top: auto; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: var(--radius-pill); color: var(--text-soft); font-size: .8125rem; font-weight: 600; }
+    .hub-card:hover .hub-open { border-color: var(--accent); background: rgba(255,111,125,.12); color: var(--text); }
+    .hub-recommended { position: absolute; top: 14px; right: 14px; z-index: 2; padding: 4px 8px; border-radius: 6px; background: var(--accent); color: var(--accent-ink); font-size: .5625rem; font-weight: 750; letter-spacing: .03em; text-transform: uppercase; }
+    .hub-foot { display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap; margin-top: 34px; padding-top: 20px; border-top: 1px solid rgba(255,255,255,.075); color: var(--text-muted); font-size: .75rem; }
+    .hub-foot code { padding: 2px 6px; border: 1px solid var(--line); border-radius: 5px; background: rgba(255,255,255,.03); font-family: var(--font-mono); font-size: .6875rem; color: var(--text-soft); }
+    .swatches { display: inline-flex; align-items: center; gap: 5px; }
+    .swatches i { width: 12px; height: 12px; border-radius: 50%; border: 1px solid rgba(255,255,255,.2); }
+    @media (max-width: 1040px) {
+      .hub-intro { grid-template-columns: 1fr; gap: 20px; }
+      .hub-grid { grid-template-columns: 1fr; max-width: 620px; }
+      .hub-preview { height: 190px; }
+    }
+    @media (max-width: 560px) {
+      .hub-page { padding: 34px 16px 56px; }
+      .hub-intro h1 { font-size: 3rem; }
+      .hub-grid { max-width: none; }
+    }
+  </style>
+</head>
+<body>
+  <header class="proto-bar" aria-label="Navegación de mockups">
+    <div class="proto-brand"><img src="assets/logo.png" alt=""><span>Mockups · Guía TV</span></div>
+    <span class="proto-tag">3 propuestas · HTML interactivo</span>
+    <nav class="proto-links" aria-label="Propuestas">
+      <a href="index.html" aria-current="page">Inicio</a>
+      <a href="propuesta-1.html">1 · Coral 4 h</a>
+      <a href="propuesta-2.html">2 · Parrilla por canal</a>
+      <a href="propuesta-3.html">3 · Radar temporal</a>
+    </nav>
+  </header>
+
+  <main class="hub-page">
+    <section class="hub-intro">
+      <div>
+        <span class="hub-kicker"><i></i>Dirección · Coral editorial</span>
+        <h1>Guía TV que se puede <em>leer</em>.</h1>
+      </div>
+      <div>
+        <p class="hub-lede">Tres formas de resolver la misma parrilla sin apelotonar el texto: <strong>más aire por hora</strong>, avance claro en el tiempo, <strong>canales repetidos agrupados</strong> y una ficha con sinopsis real. Todo con la paleta y tipografías actuales de WalacTV.</p>
+        <div class="hub-meta">
+          <span>Instrument Sans / Serif / DM Mono</span>
+          <span>4 h · día · canales agrupados</span>
+          <span>Mockups con datos de ejemplo</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="hub-grid" aria-label="Propuestas de diseño">
+      <a class="hub-card" href="propuesta-1.html">
+        <span class="hub-recommended">Recomendada</span>
+        <div class="hub-preview" aria-hidden="true">
+          <div class="preview-top"><span>10:00 — 14:00</span><span class="preview-dots"><i></i><i></i><i></i></span></div>
+          <div class="p1-grid">
+            <div class="p1-ch"><b></b><span></span></div><div class="p1-track"><i style="left:2%;width:24%"></i><i class="cur" style="left:27%;width:22%"></i><i style="left:50%;width:24%"></i><i style="left:75%;width:23%"></i><em></em></div>
+            <div class="p1-ch"><b style="background:#1f5c98"></b><span></span></div><div class="p1-track"><i style="left:2%;width:14%"></i><i class="cur" style="left:17%;width:18%"></i><i style="left:36%;width:34%"></i><i style="left:71%;width:27%"></i><em></em></div>
+            <div class="p1-ch"><b style="background:#c85a32"></b><span></span></div><div class="p1-track"><i style="left:2%;width:20%"></i><i style="left:23%;width:13%"></i><i class="cur" style="left:37%;width:18%"></i><i style="left:56%;width:20%"></i><i style="left:77%;width:21%"></i><em></em></div>
+            <div class="p1-ch"><b style="background:#1f6f78"></b><span></span></div><div class="p1-track"><i style="left:2%;width:20%"></i><i class="cur" style="left:23%;width:15%"></i><i style="left:39%;width:18%"></i><i style="left:58%;width:18%"></i><i style="left:77%;width:21%"></i><em></em></div>
+          </div>
+        </div>
+        <div class="hub-card-body">
+          <span class="hub-num"><i></i>Propuesta 1</span>
+          <h2>Coral 4 horas</h2>
+          <p>La parrilla de siempre, con ventana de 4 horas y bloques legibles a dos líneas. Navegación explícita con <strong>‹ ›</strong> y «Ahora», una fila por canal con selector de calidad y ficha lateral con sinopsis.</p>
+          <div class="hub-tags"><span>Ventana 4 h</span><span>‹ 4 h · Ahora · 4 h ›</span><span>+2 calidades</span><span>Ficha lateral</span></div>
+          <span class="hub-open">Abrir propuesta 1 <span aria-hidden="true">→</span></span>
+        </div>
+      </a>
+
+      <a class="hub-card" href="propuesta-2.html">
+        <div class="hub-preview" aria-hidden="true">
+          <div class="preview-top"><span>Hoy · Mañana · Tarde · Noche</span><span class="preview-dots"><i></i><i></i><i></i></span></div>
+          <div class="p2-stack">
+            <div class="p2-card"><header><b></b><span></span></header><div class="p2-row now"><time></time><strong></strong></div><div class="p2-desc"></div><div class="p2-row"><time></time><strong style="opacity:.55"></strong></div></div>
+            <div class="p2-card"><header><b style="background:#c85a32"></b><span></span></header><div class="p2-row now"><time></time><strong></strong></div><div class="p2-desc"></div><div class="p2-row"><time></time><strong style="opacity:.55"></strong></div></div>
+          </div>
+        </div>
+        <div class="hub-card-body">
+          <span class="hub-num"><i></i>Propuesta 2</span>
+          <h2>Parrilla por canal</h2>
+          <p>Cada canal es una ficha con «Ahora», sinopsis visible, próximos programas y resto del día desplegable. Cambia entre mañana, tarde y noche. La opción que <strong>elimina la densidad</strong> y mejor funciona en móvil.</p>
+          <div class="hub-tags"><span>Por canal</span><span>Sinopsis a 2 líneas</span><span>Mañana · Tarde · Noche</span><span>Ver resto del día</span></div>
+          <span class="hub-open">Abrir propuesta 2 <span aria-hidden="true">→</span></span>
+        </div>
+      </a>
+
+      <a class="hub-card" href="propuesta-3.html">
+        <div class="hub-preview" aria-hidden="true">
+          <div class="preview-top"><span>Radar temporal</span><span class="preview-dots"><i></i><i></i><i></i></span></div>
+          <div class="p3-scrub"><div class="p3-line"><span class="p3-now"></span><span class="p3-handle"></span></div><span class="p3-time">20:00</span></div>
+          <div class="p3-rows">
+            <div class="p3-row"><b></b><i></i><i class="sel"></i><i></i></div>
+            <div class="p3-row"><b></b><i class="sel"></i><i></i><i></i></div>
+            <div class="p3-row"><b></b><i></i><i class="sel"></i><i></i></div>
+            <div class="p3-row"><b></b><i></i><i></i><i class="sel"></i></div>
+            <div class="p3-row"><b></b><i class="sel"></i><i></i><i></i></div>
+          </div>
+        </div>
+        <div class="hub-card-body">
+          <span class="hub-num"><i></i>Propuesta 3</span>
+          <h2>Radar temporal</h2>
+          <p>Un mando de tiempo grande para arrastrar o saltar a <strong>+1 h, +3 h, 20:00, 22:00</strong>. Debajo, cada canal agrupado muestra tres programas alrededor de la hora elegida con sinopsis y ficha al pulsar.</p>
+          <div class="hub-tags"><span>Scrubber horario</span><span>+1 h · +3 h · 22:00</span><span>Lista con 3 programas</span><span>Ficha al pulsar</span></div>
+          <span class="hub-open">Abrir propuesta 3 <span aria-hidden="true">→</span></span>
+        </div>
+      </a>
+    </section>
+
+    <footer class="hub-foot">
+      <span>Datos de ejemplo basados en el feed XMLTV local; las sinopsis son textos de muestra para enseñar la ficha.</span>
+      <span class="swatches" aria-label="Paleta Coral editorial"><i style="background:#101013"></i><i style="background:#18181e"></i><i style="background:#ff6f7d"></i><i style="background:#7fe0b8"></i><i style="background:#f6f1e9"></i></span>
+    </footer>
+  </main>
+</body>
+</html>

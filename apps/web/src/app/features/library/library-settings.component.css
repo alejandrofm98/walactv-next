@@ -347,6 +347,21 @@
 .source-settings-status i { width: 6px; height: 6px; border-radius: 50%; background: var(--color-text-muted); }
 .source-settings-status.is-ok { border-color: color-mix(in srgb, var(--color-success) 30%, transparent); background: color-mix(in srgb, var(--color-success) 12%, transparent); color: var(--color-success); }
 .source-settings-status.is-ok i { background: var(--color-success); }
+.source-sync-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--color-text) 2.5%, transparent);
+}
+.source-sync-meta > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.source-sync-meta span { color: var(--color-text-muted); font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; }
+.source-sync-meta strong { color: var(--color-text-soft); font-size: 0.8125rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.source-sync-meta .source-sync-state { grid-column: 1 / -1; margin: 0; color: var(--color-text-soft); font-size: 0.75rem; font-weight: 600; line-height: 1.45; }
+.source-sync-meta .source-sync-state.is-syncing { color: var(--color-accent); }
+.source-sync-meta .source-sync-state.is-error { color: var(--color-danger); }
 .source-connections-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .source-connections-input {
   width: 96px;

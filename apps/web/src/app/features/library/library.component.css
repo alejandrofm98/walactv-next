@@ -180,32 +180,6 @@
   padding-top: 14px;
   border-top: 1px solid oklch(100% 0 0 / 0.065);
 }
-.source-status {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  margin-bottom: 4px;
-  padding: 11px 12px;
-  border: 1px solid oklch(100% 0 0 / 0.07);
-  border-radius: var(--radius-control);
-  background: linear-gradient(145deg, oklch(100% 0 0 / 0.05), oklch(100% 0 0 / 0.015));
-}
-.status-ring { width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: var(--color-text-muted); }
-.source-status.connected .status-ring { background: var(--color-success); box-shadow: 0 0 0 4px color-mix(in oklab, var(--color-success) 15%, transparent); }
-.source-status > div { min-width: 0; }
-.source-status strong { display: block; color: var(--color-text); font-size: 0.8125rem; font-weight: 600; line-height: 1.3; }
-.source-status small {
-  display: block;
-  max-width: 100%;
-  margin-top: 2px;
-  overflow: hidden;
-  color: var(--color-text-muted);
-  font-size: 0.75rem;
-  line-height: 1.35;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .source-delete-control {
   display: flex;
   align-items: center;
@@ -279,21 +253,6 @@
   min-width: 0;
 }
 .main-area:focus { outline: none; }
-.topbar { display: none; }
-.mobile-tabbar { display: none; }
-.mobile-brand { display: none; }
-
-.runtime-compatibility-notice {
-  margin: 14px clamp(16px, 3vw, 44px) 0;
-  padding: 10px 14px;
-  border: 1px solid color-mix(in oklab, var(--color-danger) 42%, var(--color-line));
-  border-radius: var(--radius-control);
-  background: color-mix(in oklab, var(--color-danger) 10%, var(--color-surface));
-  color: var(--color-text-soft);
-  font-size: 0.8125rem;
-  line-height: 1.5;
-}
-
 .data-attribution {
   display: flex;
   flex-wrap: wrap;
@@ -309,6 +268,23 @@
 }
 .data-attribution a { color: var(--color-text-soft); text-underline-offset: 3px; }
 .data-attribution a:hover { color: var(--color-accent); }
+@media (max-width: 760px) {
+  .data-attribution { margin-top: auto; padding: 18px 16px 24px; }
+}
+.topbar { display: none; }
+.mobile-tabbar { display: none; }
+.mobile-brand { display: none; }
+
+.runtime-compatibility-notice {
+  margin: 14px clamp(16px, 3vw, 44px) 0;
+  padding: 10px 14px;
+  border: 1px solid color-mix(in oklab, var(--color-danger) 42%, var(--color-line));
+  border-radius: var(--radius-control);
+  background: color-mix(in oklab, var(--color-danger) 10%, var(--color-surface));
+  color: var(--color-text-soft);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
 
 /* Conexión de la cuenta IPTV */
 .welcome-layout {
@@ -534,10 +510,6 @@
 
   .toast { bottom: calc(82px + env(safe-area-inset-bottom, 0px)); }
 
-  .data-attribution {
-    margin-top: auto;
-    padding: 18px 16px 24px;
-  }
   .welcome-layout { padding: 28px 16px 48px; }
   .connect-card { padding: 26px 20px; border-radius: var(--radius-surface); }
 }
@@ -643,19 +615,21 @@
 }
 
 .sidebar-bottom { margin-top: auto; padding-top: 14px; border-top: 0; display: flex; flex-direction: column; gap: 12px; }
-.source-status {
-  align-items: flex-start;
-  gap: 10px;
-  margin: 0;
-  padding: 12px;
-  border: 1px solid var(--color-line);
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--color-text) 2.5%, transparent);
+.source-sync {
+  display: grid;
+  gap: 2px;
+  padding: 0 4px;
+  color: var(--color-text-muted);
+  font-size: 0.6875rem;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
 }
-.status-ring { width: 7px; height: 7px; flex-basis: 7px; margin-top: 5px; background: var(--color-success); }
-.source-status.connected .status-ring { box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-success) 16%, transparent); }
-.source-status strong { color: var(--color-text); font-size: 0.7813rem; font-weight: 600; }
-.source-status small { margin-top: 1px; color: var(--color-text-muted); font-size: 0.7188rem; }
+.source-sync > span { display: flex; gap: 6px; min-width: 0; }
+.source-sync-key { flex: 0 0 auto; color: color-mix(in srgb, var(--color-text-muted) 78%, transparent); }
+.source-sync-value { min-width: 0; overflow-wrap: anywhere; }
+.source-sync-state { color: var(--color-text-soft); font-size: 0.6875rem; font-weight: 600; }
+.source-sync-state.is-syncing { color: var(--color-accent); }
+.source-sync-state.is-error { color: var(--color-danger); }
 .profile-line { gap: 10px; margin-top: 0; padding: 0 4px; border-top: 0; }
 .avatar {
   flex-basis: 34px;
@@ -670,13 +644,6 @@
 .logout { flex-basis: 44px; width: 44px; height: 44px; border-radius: 50%; color: var(--color-text-muted); }
 .logout:hover { background: color-mix(in srgb, var(--color-text) 6%, transparent); color: var(--color-text); }
 .logout svg { width: 18px; height: 18px; }
-
-.data-attribution {
-  width: min(100%, 1260px);
-  padding: 20px clamp(22px, 3vw, 44px) 26px;
-  border-top-color: var(--color-line);
-}
-.data-attribution a { color: var(--color-text-soft); }
 
 /* Conexión de la fuente: introducción editorial + formulario */
 .welcome-layout {
@@ -853,7 +820,6 @@
   .connect-steps { grid-template-columns: 1fr; gap: 13px; }
   .connect-steps li { flex-direction: row; gap: 12px; }
   .connect-card { padding: 20px; border-radius: 20px; }
-  .data-attribution { padding: 18px 18px 24px; }
 }
 @media (max-width: 420px) {
   .connect-intro h1 { font-size: 2.4rem; }
@@ -864,6 +830,3 @@
 /* Indicador activo dentro del área visible del rail */
 .nav-link.active::before { left: 0; top: 11px; bottom: 11px; width: 3px; border-radius: 3px; }
 @media (max-width: 1024px) and (min-width: 761px) { .nav-link.active::before { left: 0; } }
-
-.source-status .status-ring { background: var(--color-text-muted); }
-.source-status.connected .status-ring { background: var(--color-success); }

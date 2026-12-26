@@ -54,6 +54,55 @@ func TestEPGChannelKeyCanonicalizationAndAliases(t *testing.T) {
 	}
 }
 
+func TestParseExternalEPGXMLTVExtractsSanitizedDescription(t *testing.T) {
+	now := time.Date(2026, 12, 26, 11, 30, 0, 0, time.UTC)
+	raw := []byte(`<tv>
+  <programme start="20261226110000 +0000" stop="20261226120000 +0000" channel="LA1.es">
+    <title>Programa</title>
+    <desc>  Una   sinopsis
+    con espacios y &lt;etiquetas&gt;  </desc>
+  </programme>
+</tv>`)
+	parsed, err := parseExternalEPGXMLTV(context.Background(), raw, now)
+	if err != nil || len(parsed.Programs) != 1 {
+		t.Fatalf("parse failed: %v len=%d", err, len(parsed.Programs))
+	}
+	if got := parsed.Programs[0].Description; got != "Una sinopsis con espacios y <etiquetas>" {
+		t.Fatalf("unexpected description %q", got)
+	}
+	long := strings.Repeat("x", externalEPGDescriptionRuneLimit+200)
+	if got := sanitizeExternalEPGDescription(long); len([]rune(got)) != externalEPGDescriptionRuneLimit {
+		t.Fatalf("description not capped: %d", len([]rune(got)))
+	}
+}
+
+func TestEPGTitleFallbackMapsOnlySpanishProviders(t *testing.T) {
+	for _, tc := range []struct{ title, want string }{
+		{"ES: 24H TVE ᴴᴰ", "24horases"},
+		{"AV: CLAN ᴿᴬᵂ", "clanes"},
+		{"M+: CLAN TVE ᴿᴬᵂ", "clantvees"},
+		{"ES: GOL PLAY HD", "golplayes"},
+		{"ES: LA 1 ᵁᴴᴰ ³⁸⁴⁰ᴾ", "la1es"},
+		{"ES: CANAL SUR ANDALUCIA 2 ᴴᴰ", "canalsur2es"},
+		{"4K: LA 1 ᵁᴴᴰ ³⁸⁴⁰ᴾ", "la1es"},
+		{"ES: TV3 CATALUÑA HD", "tv3cates"},
+		{"ES: TELECINCO SD", "telecincoes"},
+		{"TV: TRECE TV RAW", "13tves"},
+		{"ES: LA SÉPTIMA HD", "laseptimaes"},
+		{"ES: U-BEAT UHD", "ubeates"},
+		{"CH: RSI La 1 HD", ""},
+		{"US: ANTENA 3 INTERNACIONAL", ""},
+		{"ES: ANTENA 3 INTERNACIONAL", ""},
+		{"RO: Antena 3 HD", ""},
+		{"ES: CANAL DESCONOCIDO HD", ""},
+		{"", ""},
+	} {
+		if got := externalEPGTitleLookupKey(tc.title); got != tc.want {
+			t.Errorf("externalEPGTitleLookupKey(%q)=%q, want %q", tc.title, got, tc.want)
+		}
+	}
+}
+
 func TestParseEPGURLsValidatesPublicStyleHTTPURLs(t *testing.T) {
 	urls, err := ParseEPGURLs(" https://iptv-epg.org/files/epg-es.xml.gz , https://example.com/guide.xml?token=fixture , https://iptv-epg.org/files/epg-es.xml.gz ")
 	if err != nil || len(urls) != 2 || urls[0] != "https://iptv-epg.org/files/epg-es.xml.gz" || urls[1] != "https://example.com/guide.xml?token=fixture" {

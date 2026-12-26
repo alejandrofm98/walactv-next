@@ -97,7 +97,15 @@ func (a *API) applyCachedPosters(ctx context.Context, userID, sourceID, kind str
 
 func safeCachedPosterURL(raw string) bool {
 	u, err := url.Parse(raw)
-	return err == nil && u.Scheme == "https" && u.Host == "image.tmdb.org" && u.User == nil &&
-		strings.HasPrefix(u.EscapedPath(), "/t/p/w500/") && !strings.Contains(u.Path, "..") &&
-		u.RawQuery == "" && u.Fragment == ""
+	if err != nil || u.Scheme != "https" || u.Host != "image.tmdb.org" || u.User != nil ||
+		strings.Contains(u.Path, "..") || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	escaped := u.EscapedPath()
+	for _, size := range []string{"w500", "w780", "w1280", "original"} {
+		if strings.HasPrefix(escaped, "/t/p/"+size+"/") && len(escaped) > len("/t/p/"+size+"/") {
+			return true
+		}
+	}
+	return false
 }

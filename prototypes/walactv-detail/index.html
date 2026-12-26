@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WalacTV · Ficha de película y serie · 3 propuestas</title>
+  <meta name="description" content="Tres propuestas visuales para la ficha de películas y series de WalacTV, con información de cada episodio y solo los datos conocidos.">
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+  <link rel="stylesheet" href="assets/fonts.css">
+  <link rel="stylesheet" href="assets/base.css">
+  <link rel="stylesheet" href="assets/p1.css">
+  <link rel="stylesheet" href="assets/p2.css">
+  <link rel="stylesheet" href="assets/p3.css">
+</head>
+<body>
+  <header class="proto-bar" aria-label="Controles del prototipo">
+    <div class="proto-id">
+      <strong>WalacTV</strong>
+      <span class="proto-tag">Ficha · 3 propuestas</span>
+    </div>
+    <div class="proto-group">
+      <span>Propuesta</span>
+      <div class="seg" role="group" aria-label="Propuesta visual">
+        <button type="button" data-proposal-button="1" aria-pressed="true" title="Sesión de cine">1 · Sesión de cine</button>
+        <button type="button" data-proposal-button="2" aria-pressed="false" title="Doble página">2 · Doble página</button>
+        <button type="button" data-proposal-button="3" aria-pressed="false" title="Función continua">3 · Función continua</button>
+      </div>
+    </div>
+    <div class="proto-group">
+      <span>Título</span>
+      <div class="seg" role="group" aria-label="Tipo de título">
+        <button type="button" data-kind-button="series" aria-pressed="true">Serie</button>
+        <button type="button" data-kind-button="movie" aria-pressed="false">Película</button>
+      </div>
+    </div>
+    <div class="proto-group">
+      <span>Vista</span>
+      <div class="seg" role="group" aria-label="Tamaño de vista">
+        <button type="button" data-view-button="desktop" aria-pressed="true">Escritorio</button>
+        <button type="button" data-view-button="tablet" aria-pressed="false">Tablet</button>
+        <button type="button" data-view-button="mobile" aria-pressed="false">Móvil 390</button>
+        <button type="button" data-view-button="small" aria-pressed="false">Móvil 320</button>
+      </div>
+    </div>
+    <div class="proto-spacer"></div>
+    <span class="proto-hint">Solo se muestra lo conocido · sin N/D · <kbd>Esc</kbd> sale de pantalla completa</span>
+    <button class="proto-btn" id="fullBtn" type="button" aria-pressed="false">Pantalla completa</button>
+  </header>
+
+  <main class="proto-stage">
+    <div class="frame" id="frame" data-view="desktop">
+      <div class="app" id="app" data-proposal="1" data-kind="series" aria-label="Vista previa de la ficha de WalacTV"></div>
+      <div class="toast" id="toastHost" role="status" aria-live="polite"></div>
+    </div>
+  </main>
+
+  <script src="assets/art.js"></script>
+  <script src="assets/data.js"></script>
+  <script src="assets/ui.js"></script>
+  <script src="assets/render.js"></script>
+  <script src="assets/app.js"></script>
+</body>
+</html>

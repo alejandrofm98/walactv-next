@@ -20,22 +20,26 @@ import (
 )
 
 const (
-	guideMaxResponseBytes   = 512 << 10
-	guideMaxEntries         = 32
-	guideFallbackMaxEntries = 256
-	guideParseHardLimit     = 512
-	guideMaxBatchIds        = 24
-	guideMaxBatchUncached   = 8
-	guideBatchDeadline      = 8 * time.Second
-	guideCacheLifetime      = 60 * time.Second
-	guideErrorCacheTime     = 10 * time.Second
-	guideQueryTimeout       = 5 * time.Second
+	guideMaxResponseBytes     = 512 << 10
+	guideMaxEntries           = 128
+	guideFallbackMaxEntries   = 256
+	guideParseHardLimit       = 512
+	guidePastKeep             = 24 * time.Hour
+	guideTitleRuneLimit       = 240
+	guideDescriptionRuneLimit = 600
+	guideMaxBatchIds          = 24
+	guideMaxBatchUncached     = 8
+	guideBatchDeadline        = 8 * time.Second
+	guideCacheLifetime        = 60 * time.Second
+	guideErrorCacheTime       = 10 * time.Second
+	guideQueryTimeout         = 5 * time.Second
 )
 
 type guideProgram struct {
-	Title    string    `json:"title"`
-	StartsAt time.Time `json:"startsAt"`
-	EndsAt   time.Time `json:"endsAt"`
+	Title       string    `json:"title"`
+	StartsAt    time.Time `json:"startsAt"`
+	EndsAt      time.Time `json:"endsAt"`
+	Description string    `json:"description,omitempty"`
 }
 
 type liveGuide struct {
@@ -652,8 +656,12 @@ func parseLiveGuideLimit(raw map[string]any, now time.Time, maxEntries int) live
 		if !startOK || !endOK || !end.After(start) || end.Sub(start) > 24*time.Hour || title == "" {
 			continue
 		}
+		description := safeGuideDescription(row["description"])
+		if description == "" {
+			description = safeGuideDescription(row["desc"])
+		}
 		validEntries++
-		programs = append(programs, guideProgram{Title: title, StartsAt: start.UTC(), EndsAt: end.UTC()})
+		programs = append(programs, guideProgram{Title: title, StartsAt: start.UTC(), EndsAt: end.UTC(), Description: description})
 	}
 	if len(list) > 0 && validEntries == 0 {
 		return liveGuide{Status: "unavailable"}
@@ -696,7 +704,7 @@ func resolveLiveGuide(programs []guideProgram, now time.Time) liveGuide {
 	if len(programs) > guideMaxEntries {
 		startIndex := 0
 		for index, program := range programs {
-			if program.EndsAt.After(now.Add(-6 * time.Hour)) {
+			if program.EndsAt.After(now.Add(-guidePastKeep)) {
 				startIndex = index
 				break
 			}
@@ -769,6 +777,14 @@ func guideEpoch(value any) (time.Time, bool) {
 }
 
 func safeGuideTitle(value any) string {
+	return safeGuideText(value, guideTitleRuneLimit, false)
+}
+
+func safeGuideDescription(value any) string {
+	return safeGuideText(value, guideDescriptionRuneLimit, true)
+}
+
+func safeGuideText(value any, maxRunes int, collapseSpaces bool) string {
 	text, ok := value.(string)
 	if !ok || len(text) > 8192 {
 		return ""
@@ -779,18 +795,37 @@ func safeGuideTitle(value any) string {
 	}
 	var cleaned strings.Builder
 	count := 0
+	space := false
 	for _, r := range text {
+		if count >= maxRunes {
+			break
+		}
+		if collapseSpaces {
+			if unicode.IsSpace(r) {
+				if count > 0 && !space {
+					cleaned.WriteByte(' ')
+					count++
+					space = true
+				}
+				continue
+			}
+			if unicode.IsControl(r) {
+				continue
+			}
+			space = false
+			cleaned.WriteRune(r)
+			count++
+			continue
+		}
 		if unicode.IsControl(r) {
 			if r == '\n' || r == '\r' || r == '\t' {
 				cleaned.WriteByte(' ')
+				count++
 			}
 			continue
 		}
 		cleaned.WriteRune(r)
 		count++
-		if count >= 240 {
-			break
-		}
 	}
 	return strings.TrimSpace(cleaned.String())
 }

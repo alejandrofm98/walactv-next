@@ -20,7 +20,7 @@ import { LibrarySearchComponent } from './library-search.component';
 import { LibraryCategoriesComponent } from './library-categories.component';
 import { LibraryHomeLanguagesComponent } from './library-home-languages.component';
 import { displayMediaTitle, inferMediaQuality } from '../../core/media-info';
-import { AccountLanguageOption, AdminUser, CatalogItem, CatalogKind, CatalogLanguage, CatalogStatus, Category, DiscoveryPage, Episode, Favorite, LibraryItemAction, LibraryItemState, LibrarySection, LiveGuide, LiveGuideProgram, MetadataResponse, PlaybackKind, Progress, ProgressResponse, RuntimeVersion, SeriesContinuation, SeriesFollow, Source, SpanishMetadata, TraktStatus } from '../../models';
+import { AccountLanguageOption, AdminUser, CatalogItem, CatalogKind, CatalogLanguage, CatalogStatus, Category, DiscoveryPage, Episode, Favorite, LibraryItemAction, LibraryItemState, LibrarySection, LiveGuide, LiveGuideProgram, MetadataEpisode, MetadataResponse, PlaybackKind, Progress, ProgressResponse, RuntimeVersion, SeriesContinuation, SeriesFollow, Source, SpanishMetadata, TraktStatus } from '../../models';
 
 const SECTIONS: { id: LibrarySection; label: string; shortLabel?: string; glyph: string; group: string }[] = [
   { id: 'home', label: 'Inicio', glyph: 'home', group: 'Explorar' },
@@ -225,9 +225,30 @@ export class LibraryComponent implements OnInit {
     if (!status) return '';
     if (status.status === 'empty') return 'Sin sincronizar.';
     const count = `${this.statusCount(status).toLocaleString('es-ES')} entradas`;
-    if (status.status === 'syncing') return count;
-    if (status.status === 'error') return 'Se conserva la última copia.';
+    const last = status.lastSucceededAt || status.updatedAt;
+    const lastLabel = last ? `Última: ${this.formatCatalogDate(last)}` : '';
+    if (status.status === 'syncing') return [count, lastLabel, 'Actualizando ahora…'].filter(Boolean).join(' · ');
+    if (status.status === 'error') return ['Se conserva la última copia.', lastLabel].filter(Boolean).join(' · ');
     return '';
+  });
+  readonly catalogSyncStatusLabel = computed(() => {
+    const status = this.catalogStatus();
+    if (!status) return '';
+    if (status.status === 'syncing') return 'Actualizando catálogo…';
+    if (status.status === 'error') return 'No se pudo actualizar';
+    return '';
+  });
+  readonly catalogUpdatedLabel = computed(() => {
+    const status = this.catalogStatus();
+    if (!status) return '';
+    if (status.status === 'empty') return 'Sin sincronizar';
+    const last = status.lastSucceededAt || status.updatedAt;
+    return last ? this.formatCatalogDate(last) : 'Sin sincronización correcta';
+  });
+  readonly catalogNextSyncLabel = computed(() => {
+    const status = this.catalogStatus();
+    if (!status || status.status === 'empty' || status.status === 'syncing' || !status.nextSyncAt) return '';
+    return this.formatCatalogDate(status.nextSyncAt);
   });
   readonly items = this.viewState.items;
   readonly liveGuideSelection = signal<{ sourceId: string; channelId: string } | null>(null);
@@ -382,6 +403,7 @@ export class LibraryComponent implements OnInit {
   private metadataRequest?: Subscription;
   private metadataSeasonRequest?: Subscription;
   private catalogWatch?: Subscription;
+  private catalogStatusRefreshing = false;
   private routeResolveGeneration = 0;
   private resolvedRouteKey = '';
   private detailTrigger: HTMLElement | null = null;
@@ -501,7 +523,10 @@ export class LibraryComponent implements OnInit {
       skipInitialNavigationEndUrl = null;
       applyRoute();
     });
-    timer(30_000, 30_000).pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.refreshLiveGuideClock());
+    timer(30_000, 30_000).pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+      this.refreshLiveGuideClock();
+      this.pollCatalogStatus();
+    });
     this.runtimeVersionRequest = this.api.runtimeVersion().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: version => {
         this.runtimeVersionChecked.set(true);
@@ -737,7 +762,7 @@ export class LibraryComponent implements OnInit {
         if (!id || merged.has(id)) continue;
         merged.set(id, { id, name: language.name || this.languageName(id) });
       }
-      const values = [...merged.values()].sort((first, second) => first.name.localeCompare(second.name, 'es'));
+      const values = [...merged.values()].sort((first, second) => this.languageSortRank(first.id) - this.languageSortRank(second.id) || first.name.localeCompare(second.name, 'es'));
       this.homeLanguages.set(values);
       this.homeLanguagesLoadedSourceId = sourceId;
       if (!values.length) this.homeLanguagesError.set('Esta fuente no tiene idiomas de catálogo.');
@@ -828,6 +853,7 @@ export class LibraryComponent implements OnInit {
         this.languages.set([]); this.catalogStatus.set(null); this.contentUrls.set({}); this.resetHomeForSource();
       }
       this.sources.set(sources); this.source.set(nextSource);
+      if (nextSource) this.pollCatalogStatus();
       if (this.initialRootPending) {
         this.initialRootPending = false;
         const preferred = this.startSection();
@@ -983,6 +1009,7 @@ export class LibraryComponent implements OnInit {
     if (this.source() && routeSection === 'home') this.loadHome();
     else if (this.source() && routeSection && ['live', 'movie', 'series'].includes(routeSection)) this.loadCatalog();
     else if (routeSection === 'favorites') this.loadFavorites();
+    if (this.source() && (routeSection === 'settings' || routeSection === 'favorites')) this.pollCatalogStatus();
   }
 
   private invalidateContentRoute(message: string): void {
@@ -1218,8 +1245,16 @@ export class LibraryComponent implements OnInit {
   }
 
   toggleLiveLayout(layout: 'grid' | 'list' | 'guide'): void {
+    const wasGuide = this.liveLayout() === 'guide';
     this.liveLayout.set(layout);
     this.saveLiveLayoutPreference();
+    const isGuide = layout === 'guide';
+    if (this.section() === 'live' && this.liveView() === 'all' && wasGuide !== isGuide) {
+      this.page.set(1);
+      void this.navigateCatalogRoute(false, true);
+      return;
+    }
+    if (isGuide && this.section() === 'live') this.loadMoreLiveGuides();
   }
 
   currentCategoryLabel(): string {
@@ -1388,6 +1423,7 @@ export class LibraryComponent implements OnInit {
     if (section === 'home' && this.source()) this.loadHome();
     else if (['live', 'movie', 'series'].includes(section) && this.source()) this.loadCatalog();
     else if (section === 'favorites') this.loadFavorites();
+    if (this.source() && (section === 'settings' || section === 'favorites')) this.pollCatalogStatus();
   }
 
   selectSection(section: LibrarySection): void {
@@ -1642,7 +1678,7 @@ export class LibraryComponent implements OnInit {
       : { sourceType: 'xtream' as const, serverUrl: this.providerServerUrl.trim(), username: this.providerUsername, password: this.providerPassword };
     this.busy.set(true); this.error.set('');
     this.api.connect(payload).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-      next: source => { this.cancelSavedLiveChannels(); this.providerSourceType = 'xtream'; this.providerServerUrl = ''; this.providerUsername = ''; this.providerPassword = ''; this.providerPlaylistUrl = ''; this.providerMaxConnections = 1; this.sourceMaxConnectionsError.set(''); this.sourceMaxConnectionsNotice.set(''); this.viewState.setSourceId(source.id); this.resetHomeForSource(); this.languages.set([]); this.catalogStatus.set(null); this.contentUrls.set({}); this.favorites.set([]); this.progress.set([]); this.libraryStates.set({}); this.seriesFollows.set([]); this.seriesFollowsLoaded.set(false); this.source.set(source); this.sources.set([source]); this.notice.set(source.label === 'Lista M3U' ? 'Lista M3U conectada.' : 'Cuenta conectada.'); if (this.section() === 'home') { this.loadHome(); this.loadFavorites(); } else { this.loadCatalog(); this.loadLibrary(); } },
+      next: source => { this.cancelSavedLiveChannels(); this.providerSourceType = 'xtream'; this.providerServerUrl = ''; this.providerUsername = ''; this.providerPassword = ''; this.providerPlaylistUrl = ''; this.providerMaxConnections = 1; this.sourceMaxConnectionsError.set(''); this.sourceMaxConnectionsNotice.set(''); this.viewState.setSourceId(source.id); this.resetHomeForSource(); this.languages.set([]); this.catalogStatus.set(null); this.contentUrls.set({}); this.favorites.set([]); this.progress.set([]); this.libraryStates.set({}); this.seriesFollows.set([]); this.seriesFollowsLoaded.set(false); this.source.set(source); this.sources.set([source]); this.notice.set(source.label === 'Lista M3U' ? 'Lista M3U conectada.' : 'Cuenta conectada.'); if (this.section() === 'home') { this.loadHome(); this.loadFavorites(); } else { this.loadCatalog(); this.loadLibrary(); } this.pollCatalogStatus(); },
       error: err => { this.providerPassword = ''; this.error.set(this.safeMessage(err, payload.sourceType === 'm3u' ? 'No se pudo conectar. Revisa la URL de la lista.' : 'No se pudo conectar. Revisa el servidor y las credenciales.')); this.busy.set(false); },
       complete: () => this.busy.set(false),
     });
@@ -1709,6 +1745,17 @@ export class LibraryComponent implements OnInit {
     return guide;
   }
 
+  private liveGuideFailedRecently(key: string, now = Date.now()): boolean {
+    const failedAt = this.liveGuideFailedAt.get(key);
+    return failedAt !== undefined && now - failedAt < 60_000;
+  }
+
+  liveGuideNeedsLoad(item: CatalogItem): boolean {
+    const source = this.source();
+    if (!source || item.kind !== 'live' || this.liveGuideFor(item)) return false;
+    return !this.liveGuideFailedRecently(this.liveGuideKey(source.id, item.id));
+  }
+
   liveGuideCurrent(guide: LiveGuide): LiveGuideProgram | null {
     this.liveClock();
     const now = Date.now();
@@ -1752,7 +1799,8 @@ export class LibraryComponent implements OnInit {
   }
 
   prefetchVisibleLiveGuides(items: CatalogItem[]): void {
-    if (this.section() !== 'live' || this.liveView() !== 'all' || this.search().trim() || !this.runtimeSupports('live-guide-batch')) return;
+    if (this.section() !== 'live' || this.liveView() !== 'all' || !this.runtimeSupports('live-guide-batch')) return;
+    if (this.liveLayout() !== 'guide' && this.search().trim()) return;
     this.queueLiveGuides(items.filter(item => item.kind === 'live').slice(0, 8).map(item => item.id), true);
   }
 
@@ -1772,8 +1820,7 @@ export class LibraryComponent implements OnInit {
       const fetchedAt = this.liveGuideFetchedAt.get(key);
       const fresh = cached && (fetchedAt === undefined || now - fetchedAt <= LibraryComponent.liveGuideClientTtlMs);
       if (fresh || this.liveGuideInFlight.has(key)) continue;
-      const failedAt = this.liveGuideFailedAt.get(key);
-      if (failedAt && now - failedAt < 60_000) continue;
+      if (this.liveGuideFailedRecently(key, now)) continue;
       this.liveGuidePending.add(key);
     }
     if (!this.liveGuidePending.size) return;
@@ -1810,20 +1857,17 @@ export class LibraryComponent implements OnInit {
         this.liveGuidesLoading.set(false);
         const now = Date.now();
         const next = { ...this.liveGuides() };
-        let stored = 0;
         for (const key of sending) {
           const id = key.slice(prefix.length);
           const guide = guides?.[id];
           if (guide && guide.status !== 'unavailable') {
             next[key] = guide;
             this.liveGuideFetchedAt.set(key, now);
-            stored++;
           } else {
             this.liveGuideFailedAt.set(key, now);
           }
           this.liveGuideInFlight.delete(key);
         }
-        if (stored < sending.length) this.liveGuideCooldownUntil.set(now + 60_000);
         this.liveGuides.set(next);
         if (this.liveGuidePending.size) {
           this.liveGuideTimer = setTimeout(() => { this.liveGuideTimer = undefined; this.flushLiveGuides(); }, 300);
@@ -1844,19 +1888,23 @@ export class LibraryComponent implements OnInit {
   loadMoreLiveGuides(): void {
     const source = this.source();
     if (!source || this.section() !== 'live' || this.liveGuidesLoading() || !this.runtimeSupports('live-guide-batch')) return;
-    if (Date.now() < this.liveGuideCooldownUntil()) return;
+    const now = Date.now();
+    if (now < this.liveGuideCooldownUntil()) return;
     if (this.liveGuideTimer) { clearTimeout(this.liveGuideTimer); this.liveGuideTimer = undefined; }
-    let queued = 0;
+    const untried: string[] = [];
+    const retries: string[] = [];
     for (const item of this.visibleCatalogItems()) {
       if (item.kind !== 'live' || this.liveGuideFor(item)) continue;
       const key = this.liveGuideKey(source.id, item.id);
       if (this.liveGuideInFlight.has(key) || this.liveGuidePending.has(key)) continue;
-      this.liveGuideFailedAt.delete(key);
-      this.liveGuidePending.add(key);
-      queued++;
-      if (queued >= 8) break;
+      const failedAt = this.liveGuideFailedAt.get(key);
+      if (failedAt !== undefined && now - failedAt < 60_000) continue;
+      if (failedAt === undefined) untried.push(key); else retries.push(key);
+      if (untried.length >= 8) break;
     }
-    if (!queued) return;
+    const chosen = [...untried, ...retries].slice(0, 8);
+    if (!chosen.length) return;
+    for (const key of chosen) this.liveGuidePending.add(key);
     this.flushLiveGuides();
   }
 
@@ -2048,7 +2096,8 @@ export class LibraryComponent implements OnInit {
     if (this.viewState.discoveryMode() && (section === 'movie' || section === 'series')) { this.loadDiscovery(this.viewState.discoveryCursors()[this.page()-1] || ''); return; }
     this.busy.set(true); this.error.set('');
     this.itemsRequest?.unsubscribe();
-    this.itemsRequest = this.api.items(source.id, section as CatalogKind, this.categoryId(), this.languageId(), this.page(), this.search(), vod, vod ? this.viewState.discoveryGenre() : '', vod && this.otherContent()).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+    const guideOnly = section === 'live' && this.liveLayout() === 'guide' && this.liveView() === 'all' && this.runtimeSupports('external-epg');
+    this.itemsRequest = this.api.items(source.id, section as CatalogKind, this.categoryId(), this.languageId(), this.page(), this.search(), vod, vod ? this.viewState.discoveryGenre() : '', vod && this.otherContent(), 0, guideOnly).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: result => {
         this.items.set(result.items); this.total.set(result.total); this.otherHasMore.set(result.hasMore === true); this.page.set(result.page); this.busy.set(false);
         this.catalogRecoveryAvailable.set(false);
@@ -2433,7 +2482,7 @@ export class LibraryComponent implements OnInit {
   versionAttributesSummary(item: CatalogItem): string {
     return [
       this.languageName(item.language || 'und'),
-      this.versionResolution(item) || 'Resolución N/D',
+      this.versionResolution(item),
       this.versionFormat(item),
     ].filter(Boolean).join(' · ');
   }
@@ -2441,8 +2490,8 @@ export class LibraryComponent implements OnInit {
   versionLabel(item: CatalogItem): string {
     const category = this.categoryName(item.categoryId);
     const language = this.languageName(item.language || 'und');
-    const resolution = this.versionResolution(item);
-    const attributes = `${category} · ${language} · ${resolution || 'Resolución sin indicar'} · ${this.versionFormat(item)} · ${item.title}`;
+    const resolution = this.versionResolution(item)?.replace(' (indicado)', '');
+    const attributes = [category, language, resolution, this.versionFormat(item), item.title].filter(Boolean).join(' · ');
     const equivalent = this.detailVersions().filter(version => this.versionLabelAttributes(version) === this.versionLabelAttributes(item));
     if (equivalent.length < 2) return attributes;
     const ordered = equivalent.slice().sort((left, right) => left.id.localeCompare(right.id, 'en', { numeric: true }));
@@ -2456,9 +2505,8 @@ export class LibraryComponent implements OnInit {
 
   versionOptionLabel(item: CatalogItem): string {
     const language = this.languageName(item.language || 'und');
-    const resolution = (this.versionResolution(item) || 'Resolución N/D').replace(' (indicado)', '');
-    const format = this.versionFormat(item);
-    const base = [language, resolution, format === 'Formato sin indicar' ? '' : format].filter(Boolean).join(' · ');
+    const resolution = this.versionResolution(item)?.replace(' (indicado)', '');
+    const base = [language, resolution, this.versionFormat(item)].filter(Boolean).join(' · ');
     const key = this.versionOptionKey(item);
     const equivalent = this.detailVersions().filter(version => this.versionOptionKey(version) === key);
     if (equivalent.length < 2) return base;
@@ -2513,7 +2561,7 @@ export class LibraryComponent implements OnInit {
 
   private versionFormat(item: CatalogItem): string {
     const extension = item.containerExtension?.trim().replace(/^\./, '').toLowerCase();
-    return extension && /^[a-z0-9]{1,10}$/.test(extension) ? `.${extension}` : 'Formato sin indicar';
+    return extension && /^[a-z0-9]{1,10}$/.test(extension) ? `.${extension}` : '';
   }
 
   private normalizeVersionLanguage(value: string): string {
@@ -2624,8 +2672,85 @@ export class LibraryComponent implements OnInit {
     this.metadataSeasonRequest?.unsubscribe(); this.metadataSeason.set({ status: 'loading' });
     this.metadataSeasonRequest = this.api.seasonMetadata(source.id, item.id, season).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({ next: value => { if (this.source()?.id === source.id && this.routeRef()?.id === item.id && this.detailFor()?.id === item.id && this.selectedSeason() === season) this.metadataSeason.set(value); }, error: () => { if (this.source()?.id === source.id && this.detailFor()?.id === item.id && this.selectedSeason() === season) this.metadataSeason.set({ status: 'unavailable' }); } });
   }
-  metadataEpisodeTitle(episode: Episode): string { return this.metadataSeason()?.season?.episodes?.find(item => item.number === episode.episode)?.name || episode.title; }
-  metadataEpisodeStill(episode: Episode): string { return this.metadataSeason()?.season?.episodes?.find(item => item.number === episode.episode)?.stillUrl || ''; }
+  metadataEpisodeData(episode: Episode): MetadataEpisode | null { return this.metadataSeason()?.season?.episodes?.find(item => item.number === episode.episode) || null; }
+  metadataEpisodeTitle(episode: Episode): string { return this.metadataEpisodeData(episode)?.name || episode.title; }
+  metadataEpisodeStill(episode: Episode): string { return this.metadataEpisodeData(episode)?.stillUrl || ''; }
+  metadataEpisodeOverview(episode: Episode): string { return this.metadataEpisodeData(episode)?.overview || ''; }
+  metadataEpisodeRuntimeText(episode: Episode): string { return this.durationText(this.metadataEpisodeData(episode)?.runtime); }
+  metadataEpisodeAirDate(episode: Episode): string { return this.airDateText(this.metadataEpisodeData(episode)?.airDate); }
+  metadataEpisodeRatingText(episode: Episode): string { return this.ratingText(this.metadataEpisodeData(episode)?.rating); }
+  metadataRatingText(): string { return this.ratingText(this.metadata()?.metadata?.rating); }
+  ratingText(value?: number | null): string { return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value.toFixed(1).replace('.', ',') : ''; }
+  durationText(minutes?: number | null): string {
+    if (typeof minutes !== 'number' || !Number.isFinite(minutes) || minutes <= 0) return '';
+    const total = Math.round(minutes), hours = Math.floor(total / 60), rest = total % 60;
+    if (!hours) return `${rest} min`;
+    return rest ? `${hours} h ${rest} min` : `${hours} h`;
+  }
+  airDateText(value?: string | null): string {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec((value || '').trim());
+    if (!match) return '';
+    const month = Number(match[2]), day = Number(match[3]);
+    const months = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+    if (month < 1 || month > 12 || day < 1 || day > 31) return '';
+    return `${day} ${months[month - 1]} ${match[1]}`;
+  }
+  episodeCode(episode: Episode): string { return `T${String(episode.season).padStart(2, '0')} E${String(episode.episode).padStart(2, '0')}`; }
+  containerFormat(item: CatalogItem | null | undefined): string {
+    const extension = (item?.containerExtension || '').trim().replace(/^\./, '').toLowerCase();
+    return extension && /^[a-z0-9]{1,10}$/.test(extension) ? `.${extension}` : '';
+  }
+  episodeFormatLabel(episode: Episode): string {
+    const extension = (episode.containerExtension || '').trim().replace(/^\./, '').toLowerCase();
+    return extension && /^[a-z0-9]{1,10}$/.test(extension) ? `.${extension}` : '';
+  }
+  versionResolutionLabel(item: CatalogItem): string { return this.versionResolution(item)?.replace(' (indicado)', '') || ''; }
+  private detailEpisodeProgressEntry(episode: Episode): Progress | null {
+    if (!episode.contentKey) return null;
+    return this.progress().find(entry => entry.kind === 'episode' && entry.contentKey === episode.contentKey) || null;
+  }
+  detailEpisodeProgress(episode: Episode): number | null {
+    const entry = this.detailEpisodeProgressEntry(episode);
+    if (!entry) return null;
+    const percent = Math.round(this.progressPercent(entry));
+    return percent > 0 && percent < 100 ? percent : null;
+  }
+  detailEpisodeWatched(episode: Episode): boolean {
+    const entry = this.detailEpisodeProgressEntry(episode);
+    return !!entry && (entry.watched === true || this.progressPercent(entry) >= 95);
+  }
+  detailContinueEpisode(): Episode | null {
+    if (this.detailFor()?.kind !== 'series') return null;
+    const episodes = this.episodes();
+    if (!episodes.length) return null;
+    const entries = this.progress()
+      .filter(entry => entry.kind === 'episode' && this.progressPercent(entry) > 0 && this.progressPercent(entry) < 95)
+      .sort((left, right) => (right.updatedAt || '').localeCompare(left.updatedAt || ''));
+    for (const entry of entries) {
+      const episode = episodes.find(candidate => candidate.contentKey === entry.contentKey);
+      if (episode) return episode;
+    }
+    return null;
+  }
+  detailPrimaryEpisode(): Episode | null {
+    if (this.detailFor()?.kind !== 'series') return null;
+    const continueEpisode = this.detailContinueEpisode();
+    if (continueEpisode) return continueEpisode;
+    const episodes = [...this.episodes()].sort((left, right) => left.season - right.season || left.episode - right.episode);
+    if (!episodes.length) return null;
+    const watchedKeys = new Set(this.progress().filter(entry => entry.kind === 'episode' && (entry.watched === true || this.progressPercent(entry) >= 95)).map(entry => entry.contentKey));
+    return episodes.find(episode => episode.contentKey && !watchedKeys.has(episode.contentKey)) || episodes[0];
+  }
+  detailEpisodeIsPrimary(episode: Episode): boolean {
+    const continueEpisode = this.detailContinueEpisode();
+    if (continueEpisode) return continueEpisode.id === episode.id;
+    return this.detailPrimaryEpisode()?.id === episode.id;
+  }
+  detailEpisodeActionLabel(episode: Episode): string {
+    const entry = this.detailEpisodeProgressEntry(episode);
+    const percent = entry ? this.progressPercent(entry) : 0;
+    return `${percent > 0 && percent < 95 ? 'Continuar' : 'Reproducir'} ${this.episodeCode(episode)}`;
+  }
   metadataGenreText(): string { return this.metadata()?.metadata?.genres?.map(genre => genre.name).join(' · ') || ''; }
   metadataCreditText(): string { return this.metadata()?.metadata?.credits?.map(person => person.character ? `${person.name} (${person.character})` : person.name).join(' · ') || ''; }
   metadataSeasonStatusText(): string { const value = this.metadataSeason(); if (!value || value.status === 'loading') return this.episodes().length ? 'Cargando detalles…' : ''; if (value.status === 'ready' || value.status === 'stale') return ''; return 'Detalles no disponibles.'; }
@@ -2706,6 +2831,38 @@ export class LibraryComponent implements OnInit {
     this.homeLoadError.set('');
     this.homeLoadWarning.set('');
     this.homeLoading.set(false);
+  }
+
+  private pollCatalogStatus(): void {
+    const source = this.source();
+    if (!source || this.destroyed) return;
+    if (this.catalogStatus()?.status === 'syncing') {
+      if (!this.catalogWatch || this.catalogWatch.closed) this.watchCatalog(source.id);
+      return;
+    }
+    if (this.catalogStatusRefreshing) return;
+    this.catalogStatusRefreshing = true;
+    this.api.catalogStatus(source.id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: status => {
+        this.catalogStatusRefreshing = false;
+        if (this.destroyed || this.source()?.id !== source.id) return;
+        const previous = this.catalogStatus();
+        this.catalogStatus.set(status);
+        if (status.status === 'syncing') {
+          if (!this.catalogWatch || this.catalogWatch.closed) this.watchCatalog(source.id);
+          return;
+        }
+        const catalogSection = ['live', 'movie', 'series'].includes(this.section());
+        if (status.status === 'error' && previous?.status !== 'error' && catalogSection) {
+          this.error.set('Falló la sincronización. Se conserva la última copia.');
+        }
+        const refreshed = !!previous && status.status === 'ready' && status.lastSucceededAt !== previous.lastSucceededAt;
+        if (!refreshed || this.isContentDetailRoute()) return;
+        if (this.section() === 'home') this.loadHome(false, false);
+        else if (catalogSection && !this.busy()) this.loadCatalogFacets(source.id, this.section() as CatalogKind);
+      },
+      error: () => { this.catalogStatusRefreshing = false; },
+    });
   }
 
   private checkHomeCatalogStatus(sourceId: string): void {
@@ -3551,7 +3708,21 @@ export class LibraryComponent implements OnInit {
     return undefined;
   }
   formatTime(seconds: number): string { const s = Math.max(0, Math.floor(seconds)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2,'0')}`; }
+  languageSortRank(id: string): number {
+    const normalized = id.trim().toLowerCase();
+    if (normalized === 'und') return 2;
+    if (normalized === 'mul') return 1;
+    return 0;
+  }
   statusCount(status: CatalogStatus): number { return status.counts.live + status.counts.movie + status.counts.series; }
+  formatCatalogDate(value: string): string {
+    const date = new Date(value);
+    if (!Number.isFinite(date.getTime())) return '';
+    const sameYear = date.getFullYear() === new Date().getFullYear();
+    return new Intl.DateTimeFormat('es-ES', {
+      day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }), hour: '2-digit', minute: '2-digit',
+    }).format(date).replaceAll(',', '');
+  }
   categoryName(id: string): string { return this.categories().find(category => category.id === id)?.name || 'Sin categoría'; }
   languageName(id: string): string {
     const normalized = id.trim().replaceAll('_', '-').toLowerCase();
@@ -3559,6 +3730,7 @@ export class LibraryComponent implements OnInit {
     if (catalogName) return catalogName;
     const regionalSpanish: Record<string, string> = {
       und: 'Idioma no especificado',
+      mul: 'Varios idiomas',
       es: 'Español (sin especificar)',
       'es-es': 'Castellano',
       'es-419': 'Español latino',
@@ -3569,6 +3741,9 @@ export class LibraryComponent implements OnInit {
       if (name && name.toLowerCase() !== normalized) return name;
     } catch { /* Unknown or malformed provider language tag. */ }
     return normalized ? `Idioma no identificado (${normalized})` : 'Idioma no especificado';
+  }
+  largePosterUrl(url?: string | null): string {
+    return (url || '').replace('https://image.tmdb.org/t/p/w500/', 'https://image.tmdb.org/t/p/w780/');
   }
   showPosterFallback(event: Event, fallback?: string): void { const img = event.currentTarget as HTMLImageElement; if (fallback && img.dataset['fallbackTried'] !== 'true') { img.dataset['fallbackTried'] = 'true'; img.src = fallback; } else img.hidden = true; }
   hideBrokenImage(event: Event): void { (event.currentTarget as HTMLImageElement).hidden = true; }

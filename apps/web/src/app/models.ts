@@ -11,7 +11,7 @@ export interface AccountPreferences { language: string; languages: AccountLangua
 export interface Source { id: string; label: string; kind: 'xtream' | 'm3u'; accountKey: string; maxConnections: number; expiresAt: string; saved?: boolean; }
 export interface Category { id: string; name: string; count?: number; }
 export interface CatalogItem { id: string; title: string; kind: CatalogKind; containerExtension?: string; contentKey?: string; categoryId: string; categoryName?: string; language: string; imageUrl?: string; fallbackImageUrl?: string; rating?: number; genres?: string[]; variantCount?: number; }
-export interface LiveGuideProgram { title: string; startsAt: string; endsAt: string; }
+export interface LiveGuideProgram { title: string; startsAt: string; endsAt: string; description?: string; }
 export interface LiveGuide { status: 'ready' | 'empty' | 'unsupported' | 'unavailable'; current?: LiveGuideProgram; next?: LiveGuideProgram; programs?: LiveGuideProgram[]; }
 export interface LiveChannelNavigation { current: CatalogItem; previous?: CatalogItem; next?: CatalogItem; number: number; total: number; }
 export interface CatalogPage { items: CatalogItem[]; total: number; page: number; pageSize: number; hasMore?: boolean; }
@@ -74,6 +74,6 @@ export type MetadataStatus = 'loading' | 'ready' | 'stale' | 'unresolved' | 'amb
 export interface MetadataPerson { name: string; character?: string; job?: string; }
 export interface MetadataGenre { id: number; name: string; }
 export interface SpanishMetadata { id: number; kind: 'movie' | 'series'; title?: string; originalTitle?: string; overview?: string; releaseDate?: string; year?: number; genres?: MetadataGenre[]; runtime?: number; rating?: number; ratingSource?: string; posterUrl?: string; backdropUrl?: string; credits?: MetadataPerson[]; }
-export interface MetadataEpisode { number: number; name?: string; overview?: string; stillUrl?: string; airDate?: string; }
+export interface MetadataEpisode { number: number; name?: string; overview?: string; stillUrl?: string; airDate?: string; runtime?: number; rating?: number; }
 export interface SpanishMetadataSeason { number: number; name?: string; overview?: string; episodes: MetadataEpisode[]; }
 export interface MetadataResponse { status: MetadataStatus; language?: string; source?: string; metadata?: SpanishMetadata; season?: SpanishMetadataSeason; }

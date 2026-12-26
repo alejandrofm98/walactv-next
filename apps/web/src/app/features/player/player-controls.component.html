@@ -5,6 +5,7 @@
                 <span class="vod-time">{{ host.formatTime(host.timelinePosition()) }}</span>
                 <span class="vod-timeline-track">
                   <input aria-label="Posición de reproducción" type="range" min="0" [max]="host.seekDuration()" step="1" [value]="host.timelinePosition()" [disabled]="host.transcodeBusy()" [attr.aria-describedby]="host.segmentSummary() ? 'vod-segment-summary' : null" (input)="host.onTimelineInput($event)" (change)="host.onTimelineChange($event)" (pointercancel)="host.cancelTimelineScrub()" (blur)="host.cancelTimelineScrub()">
+                  @if (host.recapMarker(); as marker) { <i class="vod-segment-mark vod-segment-mark-recap" aria-hidden="true" [style.left.%]="marker.leftPercent" [style.width.%]="marker.widthPercent"></i> }
                   @if (host.introMarker(); as marker) { <i class="vod-segment-mark vod-segment-mark-intro" aria-hidden="true" [style.left.%]="marker.leftPercent" [style.width.%]="marker.widthPercent"></i> }
                   @if (host.outroMarker(); as marker) { <i class="vod-segment-mark vod-segment-mark-outro" aria-hidden="true" [style.left.%]="marker.leftPercent" [style.width.%]="marker.widthPercent"></i> }
                 </span>

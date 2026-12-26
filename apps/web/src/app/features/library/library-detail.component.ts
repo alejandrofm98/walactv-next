@@ -12,4 +12,12 @@ import type { LibraryComponent } from './library.component';
 })
 export class LibraryDetailComponent {
   @Input({ required: true }) host!: LibraryComponent;
+
+  scrollToVersions(): void {
+    if (typeof document === 'undefined') return;
+    const target = document.getElementById('detail-versions');
+    if (!target) return;
+    const reduceMotion = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    target.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
+  }
 }

@@ -58,6 +58,7 @@
   border-radius: 999px;
   pointer-events: none;
 }
+.vod-segment-mark-recap { background: #ffd5a8; }
 .vod-segment-mark-intro { background: var(--color-accent); }
 .vod-segment-mark-outro { background: var(--color-live); }
 

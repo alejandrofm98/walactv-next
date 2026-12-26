@@ -123,6 +123,18 @@
         <span class="source-settings-status" [class.is-ok]="host.source()"><i aria-hidden="true"></i>{{ host.source() ? 'Conectada' : 'Sin conectar' }}</span>
       </div>
 
+      @if (host.source() && host.catalogStatus()) {
+        <div class="source-sync-meta" aria-live="polite">
+          <div><span>Última actualización</span><strong>{{ host.catalogUpdatedLabel() }}</strong></div>
+          @if (host.catalogNextSyncLabel(); as nextSync) {
+            <div><span>Próxima actualización</span><strong>{{ nextSync }}</strong></div>
+          }
+          @if (host.catalogSyncStatusLabel(); as syncState) {
+            <p class="source-sync-state" [class.is-error]="host.catalogStatus()?.status === 'error'" [class.is-syncing]="host.catalogStatus()?.status === 'syncing'">{{ syncState }}</p>
+          }
+        </div>
+      }
+
       @if (host.source(); as source) {
         <div class="settings-field source-connection-field">
           <span class="language-preference-label" id="source-connections-label">Conexiones simultáneas</span>
