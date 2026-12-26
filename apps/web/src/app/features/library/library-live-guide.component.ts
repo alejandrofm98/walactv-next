@@ -1,4 +1,4 @@
-import { Component, ElementRef, HostListener, Input, computed, effect, signal, viewChild } from '@angular/core';
+import { Component, ElementRef, HostListener, Input, afterRenderEffect, computed, effect, signal, viewChild } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import type { CatalogItem, LiveGuideProgram } from '../../models';
 import type { LibraryComponent } from './library.component';
@@ -107,6 +107,9 @@ export class LibraryLiveGuideComponent {
   private readonly timeFormatter = new Intl.DateTimeFormat('es-ES', { hour: '2-digit', minute: '2-digit' });
   private readonly dayFormatter = new Intl.DateTimeFormat('es-ES', { weekday: 'long', day: 'numeric', month: 'short' });
 
+  private readonly variantMenu = viewChild<ElementRef<HTMLElement>>('variantMenu');
+  private variantTriggerElement: HTMLElement | null = null;
+  private variantMenuFocusKey: string | null = null;
   private scrubTrack: HTMLElement | null = null;
   private scrubDragging = false;
   private scrubOffsetMs = 0;
@@ -236,6 +239,12 @@ export class LibraryLiveGuideComponent {
     return result;
   });
 
+  readonly openVariantRow = computed<GuideRow | null>(() => {
+    const key = this.openVariantsKey();
+    if (!key) return null;
+    return this.rows().find(row => row.group.key === key) ?? null;
+  });
+
   readonly rows = computed<GuideRow[]>(() => {
     const start = this.windowStart(), end = this.windowEnd(), now = this.currentNow();
     const selected = this.selectedVariants();
@@ -310,6 +319,24 @@ export class LibraryLiveGuideComponent {
       observer.observe(sentinel);
       onCleanup(() => observer.disconnect());
     });
+
+    afterRenderEffect(() => {
+      const row = this.openVariantRow();
+      const menu = this.variantMenu()?.nativeElement;
+      if (!row || !menu) return;
+      this.positionVariantMenu(menu);
+      if (this.variantMenuFocusKey === row.group.key) return;
+      this.variantMenuFocusKey = row.group.key;
+      const target = menu.querySelector<HTMLElement>('.tv-guide-variant-option.is-selected')
+        || menu.querySelector<HTMLElement>('.tv-guide-variant-option');
+      this.focusVariantOption(target);
+    });
+  }
+
+  private focusVariantOption(target: HTMLElement | null): void {
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
   private programsFor(item: CatalogItem): LiveGuideProgram[] {
@@ -363,12 +390,88 @@ export class LibraryLiveGuideComponent {
   openVariants(row: GuideRow, event: Event): void {
     event.preventDefault();
     event.stopPropagation();
-    this.openVariantsKey.update(current => current === row.group.key ? null : row.group.key);
+    if (this.openVariantsKey() === row.group.key) {
+      this.closeVariants(true);
+      return;
+    }
+    this.variantTriggerElement = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+    this.variantMenuFocusKey = null;
+    this.openVariantsKey.set(row.group.key);
+  }
+
+  closeVariants(restoreFocus = false): void {
+    const trigger = this.variantTriggerElement;
+    this.openVariantsKey.set(null);
+    this.variantTriggerElement = null;
+    this.variantMenuFocusKey = null;
+    if (restoreFocus && trigger?.isConnected) trigger.focus({ preventScroll: true });
+  }
+
+  private positionVariantMenu(menu: HTMLElement): void {
+    const trigger = this.variantTriggerElement;
+    if (!trigger || !trigger.isConnected) {
+      this.closeVariants(false);
+      return;
+    }
+    const rect = trigger.getBoundingClientRect();
+    const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    if (rect.bottom <= 0 || rect.top >= viewportHeight || rect.right <= 0 || rect.left >= viewportWidth) {
+      this.closeVariants(false);
+      return;
+    }
+    const margin = 8, gap = 6;
+    menu.style.maxHeight = 'none';
+    const naturalHeight = menu.getBoundingClientRect().height;
+    const spaceBelow = Math.max(0, viewportHeight - rect.bottom - gap - margin);
+    const spaceAbove = Math.max(0, rect.top - gap - margin);
+    const placeAbove = naturalHeight > spaceBelow && (spaceAbove >= naturalHeight || spaceAbove > spaceBelow);
+    const available = placeAbove ? spaceAbove : spaceBelow;
+    const maxInViewport = Math.max(0, viewportHeight - margin * 2);
+    const height = Math.min(naturalHeight, available > 0 ? available : maxInViewport);
+    const rawTop = placeAbove ? rect.top - gap - height : rect.bottom + gap;
+    const top = Math.max(margin, Math.min(viewportHeight - margin - height, rawTop));
+    const menuWidth = menu.getBoundingClientRect().width || Math.min(300, viewportWidth - margin * 2);
+    const left = Math.max(margin, Math.min(viewportWidth - margin - menuWidth, rect.left));
+    menu.style.maxHeight = `${Math.round(height)}px`;
+    menu.style.top = `${Math.round(top)}px`;
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.visibility = 'visible';
+  }
+
+  private repositionVariantMenu(): void {
+    if (!this.openVariantsKey()) return;
+    const menu = this.variantMenu()?.nativeElement;
+    if (menu) this.positionVariantMenu(menu);
+  }
+
+  onGuideViewportChange(): void {
+    this.repositionVariantMenu();
+  }
+
+  onVariantMenuKeydown(event: KeyboardEvent): void {
+    const menu = this.variantMenu()?.nativeElement;
+    if (!menu) return;
+    const options = Array.from(menu.querySelectorAll<HTMLElement>('.tv-guide-variant-option:not([disabled])'));
+    if (!options.length) return;
+    const currentIndex = options.indexOf(document.activeElement as HTMLElement);
+    let nextIndex: number | null = null;
+    switch (event.key) {
+      case 'ArrowDown': nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % options.length; break;
+      case 'ArrowUp': nextIndex = currentIndex <= 0 ? options.length - 1 : currentIndex - 1; break;
+      case 'Home': nextIndex = 0; break;
+      case 'End': nextIndex = options.length - 1; break;
+      case 'Tab': this.closeVariants(true); return;
+      default: return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    this.focusVariantOption(options[nextIndex] ?? null);
   }
 
   chooseVariant(groupKey: string, itemId: string): void {
     this.selectedVariants.update(values => ({ ...values, [groupKey]: itemId }));
-    this.openVariantsKey.set(null);
+    this.closeVariants(true);
     const selected = this.selectedProgram();
     if (selected?.groupKey === groupKey) this.selectedProgram.set({ ...selected, selectedItemId: itemId });
   }
@@ -379,7 +482,7 @@ export class LibraryLiveGuideComponent {
       event.stopPropagation();
       return;
     }
-    this.openVariantsKey.set(null);
+    this.closeVariants(false);
     this.selectedProgram.set({
       program: block.program,
       groupKey: row.group.key,
@@ -476,6 +579,16 @@ export class LibraryLiveGuideComponent {
     this.setWindowStart(this.guideStartWindow + deltaMs);
   }
 
+  @HostListener('window:resize')
+  onWindowResize(): void {
+    this.repositionVariantMenu();
+  }
+
+  @HostListener('window:scroll')
+  onWindowScroll(): void {
+    this.repositionVariantMenu();
+  }
+
   @HostListener('document:pointerup', ['$event'])
   @HostListener('document:pointercancel', ['$event'])
   onDocumentPointerUp(event: PointerEvent): void {
@@ -506,7 +619,7 @@ export class LibraryLiveGuideComponent {
   onDocumentKeydown(event: KeyboardEvent): void {
     if (event.key === 'Escape') {
       if (this.selectedProgram()) { this.closeProgram(); event.preventDefault(); return; }
-      if (this.openVariantsKey()) { this.openVariantsKey.set(null); event.preventDefault(); return; }
+      if (this.openVariantsKey()) { this.closeVariants(true); event.preventDefault(); return; }
     }
     if (event.defaultPrevented || this.selectedProgram() || this.openVariantsKey()) return;
     const target = event.target;
@@ -520,7 +633,7 @@ export class LibraryLiveGuideComponent {
     if (!this.openVariantsKey()) return;
     const target = event.target;
     if (target instanceof Element && target.closest('.tv-guide-variant-trigger, .tv-guide-variant-menu')) return;
-    this.openVariantsKey.set(null);
+    this.closeVariants(false);
   }
 
   variantQuality(row: GuideRow): string {

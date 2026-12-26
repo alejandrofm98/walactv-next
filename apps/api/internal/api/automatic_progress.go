@@ -241,6 +241,13 @@ func (a *API) prioritizeAutomaticIdentityForProgress(ctx context.Context, userID
 	targets := make([]progressIdentityTarget, 0, len(items))
 	seen := map[string]struct{}{}
 	for _, item := range items {
+		// Exact destinations already have a verified active catalog resolution and
+		// do not need priority hints for future identity work.
+		if status, _ := item["resolutionStatus"].(string); status == "exact" {
+			if destination, ok := item["destination"].(map[string]any); ok && len(destination) > 0 {
+				continue
+			}
+		}
 		target, ok := progressIdentityTargetFor(item)
 		if !ok {
 			continue
@@ -263,16 +270,20 @@ func (a *API) prioritizeAutomaticIdentityForProgress(ctx context.Context, userID
 		if ctx.Err() != nil {
 			return
 		}
-		rows, err := a.cfg.DB.Query(ctx, `SELECT s.id,e.kind,e.id,e.title,e.release_year,e.tmdb_id,e.imdb_id,
+		rows, err := a.cfg.DB.Query(ctx, `WITH active_sources AS MATERIALIZED (
+				SELECT s.id AS source_id,s.user_id,cs.active_generation AS generation
+				FROM sources s
+				JOIN source_catalog_state cs ON cs.source_id=s.id AND cs.active_generation>0
+				WHERE s.user_id=$1
+			)
+			SELECT s.source_id,e.kind,e.id,e.title,e.release_year,e.tmdb_id,e.imdb_id,
 				q.generation,q.state,q.lease_expires_at,
 				r.fingerprint,r.status,r.search_key,r.expires_at,r.external_ids_checked,(r.item_id IS NOT NULL)
-			FROM sources s
-			JOIN source_catalog_state cs ON cs.source_id=s.id AND cs.active_generation>0
-			JOIN source_catalog_entries e ON e.source_id=s.id AND e.generation=cs.active_generation AND e.kind=$2
-			JOIN source_automatic_identity_queue q ON q.source_id=s.id AND q.kind=e.kind AND q.item_id=e.id AND q.generation=cs.active_generation
-			LEFT JOIN tmdb_item_resolutions r ON r.user_id=$1 AND r.source_id=s.id AND r.kind=e.kind AND r.item_id=e.id
-			WHERE s.user_id=$1 AND e.title_search LIKE '%'||$3||'%'
-			ORDER BY CASE e.language WHEN 'es-es' THEN 0 WHEN 'es-419' THEN 1 WHEN 'es' THEN 2 WHEN 'und' THEN 3 ELSE 4 END,e.title_search,e.id,s.id
+			FROM active_sources s
+			JOIN source_catalog_entries e ON e.source_id=s.source_id AND e.generation=s.generation AND e.kind=$2 AND e.title_search LIKE '%'||$3||'%'
+			JOIN source_automatic_identity_queue q ON q.source_id=s.source_id AND q.kind=e.kind AND q.item_id=e.id AND q.generation=s.generation
+			LEFT JOIN tmdb_item_resolutions r ON r.user_id=s.user_id AND r.source_id=s.source_id AND r.kind=e.kind AND r.item_id=e.id
+			ORDER BY CASE e.language WHEN 'es-es' THEN 0 WHEN 'es-419' THEN 1 WHEN 'es' THEN 2 WHEN 'und' THEN 3 ELSE 4 END,e.title_search,e.id,s.source_id
 			LIMIT 100`, userID, target.kind, target.phrase)
 		if err != nil {
 			continue

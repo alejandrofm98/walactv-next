@@ -219,7 +219,7 @@ En el acceso a entradas sin identificar, sin búsqueda ni género, el total es `
 
 ## Preferencias de reproducción y maratón (`028_playback_preferences.sql`)
 
-GET `/api/v1/account/playback-preferences` devuelve las preferencias de la cuenta con defaults del servidor: `audioLanguage` (`es|en|original`), `subtitleLanguage` (`es|en|off`), `forcedSubtitles`, `onlyPreferredTracks`, `subtitleStyle` (`size` S/M/L, `color` white/menta/amber, `background` dark/soft/none, `bold`, `outline`, `position` down/center/up), `playbackSpeed` (0.75/1/1.25/1.5), `rememberTracks`, `autoSkipIntro`, `autoSkipRecap`, `autoplayNext` (por defecto `false`), `nextEpisodeTrigger` (`credits|end`), `stillWatching`, `stillWatchingEvery` (2–10) y `blurUnwatched`. PUT exige cookie+CSRF, reemplaza el objeto completo, valida todos los valores y responde el objeto guardado. Capacidad `playback-preferences`. Los valores se aplican al VOD; el directo no cambia.
+GET `/api/v1/account/playback-preferences` devuelve las preferencias de la cuenta con defaults del servidor: `audioLanguage` (`es|en|original`), `subtitleLanguage` (`es|en|off`), `forcedSubtitles`, `onlyPreferredTracks`, `subtitleStyle` (`size` S/M/L, `color` white/menta/amber, `background` dark/soft/none, `bold`, `outline`, `position` down/center/up), `playbackSpeed` (0.5/0.75/1/1.25/1.5/1.75/2), `rememberTracks`, `autoSkipIntro`, `autoSkipRecap`, `autoplayNext` (por defecto `false`), `nextEpisodeTrigger` (`credits|end`), `stillWatching`, `stillWatchingEvery` (2–10) y `blurUnwatched`. PUT exige cookie+CSRF, reemplaza el objeto completo, valida todos los valores y responde el objeto guardado. Capacidad `playback-preferences`. Los valores se aplican al VOD; el directo no cambia.
 
 ## Listas privadas (`029_named_lists.sql`)
 

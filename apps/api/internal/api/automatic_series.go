@@ -23,25 +23,47 @@ func (a *API) claimAutomaticSeries(ctx context.Context) (automaticSeriesClaim, e
 		return c, err
 	}
 	c.token = token
-	err = a.cfg.DB.QueryRow(ctx, `WITH candidate AS (
- SELECT q.source_id,q.kind,q.item_id FROM source_automatic_identity_queue q
+	err = a.cfg.DB.QueryRow(ctx, `WITH candidate AS MATERIALIZED (
+ SELECT q.source_id,q.kind,q.item_id,s.user_id,r.fingerprint,r.canonical_id
+ FROM source_automatic_identity_queue q
  JOIN source_catalog_state cs ON cs.source_id=q.source_id AND cs.active_generation=q.generation
  JOIN tmdb_item_resolutions r ON r.source_id=q.source_id AND r.kind=q.kind AND r.item_id=q.item_id
  JOIN sources s ON s.id=q.source_id AND s.user_id=r.user_id
  WHERE q.kind='series' AND q.state='complete' AND q.episode_scan_next_at<=now()
  AND (q.episode_scan_token IS NULL OR q.episode_scan_expires_at<=now())
  AND r.status='resolved' AND r.external_ids_checked=true AND r.canonical_id IS NOT NULL AND r.expires_at>now()
- ORDER BY q.episode_scan_next_at,q.source_id,q.item_id FOR UPDATE OF q SKIP LOCKED LIMIT 1
+ ORDER BY q.episode_scan_next_at,q.source_id,q.kind,q.item_id
+ FOR UPDATE OF q SKIP LOCKED LIMIT 1
 )
 UPDATE source_automatic_identity_queue q SET episode_scan_token=$1,episode_scan_expires_at=now()+interval '5 minutes'
-FROM candidate x,sources s,tmdb_item_resolutions r
-WHERE q.source_id=x.source_id AND q.kind=x.kind AND q.item_id=x.item_id AND s.id=q.source_id
-AND r.user_id=s.user_id AND r.source_id=q.source_id AND r.kind=q.kind AND r.item_id=q.item_id
-RETURNING s.user_id,q.source_id,q.item_id,r.fingerprint,r.canonical_id`, token).Scan(&c.userID, &c.sourceID, &c.seriesID, &c.parentFingerprint, &c.canonicalID)
+FROM candidate x
+WHERE q.source_id=x.source_id AND q.kind=x.kind AND q.item_id=x.item_id
+RETURNING x.user_id,q.source_id,q.item_id,x.fingerprint,x.canonical_id`, token).Scan(&c.userID, &c.sourceID, &c.seriesID, &c.parentFingerprint, &c.canonicalID)
 	return c, err
 }
 
+// Unresolved or ambiguous series identities cannot map episodes to TMDB. Leaving
+// them due makes the scanner probe every one on each poll, so defer them until a
+// later identity refresh resolves them.
+func (a *API) deferUnresolvedSeriesEpisodeScans(ctx context.Context) {
+	if a.cfg.DB == nil {
+		return
+	}
+	_, _ = a.cfg.DB.Exec(ctx, `UPDATE source_automatic_identity_queue q
+ SET episode_scan_next_at=now()+interval '24 hours'
+ WHERE q.kind='series' AND q.state='complete' AND q.episode_scan_next_at<=now()
+ AND EXISTS (SELECT 1 FROM source_catalog_state cs WHERE cs.source_id=q.source_id AND cs.active_generation=q.generation)
+ AND NOT EXISTS (
+  SELECT 1 FROM tmdb_item_resolutions r
+  WHERE r.source_id=q.source_id AND r.kind='series' AND r.item_id=q.item_id
+  AND r.status='resolved' AND r.external_ids_checked=true AND r.canonical_id IS NOT NULL AND r.expires_at>now()
+ )`)
+}
+
 func (a *API) runAutomaticSeriesScanner(ctx context.Context) {
+	cleanupCtx, cleanupCancel := context.WithTimeout(ctx, 15*time.Second)
+	a.deferUnresolvedSeriesEpisodeScans(cleanupCtx)
+	cleanupCancel()
 	for ctx.Err() == nil {
 		claim, err := a.claimAutomaticSeries(ctx)
 		if err != nil {

@@ -9,7 +9,7 @@
   } = U;
 
   function footer() {
-    return `<footer class="app-foot"><span>Datos de películas y series: TMDB</span><span>Mockup local · datos de muestra</span></footer>`;
+    return `<footer class="app-foot"><span>Mockup local · datos de muestra</span></footer>`;
   }
 
   function versionsCount(data) {

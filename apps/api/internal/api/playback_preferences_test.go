@@ -49,6 +49,23 @@ func TestPlaybackPreferencesDefaultsAndRoundTrip(t *testing.T) {
 	}
 }
 
+func TestPlaybackPreferencesAcceptSpeedsFromHalfToDouble(t *testing.T) {
+	for _, speed := range []float64{0.5, 0.75, 1, 1.25, 1.5, 1.75, 2} {
+		prefs := defaultPlaybackPreferences()
+		prefs.PlaybackSpeed = speed
+		if !validPlaybackPreferences(prefs) {
+			t.Errorf("speed %v should be accepted", speed)
+		}
+	}
+	for _, speed := range []float64{0.25, 2.25} {
+		prefs := defaultPlaybackPreferences()
+		prefs.PlaybackSpeed = speed
+		if validPlaybackPreferences(prefs) {
+			t.Errorf("speed %v should be rejected", speed)
+		}
+	}
+}
+
 func TestPlaybackPreferencesRejectInvalidInput(t *testing.T) {
 	f := newTraktPreferencesFixture(t)
 	valid := defaultPlaybackPreferences()
@@ -62,7 +79,7 @@ func TestPlaybackPreferencesRejectInvalidInput(t *testing.T) {
 		{"styleColor", func(p *playbackPreferences) { p.SubtitleStyle.Color = "pink" }},
 		{"styleBg", func(p *playbackPreferences) { p.SubtitleStyle.Background = "white" }},
 		{"stylePos", func(p *playbackPreferences) { p.SubtitleStyle.Position = "left" }},
-		{"speed", func(p *playbackPreferences) { p.PlaybackSpeed = 2 }},
+		{"speed", func(p *playbackPreferences) { p.PlaybackSpeed = 2.25 }},
 		{"trigger", func(p *playbackPreferences) { p.NextEpisodeTrigger = "somewhere" }},
 		{"every", func(p *playbackPreferences) { p.StillWatchingEvery = 1 }},
 	}

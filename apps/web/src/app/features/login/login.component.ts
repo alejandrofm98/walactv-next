@@ -1,22 +1,22 @@
 import { Component, inject, signal } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, Router } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { AuthService } from '../../core/auth.service';
 import { ContentRoutes } from '../../core/content-routes';
 
 @Component({
   standalone: true,
-  imports: [FormsModule],
+  imports: [FormsModule, RouterLink],
   template: `
     <main class="login-page">
       <div class="login-art" aria-hidden="true"><span class="login-orb"></span></div>
       <div class="login-veil" aria-hidden="true"></div>
       <section class="login-showcase">
-        <header class="login-brand">
+        <a class="login-brand" routerLink="/" aria-label="WalacTV, ir a Inicio">
           <span class="brand-mark"><img src="/logo.png" alt="" width="39" height="21"></span>
           <span class="brand-word">walac<span>tv</span></span>
-        </header>
+        </a>
         <div class="login-quote">
           <p class="login-eyebrow">Tu cine en casa</p>
           <h1>Tu contenido,<br><em>en un solo lugar.</em></h1>
@@ -112,6 +112,8 @@ import { ContentRoutes } from '../../core/content-routes';
       font-weight: 700;
       letter-spacing: -0.035em;
       line-height: 1;
+      text-decoration: none;
+      cursor: pointer;
     }
     .brand-word span { color: var(--color-accent); font-weight: 650; }
     .brand-mark { display: flex; align-items: center; justify-content: center; flex: 0 0 auto; }

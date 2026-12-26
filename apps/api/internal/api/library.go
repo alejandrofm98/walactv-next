@@ -165,25 +165,29 @@ func (a *API) resolveEpisodeDestinations(ctx context.Context, userID string, con
 	if len(indexKeys) == 0 {
 		return out, nil
 	}
-	rows, err := a.cfg.DB.Query(ctx, `SELECT content_key,source_id,series_id,item_id,season,episode FROM (
-			SELECT c.payload->>'contentKey' AS content_key,src.id AS source_id,c.payload->>'seriesId' AS series_id,c.payload->>'itemId' AS item_id,
-				(c.payload->>'season')::integer AS season,(c.payload->>'episode')::integer AS episode
-			FROM source_catalogs c
-			JOIN sources src ON src.id=c.source_id
-			JOIN source_catalog_state cs ON cs.source_id=src.id AND cs.active_generation>0
-			JOIN source_catalog_entries parent ON parent.source_id=src.id AND parent.generation=cs.active_generation AND parent.kind='series' AND parent.id=c.payload->>'seriesId'
-			WHERE src.user_id=$1 AND c.catalog_key=ANY($2::text[])
-				AND (c.payload->>'itemId') ~ '^[0-9]{1,32}$'
+	rows, err := a.cfg.DB.Query(ctx, `WITH active_sources AS MATERIALIZED (
+			SELECT s.id AS source_id, s.user_id, cs.active_generation AS generation
+			FROM sources s
+			JOIN source_catalog_state cs ON cs.source_id=s.id AND cs.active_generation>0
+			WHERE s.user_id=$1
+		), episode_requests AS MATERIALIZED (
+			SELECT c.payload->>'contentKey' AS content_key,src.source_id,src.generation,c.payload->>'seriesId' AS series_id,
+				c.payload->>'itemId' AS item_id,(c.payload->>'season')::integer AS season,(c.payload->>'episode')::integer AS episode
+			FROM unnest($2::text[]) AS req(key)
+			JOIN source_catalogs c ON c.catalog_key=req.key
+			JOIN active_sources src ON src.source_id=c.source_id
+			WHERE (c.payload->>'itemId') ~ '^[0-9]{1,32}$'
 				AND (c.payload->>'season') ~ '^[0-9]{1,6}$' AND (c.payload->>'episode') ~ '^[0-9]{1,6}$'
 			UNION ALL
-			SELECT se.content_key,src.id,se.series_id,se.id,se.season,se.episode
+			SELECT se.content_key,src.source_id,src.generation,se.series_id,se.id,se.season,se.episode
 			FROM source_catalog_episodes se
-			JOIN sources src ON src.id=se.source_id AND src.user_id=$1
-			JOIN source_catalog_state cs ON cs.source_id=se.source_id AND cs.active_generation=se.generation AND cs.active_generation>0
-			JOIN source_catalog_entries parent ON parent.source_id=se.source_id AND parent.generation=se.generation AND parent.kind='series' AND parent.id=se.series_id
+			JOIN active_sources src ON src.source_id=se.source_id AND src.generation=se.generation
 			WHERE se.content_key=ANY($3::text[])
-		) resolved
-		ORDER BY content_key,source_id,series_id,item_id`, userID, indexKeys, contentKeys)
+		)
+		SELECT er.content_key,er.source_id,er.series_id,er.item_id,er.season,er.episode
+		FROM episode_requests er
+		JOIN source_catalog_entries parent ON parent.source_id=er.source_id AND parent.generation=er.generation AND parent.kind='series' AND parent.id=er.series_id
+		ORDER BY er.content_key,er.source_id,er.series_id,er.item_id`, userID, indexKeys, contentKeys)
 	if err != nil {
 		return nil, err
 	}
@@ -227,7 +231,7 @@ func (a *API) resolveEpisodeDestinations(ctx context.Context, userID string, con
 		rows, err := a.cfg.DB.Query(ctx, `SELECT er.source_id,er.series_item_id,er.episode_item_id,er.season_number,er.episode_number,s.account_key,
 				parent.title,parent.release_year,parent.tmdb_id,parent.imdb_id,er.parent_fingerprint,r.canonical_year,er.content_key
 			FROM unnest($2::text[]) AS wanted(content_key)
-			JOIN tmdb_episode_resolutions er ON er.user_id=$1 AND er.content_key=wanted.content_key
+			JOIN tmdb_episode_resolutions er ON er.user_id=$1 AND er.content_key=wanted.content_key AND er.content_key<>'' AND er.state<>'paused'
 			JOIN sources s ON s.id=er.source_id AND s.user_id=$1
 			JOIN source_catalog_state cs ON cs.source_id=er.source_id AND cs.active_generation>0
 			JOIN source_catalog_entries parent ON parent.source_id=er.source_id AND parent.generation=cs.active_generation AND parent.kind='series' AND parent.id=er.series_item_id

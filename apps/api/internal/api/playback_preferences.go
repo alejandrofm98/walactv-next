@@ -91,7 +91,7 @@ func validPlaybackPreferences(prefs playbackPreferences) bool {
 		return false
 	}
 	switch prefs.PlaybackSpeed {
-	case 0.75, 1, 1.25, 1.5:
+	case 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2:
 	default:
 		return false
 	}

@@ -207,7 +207,10 @@ func (a *API) processAutomaticIdentityClaim(ctx context.Context, claim automatic
 	if expires.IsZero() {
 		expires = time.Now().Add(negativeResolutionTTL)
 	}
-	tag, err := a.cfg.DB.Exec(finishCtx, `UPDATE source_automatic_identity_queue SET state='complete',lease_token=NULL,lease_expires_at=NULL,next_attempt_at=$5,updated_at=now() WHERE source_id=$1 AND kind=$2 AND item_id=$3 AND state='running' AND lease_token=$4`, claim.sourceID, claim.kind, claim.item.id, claim.token, expires)
+	resolved := result.status == "resolved"
+	tag, err := a.cfg.DB.Exec(finishCtx, `UPDATE source_automatic_identity_queue SET state='complete',lease_token=NULL,lease_expires_at=NULL,next_attempt_at=$5,
+		episode_scan_next_at=CASE WHEN kind='series' THEN CASE WHEN $6::boolean THEN now() ELSE now()+interval '24 hours' END ELSE episode_scan_next_at END,
+		updated_at=now() WHERE source_id=$1 AND kind=$2 AND item_id=$3 AND state='running' AND lease_token=$4`, claim.sourceID, claim.kind, claim.item.id, claim.token, expires, resolved)
 	if err != nil {
 		return err
 	}

@@ -28,11 +28,10 @@ func TestOnDemandMetadataUsesSingleRequestAndSharedDecision(t *testing.T) {
 	var requests atomic.Int32
 	client := &http.Client{Transport: metadataRoundTripper(func(req *http.Request) (*http.Response, error) {
 		requests.Add(1)
-		if req.URL.Path != "/3/movie/603" {
-			t.Fatalf("unexpected TMDB request: %s", req.URL)
-		}
-		if req.URL.Query().Get("append_to_response") != "credits,external_ids" {
-			t.Fatalf("detail request did not include credits and external IDs: %s", req.URL)
+		appendTo := req.URL.Query().Get("append_to_response")
+		if req.URL.Path != "/3/movie/603" || !strings.Contains(appendTo, "credits") || !strings.Contains(appendTo, "external_ids") {
+			t.Errorf("unexpected TMDB detail request: %s", req.URL)
+			return &http.Response{StatusCode: http.StatusInternalServerError, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{}`))}, nil
 		}
 		body := `{"id":603,"title":"Matrix","original_title":"Matrix","release_date":"1999-03-30","overview":"Sinopsis","genres":[{"id":28,"name":"Acción"}],"credits":{"cast":[]},"external_ids":{"imdb_id":"tt0133093"}}`
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil

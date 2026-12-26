@@ -376,27 +376,29 @@ func (a *API) resolveProgressWorkKeys(ctx context.Context, userID string, items 
 			for key := range episodeItems {
 				keys = append(keys, key)
 			}
-			rows, err := a.cfg.DB.Query(ctx, `SELECT DISTINCT ON (req.key) req.key,parent.title,parent.release_year,parent.tmdb_id,parent.imdb_id,
-					r.fingerprint,r.status,r.canonical_id,r.imdb_id,r.canonical_year,r.expires_at,r.external_ids_checked
-				FROM (
-					SELECT req.key,c.source_id,c.payload->>'seriesId' AS series_id
+			rows, err := a.cfg.DB.Query(ctx, `WITH active_sources AS MATERIALIZED (
+					SELECT s.id AS source_id,s.user_id,cs.active_generation AS generation
+					FROM sources s
+					JOIN source_catalog_state cs ON cs.source_id=s.id AND cs.active_generation>0
+					WHERE s.user_id=$1
+				), req_rows AS MATERIALIZED (
+					SELECT req.key,c.source_id,s.user_id,s.generation,c.payload->>'seriesId' AS series_id
 					FROM unnest($2::text[]) AS req(key)
 					JOIN source_catalogs c ON c.catalog_key='episode-key:'||req.key
-					JOIN sources s ON s.id=c.source_id AND s.user_id=$1
+					JOIN active_sources s ON s.source_id=c.source_id
 					UNION
-					SELECT req.key,se.source_id,se.series_id
+					SELECT req.key,se.source_id,s.user_id,s.generation,se.series_id
 					FROM unnest($2::text[]) AS req(key)
 					JOIN source_catalog_episodes se ON se.content_key=req.key
-					JOIN sources s ON s.id=se.source_id AND s.user_id=$1
-					JOIN source_catalog_state sc ON sc.source_id=se.source_id AND sc.active_generation=se.generation
-					WHERE sc.active_generation>0
-				) req
-				JOIN sources s ON s.id=req.source_id AND s.user_id=$1
-				JOIN source_catalog_state cs ON cs.source_id=s.id AND cs.active_generation>0
-				JOIN source_catalog_entries parent ON parent.source_id=s.id AND parent.generation=cs.active_generation AND parent.kind='series' AND parent.id=req.series_id
-				LEFT JOIN tmdb_item_resolutions r ON r.user_id=$1 AND r.source_id=s.id AND r.kind='series' AND r.item_id=parent.id
+					JOIN active_sources s ON s.source_id=se.source_id AND s.generation=se.generation
+				)
+				SELECT DISTINCT ON (req.key) req.key,parent.title,parent.release_year,parent.tmdb_id,parent.imdb_id,
+					r.fingerprint,r.status,r.canonical_id,r.imdb_id,r.canonical_year,r.expires_at,r.external_ids_checked
+				FROM req_rows req
+				JOIN source_catalog_entries parent ON parent.source_id=req.source_id AND parent.generation=req.generation AND parent.kind='series' AND parent.id=req.series_id
+				LEFT JOIN tmdb_item_resolutions r ON r.user_id=req.user_id AND r.source_id=req.source_id AND r.kind='series' AND r.item_id=parent.id
 				WHERE req.series_id ~ '^[0-9]{1,32}$'
-				ORDER BY req.key,s.id,parent.id`, userID, keys)
+				ORDER BY req.key,req.source_id,parent.id`, userID, keys)
 			if err != nil {
 				return nil, err
 			}

@@ -67,7 +67,7 @@
     </div>
   } @else {
     <div class="tv-guide-board" [class.is-panning]="guidePanning()">
-      <div class="tv-guide-scroller" #scroller tabindex="0" aria-label="Parrilla por horas. Arrastra para moverte en el tiempo." (pointerdown)="onGuidePointerDown($event)" (wheel)="onGuideWheel($event)">
+      <div class="tv-guide-scroller" #scroller tabindex="0" aria-label="Parrilla por horas. Arrastra para moverte en el tiempo." (pointerdown)="onGuidePointerDown($event)" (wheel)="onGuideWheel($event)" (scroll)="onGuideViewportChange()">
         <div class="tv-guide-inner">
           <div class="tv-guide-head">
             <div class="tv-guide-corner">Canal</div>
@@ -83,7 +83,7 @@
           </div>
 
           @for (row of rows(); track row.key) {
-            <div class="tv-guide-row" [class.is-variants-open]="openVariantsKey() === row.key">
+            <div class="tv-guide-row">
               <div class="tv-guide-channel">
                 <a class="tv-guide-channel-main"
                    [routerLink]="host.itemUrl(row.item)"
@@ -103,7 +103,7 @@
                   </span>
                 </a>
                 @if (row.group.variants.length > 1) {
-                  <button type="button" class="tv-guide-variant-trigger" [attr.aria-expanded]="openVariantsKey() === row.group.key" aria-haspopup="menu" [attr.aria-label]="'Elegir calidad de ' + row.group.title" (click)="openVariants(row, $event)">
+                  <button type="button" class="tv-guide-variant-trigger" [attr.aria-expanded]="openVariantsKey() === row.group.key" aria-haspopup="menu" [attr.aria-controls]="openVariantsKey() === row.group.key ? 'tv-guide-variant-menu' : null" [attr.aria-label]="'Elegir calidad de ' + row.group.title" (click)="openVariants(row, $event)">
                     @if (variantQuality(row); as quality) {
                       <span>{{ quality }}</span>
                       <span class="tv-guide-variant-more">+{{ row.group.variants.length - 1 }}</span>
@@ -114,19 +114,6 @@
                   </button>
                 } @else if (variantQuality(row); as quality) {
                   <span class="tv-guide-variant-trigger is-static"><span>{{ quality }}</span></span>
-                }
-                @if (openVariantsKey() === row.group.key) {
-                  <div class="tv-guide-variant-menu" role="menu" [attr.aria-label]="'Calidades de ' + row.group.title">
-                    <p class="tv-guide-variant-menu-title">{{ row.group.title }} · elige calidad</p>
-                    @for (variant of row.group.variants; track variant.item.id) {
-                      <button type="button" role="menuitemradio" [attr.aria-checked]="row.item.id === variant.item.id" class="tv-guide-variant-option" [class.is-selected]="row.item.id === variant.item.id" (click)="chooseVariant(row.group.key, variant.item.id)">
-                        <span class="tv-guide-variant-option-title">{{ variantOptionTitle(variant.item) }}</span>
-                        @if (variant.quality) {
-                          <span class="tv-guide-quality">{{ variant.quality }}</span>
-                        }
-                      </button>
-                    }
-                  </div>
                 }
               </div>
               <div class="tv-guide-track">
@@ -176,6 +163,22 @@
     }
     <span class="tv-guide-note">Arrastra la parrilla, mueve la barra de tiempo o usa <kbd>Shift</kbd> + rueda · clic en un programa para ver su sinopsis</span>
   </footer>
+
+  @if (openVariantRow(); as row) {
+    <div #variantMenu id="tv-guide-variant-menu" class="tv-guide-variant-menu" role="menu" [attr.aria-label]="'Calidades de ' + row.group.title" (keydown)="onVariantMenuKeydown($event)">
+      <p class="tv-guide-variant-menu-title">{{ row.group.title }} · elige calidad</p>
+      <div class="tv-guide-variant-menu-options">
+        @for (variant of row.group.variants; track variant.item.id) {
+          <button type="button" role="menuitemradio" [attr.aria-checked]="row.item.id === variant.item.id" class="tv-guide-variant-option" [class.is-selected]="row.item.id === variant.item.id" (click)="chooseVariant(row.group.key, variant.item.id)">
+            <span class="tv-guide-variant-option-title">{{ variantOptionTitle(variant.item) }}</span>
+            @if (variant.quality) {
+              <span class="tv-guide-quality">{{ variant.quality }}</span>
+            }
+          </button>
+        }
+      </div>
+    </div>
+  }
 
   @if (selectedState(); as state) {
     <div class="tv-guide-drawer-backdrop" (click)="closeProgram()" aria-hidden="true"></div>

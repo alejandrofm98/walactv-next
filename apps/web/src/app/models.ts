@@ -60,7 +60,7 @@ export interface PlaybackPreferences {
   forcedSubtitles: boolean;
   onlyPreferredTracks: boolean;
   subtitleStyle: SubtitleStyle;
-  playbackSpeed: 0.75 | 1 | 1.25 | 1.5;
+  playbackSpeed: 0.5 | 0.75 | 1 | 1.25 | 1.5 | 1.75 | 2;
   rememberTracks: boolean;
   autoSkipIntro: boolean;
   autoSkipRecap: boolean;

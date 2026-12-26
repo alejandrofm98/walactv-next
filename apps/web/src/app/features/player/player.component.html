@@ -1,5 +1,5 @@
     <main class="player-page" [class.live-player-page]="playbackState.kind() === 'live'" [class.vod-player-page]="playbackState.kind() !== 'live'">
-      <header><div class="brand" aria-label="WalacTV"><span class="brand-mark"><img src="/logo.png" alt="" width="36" height="19"></span><span>walac<span>tv</span></span></div></header>
+      <header><a class="brand" href="/" aria-label="WalacTV, ir a Inicio" (click)="openHome($event)"><span class="brand-mark"><img src="/logo.png" alt="" width="36" height="19"></span><span>walac<span>tv</span></span></a></header>
       <section class="player-content" [attr.aria-busy]="loading() || transcodeBusy()">
         @if (playbackState.kind() === 'live') { <button class="back-link" (click)="exit()"><svg aria-hidden="true"><use href="/icons.svg#arrow-left"/></svg><span>Volver al catálogo</span></button> }
         @if (playbackState.kind() === 'live') { <div class="player-title"><div><h1>{{ playbackState.title() }}</h1><div class="live-title-meta"><small class="live-state" role="status">{{ liveStateLabel() }}</small>@if (liveChannelPositionLabel(); as position) { <small class="live-channel-position">{{ position }}</small> }</div>@if (mediaChips().length) { <div class="media-tech" role="status" aria-label="Calidad y formato"><span class="media-tech-label">Calidad</span>@for (chip of mediaChips(); track $index) { <span class="media-tech-chip">{{ chip }}</span> }</div> }</div><span class="live-badge"><i></i> En directo</span></div> }
@@ -12,8 +12,7 @@
           @if (playbackState.kind() === 'live' && !failed()) {
             <div class="live-video-controls" role="group" aria-label="Controles del directo">
               <button type="button" [attr.aria-label]="isPlaying() ? 'Pausar' : 'Reproducir'" (click)="togglePlayback()"><svg class="player-icon" aria-hidden="true"><use [attr.href]="isPlaying() ? '/icons.svg#pause' : '/icons.svg#play'"/></svg></button>
-              <button type="button" [attr.aria-label]="muted() ? 'Activar sonido' : 'Silenciar'" [attr.aria-pressed]="muted()" (click)="toggleMute()"><svg class="player-icon" aria-hidden="true"><use [attr.href]="muted() ? '/icons.svg#volume-off' : '/icons.svg#volume'"/></svg></button>
-              <label class="live-volume"><span class="visually-hidden">Volumen</span><input aria-label="Volumen" type="range" min="0" max="1" step="0.05" [value]="volume()" (input)="setVolume($event)"></label>
+              <wtv-player-volume class="live-volume" [host]="self" />
               @if (pictureInPictureSupported()) { <button type="button" class="live-pip" [attr.aria-label]="pictureInPicture() ? 'Salir de Picture in Picture' : 'Picture in Picture'" [attr.aria-pressed]="pictureInPicture()" title="Picture in Picture" (click)="togglePictureInPicture()"><svg class="player-icon" aria-hidden="true"><use href="/icons.svg#pip"/></svg></button> }
               <button type="button" class="live-fullscreen" [attr.aria-label]="fullscreen() ? 'Salir de pantalla completa' : 'Pantalla completa'" [attr.aria-pressed]="fullscreen()" (click)="toggleFullscreen()"><svg class="player-icon" aria-hidden="true"><use [attr.href]="fullscreen() ? '/icons.svg#fullscreen-exit' : '/icons.svg#fullscreen'"/></svg></button>
             </div>

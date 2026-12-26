@@ -14,6 +14,7 @@ import { PlayerTimers } from '../../core/player-timers';
 import { ConfirmDialogComponent } from '../../shared/confirm-dialog.component';
 import { PlayerLiveChannelsComponent } from './player-live-channels.component';
 import { PlayerControlsComponent } from './player-controls.component';
+import { PlayerVolumeComponent } from './player-volume.component';
 import { PlayerNextEpisodeComponent } from './player-next-episode.component';
 import { PlayerEpisodePromptsComponent } from './player-episode-prompts.component';
 import { displayMediaTitle, formatMediaCodec, inferMediaQuality, normalizeFrameRate } from '../../core/media-info';
@@ -22,7 +23,7 @@ import { BingeSessionService } from '../../core/binge-session.service';
 import type { PlaybackPreferences } from '../../models';
 
 type TrackChoice = { key: string; label: string; disabled?: boolean; lang?: string; forced?: boolean };
-const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5] as const;
+const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const;
 
 type NativeAudioTrack = { language: string; label: string; enabled: boolean };
 type NativeAudioTrackList = { length: number; [index: number]: NativeAudioTrack; addEventListener(type: string, listener: () => void): void; removeEventListener(type: string, listener: () => void): void };
@@ -88,7 +89,7 @@ type SkipPromptState = { kind: SkipPromptKind; segment: PlaybackSegment; remaini
 @Component({
   selector: 'wtv-player',
   standalone: true,
-  imports: [PlayerLiveChannelsComponent, PlayerControlsComponent, PlayerNextEpisodeComponent, PlayerEpisodePromptsComponent, ConfirmDialogComponent],
+  imports: [PlayerLiveChannelsComponent, PlayerControlsComponent, PlayerVolumeComponent, PlayerNextEpisodeComponent, PlayerEpisodePromptsComponent, ConfirmDialogComponent],
   templateUrl: './player.component.html',
   styleUrl: './player.component.css',
 })
@@ -199,6 +200,16 @@ export class PlayerComponent implements OnInit, OnDestroy {
   readonly isPlaying = signal(false);
   readonly muted = signal(false);
   readonly volume = signal(1);
+  readonly volumePercent = computed(() => Math.round(Math.min(1, Math.max(0, this.volume())) * 100));
+  readonly volumePercentLabel = computed(() => `${this.volumePercent()}%`);
+  readonly volumeOff = computed(() => this.muted() || this.volume() <= 0);
+  readonly volumeIconHref = computed(() => this.volumeOff() ? '/icons.svg#volume-off' : this.volumePercent() <= 50 ? '/icons.svg#volume-low' : '/icons.svg#volume');
+  readonly volumeControlLabel = computed(() => {
+    const percent = this.volumePercentLabel();
+    return this.muted()
+      ? `Volumen ${percent}, silenciado. Mostrar control de volumen`
+      : `Volumen ${percent}. Mostrar control de volumen`;
+  });
   readonly fullscreen = signal(false);
   readonly nativeFullscreen = signal(false);
   readonly pictureInPicture = signal(false);
@@ -309,6 +320,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
   private routeKey = '';
   private routeObservedUrl = '';
   private historyExitPending = false;
+  private homeNavigationPending = false;
   private selectionPendingKey = '';
   private pendingSelection?: { sourceId: string; kind: CatalogKind; itemId: string; episodeId: string | null };
   private sourceLookupFailed = false;
@@ -574,14 +586,14 @@ export class PlayerComponent implements OnInit, OnDestroy {
   @HostListener('document:click', ['$event'])
   closeControlPickersOnOutsideClick(event: MouseEvent): void {
     const target = event.target;
-    if (target instanceof Element && target.closest('details.track-picker,details.version-picker')) return;
-    if (this.playerSurfaceRef?.nativeElement.querySelector('details.track-picker[open],details.version-picker[open]')) this.closeControlPickers();
+    if (target instanceof Element && target.closest('details.track-picker,details.version-picker,details.volume-picker')) return;
+    if (this.playerSurfaceRef?.nativeElement.querySelector('details.track-picker[open],details.version-picker[open],details.volume-picker[open]')) this.closeControlPickers();
   }
 
   @HostListener('document:keydown.escape', ['$event'])
   exitCssFullscreenOnEscape(event: KeyboardEvent): void {
     if (this.confirmOpen() || event.defaultPrevented) return;
-    const openPicker = this.playerSurfaceRef?.nativeElement.querySelector<HTMLDetailsElement>('details.track-picker[open],details.version-picker[open]');
+    const openPicker = this.playerSurfaceRef?.nativeElement.querySelector<HTMLDetailsElement>('details.track-picker[open],details.version-picker[open],details.volume-picker[open]');
     if (openPicker) {
       event.preventDefault();
       const summary = openPicker.querySelector<HTMLElement>('summary');
@@ -1701,6 +1713,14 @@ export class PlayerComponent implements OnInit, OnDestroy {
       void this.loadPlaybackVersions(true);
     } else this.revealControls();
   }
+  onVolumeMenuToggle(event: Event): void {
+    const details = event.currentTarget as HTMLDetailsElement | null;
+    if (details?.open) {
+      this.closeOtherControlPickers(details);
+      this.controlsVisible.set(true);
+      this.timers.clearTimeout('controlHide');
+    } else this.revealControls();
+  }
   currentVersionId(): string {
     return this.playbackState.kind() === 'episode' ? this.playbackState.seriesId() || '' : this.playbackState.itemId();
   }
@@ -1760,10 +1780,10 @@ export class PlayerComponent implements OnInit, OnDestroy {
     this.versionSwitching.set('');
   }
   private closeControlPickers(): void {
-    this.playerSurfaceRef?.nativeElement.querySelectorAll<HTMLDetailsElement>('details.track-picker[open],details.version-picker[open]').forEach(details => { details.open = false; });
+    this.playerSurfaceRef?.nativeElement.querySelectorAll<HTMLDetailsElement>('details.track-picker[open],details.version-picker[open],details.volume-picker[open]').forEach(details => { details.open = false; });
   }
   private closeOtherControlPickers(keep: HTMLDetailsElement | null): void {
-    this.playerSurfaceRef?.nativeElement.querySelectorAll<HTMLDetailsElement>('details.track-picker[open],details.version-picker[open]').forEach(details => {
+    this.playerSurfaceRef?.nativeElement.querySelectorAll<HTMLDetailsElement>('details.track-picker[open],details.version-picker[open],details.volume-picker[open]').forEach(details => {
       if (details !== keep) details.open = false;
     });
   }
@@ -1867,8 +1887,8 @@ export class PlayerComponent implements OnInit, OnDestroy {
     if (this.playbackState.kind() === 'live' || this.failed()) return;
     const target = event.target;
     if (!(target instanceof Element)) return;
-    const openPicker = !!this.playerSurfaceRef?.nativeElement.querySelector('details.track-picker[open],details.version-picker[open]');
-    if (openPicker && !target.closest('details.track-picker,details.version-picker')) {
+    const openPicker = !!this.playerSurfaceRef?.nativeElement.querySelector('details.track-picker[open],details.version-picker[open],details.volume-picker[open]');
+    if (openPicker && !target.closest('details.track-picker,details.version-picker,details.volume-picker')) {
       this.closeControlPickers();
       this.revealControls();
       return;
@@ -2035,7 +2055,13 @@ export class PlayerComponent implements OnInit, OnDestroy {
   toggleMute(): void {
     const video = this.videoRef?.nativeElement;
     if (!video) return;
-    video.muted = !video.muted;
+    if (video.muted || video.volume <= 0) {
+      if (video.volume <= 0) video.volume = 0.5;
+      video.muted = false;
+    } else {
+      video.muted = true;
+    }
+    this.volume.set(video.volume);
     this.muted.set(video.muted);
   }
 
@@ -2584,6 +2610,23 @@ export class PlayerComponent implements OnInit, OnDestroy {
     void task.finally(() => { if (this.transcodeTask === task) this.transcodeTask = undefined; });
   }
 
+
+  openHome(event: MouseEvent): void {
+    if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    void this.goHome();
+  }
+
+  private async goHome(): Promise<void> {
+    if (this.homeNavigationPending) return;
+    this.homeNavigationPending = true;
+    try {
+      const navigated = await this.router.navigateByUrl('/');
+      if (!navigated) this.homeNavigationPending = false;
+    } catch {
+      this.homeNavigationPending = false;
+    }
+  }
 
   async exit(): Promise<void> {
     const snapshot = this.route.snapshot;

@@ -156,10 +156,6 @@
 .events-primary { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 18px; border: 0; border-radius: var(--radius-pill); background: var(--color-accent); color: var(--color-accent-ink); font-size: 0.8125rem; font-weight: 700; cursor: pointer; }
 .events-primary:hover { background: var(--color-accent-strong); }
 
-.events-credit { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 14px; margin-top: 28px; padding-top: 14px; border-top: 1px solid color-mix(in srgb, var(--color-text) 6%, transparent); color: var(--color-text-muted); font-size: 0.71875rem; line-height: 1.5; }
-.events-credit a { color: var(--color-text-soft); text-underline-offset: 3px; }
-.events-credit a:hover { color: var(--color-accent); }
-
 @media (max-width: 1120px) {
   .events-layout { grid-template-columns: minmax(0, 1fr) 350px; gap: 20px; }
   .events-controlbar { grid-template-columns: minmax(0, 1fr); gap: 8px; }

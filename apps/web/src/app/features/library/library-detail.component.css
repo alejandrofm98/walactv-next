@@ -70,6 +70,8 @@
   justify-self: center;
   color: var(--color-text);
   line-height: 1;
+  text-decoration: none;
+  cursor: pointer;
   user-select: none;
 }
 .detail-brand img { display: block; width: 36px; height: 19px; object-fit: contain; }

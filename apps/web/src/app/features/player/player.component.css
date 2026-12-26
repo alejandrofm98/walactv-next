@@ -255,7 +255,8 @@
   pointer-events: none;
 }
 .playback-surface.controls-hidden .live-video-controls > button,
-.playback-surface.controls-hidden .live-video-controls input { pointer-events: none; }
+.playback-surface.controls-hidden .live-video-controls input,
+.playback-surface.controls-hidden .live-video-controls wtv-player-volume { pointer-events: none; }
 .live-video-controls > button {
   display: grid;
   place-items: center;
@@ -272,8 +273,7 @@
   transition: background-color 0.18s var(--ease-out), color 0.18s var(--ease-out);
 }
 .live-video-controls > button:hover { background: oklch(100% 0 0 / 0.14); color: var(--color-accent); }
-.live-volume { flex: 0 1 110px; min-width: 44px; pointer-events: auto; }
-.live-volume input { width: 100%; min-height: 44px; accent-color: var(--color-accent); }
+.live-volume { flex: 0 0 auto; min-width: 44px; pointer-events: auto; }
 .live-fullscreen { margin-left: auto; }
 .player-icon { width: 22px; height: 22px; }
 
@@ -482,7 +482,6 @@
   .live-badge { min-height: 30px; padding: 0 9px; font-size: 0.75rem; }
   .live-player-page .video-shell { max-width: none; aspect-ratio: 16 / 9; border: 0; border-inline: 0; border-radius: 0; }
   .live-video-controls { gap: 4px; padding-inline: 8px; }
-  .live-volume { flex: 0 1 70px; min-width: 44px; }
 
   .vod-player-page .player-content { justify-content: flex-start; width: 100%; min-height: 0; padding: 0; }
   .vod-player-page .video-shell { max-width: none; aspect-ratio: 16 / 10; border: 0; border-radius: 0; }

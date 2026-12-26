@@ -59,16 +59,19 @@ func (a *API) lookupMediaArtwork(ctx context.Context, userID string, refs []medi
 	rows, err := a.cfg.DB.Query(ctx, `WITH requested AS (
 			SELECT DISTINCT source_id, kind, item_id
 			FROM unnest($2::text[],$3::text[],$4::text[]) AS t(source_id,kind,item_id)
+		), targets AS MATERIALIZED (
+			SELECT req.source_id, req.kind, req.item_id, cs.active_generation AS generation, s.user_id
+			FROM requested req
+			JOIN sources s ON s.id=req.source_id AND s.user_id=$1
+			JOIN source_catalog_state cs ON cs.source_id=s.id AND cs.active_generation>0
 		)
-		SELECT req.source_id, req.kind, req.item_id,
+		SELECT t.source_id, t.kind, t.item_id,
 			COALESCE(m.payload->>'posterUrl',''),
 			COALESCE(m.payload->>'backdropUrl',''),
 			(e.image_ciphertext IS NOT NULL)
-		FROM requested req
-		JOIN sources s ON s.id=req.source_id AND s.user_id=$1
-		JOIN source_catalog_state cs ON cs.source_id=s.id AND cs.active_generation>0
-		JOIN source_catalog_entries e ON e.source_id=s.id AND e.generation=cs.active_generation AND e.kind=req.kind AND e.id=req.item_id
-		LEFT JOIN tmdb_item_resolutions r ON r.user_id=s.user_id AND r.source_id=s.id AND r.kind=e.kind AND r.item_id=e.id
+		FROM targets t
+		JOIN source_catalog_entries e ON e.source_id=t.source_id AND e.generation=t.generation AND e.kind=t.kind AND e.id=t.item_id
+		LEFT JOIN tmdb_item_resolutions r ON r.user_id=t.user_id AND r.source_id=t.source_id AND r.kind=e.kind AND r.item_id=e.id
 			AND r.status='resolved' AND r.expires_at>now() AND r.fingerprint=`+unifiedFingerprintSQL+`
 			AND (e.release_year IS NULL OR r.canonical_year IS NULL OR e.release_year=r.canonical_year)
 			AND (e.imdb_id IS NULL OR r.imdb_id IS NULL OR e.imdb_id=r.imdb_id)

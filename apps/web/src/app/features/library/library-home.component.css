@@ -550,10 +550,19 @@
   scroll-snap-type: x mandatory;
   scrollbar-width: thin;
 }
-.home-recommendation-item {
+.home-rec-wrap {
+  position: relative;
   display: flex;
   flex: 0 0 clamp(150px, 13.4vw, 194px);
   flex-direction: column;
+  min-width: 0;
+  scroll-snap-align: start;
+}
+.home-recommendation-item {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  width: 100%;
   min-width: 0;
   color: var(--color-text);
   text-decoration: none;
@@ -724,7 +733,7 @@
   .home-progress-value { right: 58px; }
   .home-shelf { margin: 30px 0 36px; }
   .home-recommendation-track { gap: 13px; }
-  .home-recommendation-item { flex-basis: clamp(134px, 38vw, 166px); }
+  .home-rec-wrap { flex-basis: clamp(134px, 38vw, 166px); }
   .home-recommendation-image { border-radius: 15px; }
   .home-feature-skeleton { height: 400px; border-radius: 24px; }
   .home-state { align-items: flex-start; padding: 20px; gap: 14px; }
@@ -740,7 +749,7 @@
   .home-featured h2 { font-size: clamp(1.9rem, 9vw, 2.35rem); }
   .home-featured-primary,
   .home-featured-secondary { min-height: 44px; padding: 0 13px; font-size: 0.8125rem; }
-  .home-recommendation-item { flex-basis: 42vw; min-width: 128px; }
+  .home-rec-wrap { flex-basis: 42vw; min-width: 128px; }
   .home-state { flex-direction: column; }
 }
 
@@ -923,7 +932,7 @@
   .home-section-heading h2 { font-size: 1.55rem; }
   .home-shelf { margin: 28px 0 34px; }
   .home-recommendation-track { gap: 13px; }
-  .home-recommendation-item { flex-basis: clamp(134px, 38vw, 164px); }
+  .home-rec-wrap { flex-basis: clamp(134px, 38vw, 164px); }
   .home-recommendation-image { border-radius: 13px; }
   .home-feature-skeleton { height: 390px; border-radius: 18px; }
   .home-state { padding: 20px; }
@@ -935,12 +944,11 @@
   .home-featured h2 { font-size: clamp(2.2rem, 10.4vw, 2.8rem); }
   .home-featured-poster { width: 70px; top: 14px; right: 14px; }
   .home-featured-poster-mode .home-featured-content { padding-top: 126px; }
-  .home-recommendation-item { flex-basis: 42vw; min-width: 126px; }
+  .home-rec-wrap { flex-basis: 42vw; min-width: 126px; }
   .home-recommendation-item strong { font-size: 0.84rem; }
 }
 
 /* Fase 3: personalizar Inicio, feedback y ¿Qué te apetece? */
-.home-rec-wrap { position: relative; min-width: 0; }
 .home-rec-more { position: absolute; z-index: 5; top: 8px; right: 8px; width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 50%; background: rgba(8, 8, 12, 0.62); color: #fff; cursor: pointer; opacity: 0.72; backdrop-filter: blur(8px); transition: opacity 0.16s ease, background-color 0.16s ease; }
 .home-rec-wrap:hover .home-rec-more, .home-rec-more:focus-visible { opacity: 1; background: rgba(8, 8, 12, 0.86); }
 .home-rec-more svg { width: 17px; height: 17px; }

@@ -68,4 +68,4 @@ La web SHALL mostrar la cartelera en una ruta `/eventos` accesible desde la nave
 
 #### Scenario: Estados y accesibilidad
 - **WHEN** los eventos están cargando, vacíos, obsoletos, fallan o la API no anuncia la capacidad
-- **THEN** se muestran estados claros y accionables con foco visible, objetivos táctiles de 44 px y atribución visible a Fútbol en la TV sin simular eventos ni canales
+- **THEN** se muestran estados claros y accionables con foco visible y objetivos táctiles de 44 px sin simular eventos ni canales

@@ -34,7 +34,7 @@
 
       <main #mainContent id="main-content" class="main-area" tabindex="-1">
         <header class="topbar">
-          <div class="mobile-brand"><span class="brand-mark"><img src="/logo.png" alt="" width="36" height="19"></span><span class="mobile-brand-word">walac<span>tv</span></span></div>
+          <a class="mobile-brand" href="/" aria-label="WalacTV, ir a Inicio" (click)="openHome($event)"><span class="brand-mark"><img src="/logo.png" alt="" width="36" height="19"></span><span class="mobile-brand-word">walac<span>tv</span></span></a>
           <div class="breadcrumb">{{ section() === 'home' ? 'WalacTV' : 'Inicio / ' + sectionLabel() }}</div>
           <div class="topbar-right">
             @if (source()) {
@@ -113,7 +113,6 @@
         } @else {
           <wtv-library-catalog [host]="self" />
         }
-        <footer class="data-attribution"><span>Datos de películas y series:</span><a href="https://www.themoviedb.org" target="_blank" rel="noopener noreferrer">TMDB</a></footer>
       </main>
       <nav class="mobile-tabbar" aria-label="Navegación principal">
         @for (item of mobileSections; track item.id) {

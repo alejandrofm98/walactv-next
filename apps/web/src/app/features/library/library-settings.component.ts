@@ -26,10 +26,13 @@ export class LibrarySettingsComponent {
   ];
 
   readonly speeds: Array<{ value: PlaybackPreferences['playbackSpeed']; label: string }> = [
+    { value: 0.5, label: '0,5×' },
     { value: 0.75, label: '0,75×' },
     { value: 1, label: '1×' },
     { value: 1.25, label: '1,25×' },
     { value: 1.5, label: '1,5×' },
+    { value: 1.75, label: '1,75×' },
+    { value: 2, label: '2×' },
   ];
   readonly subtitleSizes: Array<{ value: SubtitleStyle['size']; label: string }> = [
     { value: 'S', label: 'S' }, { value: 'M', label: 'M' }, { value: 'L', label: 'L' },

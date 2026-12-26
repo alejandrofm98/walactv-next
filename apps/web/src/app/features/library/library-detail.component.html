@@ -6,10 +6,10 @@
           <svg aria-hidden="true"><use href="/icons.svg#arrow-left"/></svg>
           <span><span class="detail-back-prefix">Volver a </span>{{ host.detailFor()?.kind === 'series' ? 'Series' : 'Películas' }}</span>
         </button>
-        <span class="detail-brand" aria-label="WalacTV">
+        <a class="detail-brand" href="/" aria-label="WalacTV, ir a Inicio" (click)="host.openHome($event)">
           <img src="/logo.png" alt="" width="36" height="19">
           <span class="detail-brand-word">walac<em>tv</em></span>
-        </span>
+        </a>
         <button #detailClose class="detail-topbar-btn detail-close" type="button" aria-label="Cerrar ficha" (click)="host.closeDetail()">
           <svg aria-hidden="true"><use href="/icons.svg#close"/></svg>
         </button>

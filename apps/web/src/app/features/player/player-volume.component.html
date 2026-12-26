@@ -1,0 +1,17 @@
+<details class="volume-picker" [class.is-muted]="host.volumeOff()" (toggle)="host.onVolumeMenuToggle($event)">
+  <summary [attr.aria-label]="host.volumeControlLabel()" [title]="host.volumeControlLabel()">
+    <svg class="volume-icon" aria-hidden="true"><use [attr.href]="host.volumeIconHref()"/></svg>
+    <span class="volume-summary-value" aria-hidden="true">{{ host.volumePercentLabel() }}</span>
+  </summary>
+  <div class="volume-options" role="group" aria-label="Ajustar volumen" (click)="$event.stopPropagation()">
+    <div class="volume-options-head">
+      <strong class="volume-options-title">Volumen</strong>
+      <span class="volume-options-value" aria-hidden="true">{{ host.volumePercentLabel() }}</span>
+    </div>
+    <input class="volume-slider" type="range" min="0" max="1" step="0.05" [value]="host.volume()" aria-label="Volumen" [attr.aria-valuetext]="host.volumePercentLabel()" [style.--volume-fill]="host.volumePercent() + '%'" (input)="host.setVolume($event)">
+    <button type="button" class="volume-mute-action" [attr.aria-pressed]="host.volumeOff()" (click)="host.toggleMute()">
+      <svg class="volume-action-icon" aria-hidden="true"><use [attr.href]="host.volumeOff() ? '/icons.svg#volume-off' : '/icons.svg#volume'"/></svg>
+      <span>{{ host.volumeOff() ? 'Activar sonido' : 'Silenciar' }}</span>
+    </button>
+  </div>
+</details>
