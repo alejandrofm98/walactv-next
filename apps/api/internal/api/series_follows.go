@@ -332,26 +332,51 @@ func resolveAuthorizedSeriesContinuation(ctx context.Context, db interface {
 		keys = append(keys, key)
 	}
 	if len(keys) > 0 {
-		var contentKey string
+		var progressKey string
 		var position, duration float64
-		err := db.QueryRow(ctx, `SELECT p.content_key,p.position_seconds,p.duration_seconds
+		var progressAt time.Time
+		err := db.QueryRow(ctx, `SELECT p.content_key,p.position_seconds,p.duration_seconds,p.updated_at
 			FROM progress p LEFT JOIN library_item_state state ON state.user_id=p.user_id AND state.content_key=p.content_key
 			WHERE p.user_id=$1 AND p.kind='episode' AND p.content_key=ANY($2::text[])
 			AND COALESCE(state.watched,false)=false AND COALESCE(state.hidden,false)=false
 			AND (state.restart_at IS NULL OR p.updated_at>state.restart_at)
-			ORDER BY p.updated_at DESC LIMIT 1`, userID, keys).Scan(&contentKey, &position, &duration)
+			ORDER BY p.updated_at DESC LIMIT 1`, userID, keys).Scan(&progressKey, &position, &duration, &progressAt)
+		hasProgress := err == nil
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return continuationResult{}, err
 		}
-		if err == nil {
-			current := byContentKey[contentKey]
+		var nextUpKey string
+		var nextUpAt time.Time
+		nextUpErr := db.QueryRow(ctx, `SELECT n.content_key,n.updated_at
+			FROM series_next_up n LEFT JOIN library_item_state state ON state.user_id=n.user_id AND state.content_key=n.content_key
+			WHERE n.user_id=$1 AND n.content_key=ANY($2::text[])
+			AND COALESCE(state.watched,false)=false AND COALESCE(state.hidden,false)=false
+			AND (state.restart_at IS NULL OR n.updated_at>state.restart_at)
+			ORDER BY n.updated_at DESC LIMIT 1`, userID, keys).Scan(&nextUpKey, &nextUpAt)
+		if nextUpErr != nil && !errors.Is(nextUpErr, pgx.ErrNoRows) {
+			return continuationResult{}, nextUpErr
+		}
+		if nextUpErr == nil && (!hasProgress || nextUpAt.After(progressAt)) {
+			current, ok := byContentKey[nextUpKey]
+			if ok {
+				if current.Season <= 0 || current.Episode <= 0 {
+					return continuationResult{Status: "unavailable", Reason: "special_episode_not_ordered"}, nil
+				}
+				if coordinateCounts[[2]int{current.Season, current.Episode}] > 1 {
+					return continuationResult{Status: "ambiguous", Reason: "duplicate_episode_coordinates"}, nil
+				}
+				return continuationResult{Status: "ready", Reason: "next_up", Episode: &current}, nil
+			}
+		}
+		if hasProgress {
+			current := byContentKey[progressKey]
 			if current.Season <= 0 || current.Episode <= 0 {
 				return continuationResult{Status: "unavailable", Reason: "special_episode_not_ordered"}, nil
 			}
 			if coordinateCounts[[2]int{current.Season, current.Episode}] > 1 {
 				return continuationResult{Status: "ambiguous", Reason: "duplicate_episode_coordinates"}, nil
 			}
-			if duration > 0 && position >= duration-1 {
+			if progressCompleted(position, duration) {
 				return nextRegularEpisode(regular, coordinateCounts, current)
 			}
 			return continuationResult{Status: "ready", Reason: "in_progress", Episode: &current}, nil

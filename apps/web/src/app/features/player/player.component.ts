@@ -7,7 +7,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import type Hls from 'hls.js';
 import { ApiService } from '../../core/api.service';
 import { PlaybackStateService } from '../../core/playback-state.service';
-import type { CatalogItem, CatalogKind, Episode, EpisodeSegments, LiveChannelNavigation, MetadataEpisode, Playback, PlaybackKind, PlaybackSegment, Source, TranscodePlayback, VodTrack, VodTracks } from '../../models';
+import type { CatalogItem, CatalogKind, Episode, EpisodeSegments, LiveChannelNavigation, MetadataEpisode, Playback, PlaybackKind, PlaybackSegment, SeriesContinuation, Source, TranscodePlayback, VodTrack, VodTracks } from '../../models';
 import { ContentRoutes } from '../../core/content-routes';
 import { AuthService } from '../../core/auth.service';
 import { PlayerTimers } from '../../core/player-timers';
@@ -19,6 +19,7 @@ import { PlayerNextEpisodeComponent } from './player-next-episode.component';
 import { PlayerEpisodePromptsComponent } from './player-episode-prompts.component';
 import { displayMediaTitle, formatMediaCodec, inferMediaQuality, normalizeFrameRate } from '../../core/media-info';
 import { DEFAULT_PLAYBACK_PREFERENCES, PlaybackPreferencesService } from '../../core/playback-preferences.service';
+import { progressCompleted } from '../../core/progress';
 import { BingeSessionService } from '../../core/binge-session.service';
 import type { PlaybackPreferences } from '../../models';
 
@@ -85,6 +86,8 @@ type LandscapeScreenOrientation = ScreenOrientation & {
 type SegmentMarkerStyle = { leftPercent: number; widthPercent: number };
 type SkipPromptKind = 'recap' | 'intro';
 type SkipPromptState = { kind: SkipPromptKind; segment: PlaybackSegment; remainingMs: number; durationMs: number };
+type NextEpisodeContext = { playbackId: string; contentKey: string; routeGeneration: number; routeUrl: string; sourceId: string; seriesId: string; episodeId: string };
+type PlaybackCompletionContext = { playbackId: string; contentKey: string; kind: PlaybackKind; sourceId: string | null; seriesId?: string; episodeId: string };
 
 @Component({
   selector: 'wtv-player',
@@ -200,16 +203,20 @@ export class PlayerComponent implements OnInit, OnDestroy {
   readonly isPlaying = signal(false);
   readonly muted = signal(false);
   readonly volume = signal(1);
+  private readonly lastAudibleVolume = signal(1);
   readonly volumePercent = computed(() => Math.round(Math.min(1, Math.max(0, this.volume())) * 100));
   readonly volumePercentLabel = computed(() => `${this.volumePercent()}%`);
   readonly volumeOff = computed(() => this.muted() || this.volume() <= 0);
-  readonly volumeIconHref = computed(() => this.volumeOff() ? '/icons.svg#volume-off' : this.volumePercent() <= 50 ? '/icons.svg#volume-low' : '/icons.svg#volume');
-  readonly volumeControlLabel = computed(() => {
-    const percent = this.volumePercentLabel();
-    return this.muted()
-      ? `Volumen ${percent}, silenciado. Mostrar control de volumen`
-      : `Volumen ${percent}. Mostrar control de volumen`;
+  readonly volumeSliderValue = computed(() => this.volumeOff() ? 0 : Math.min(1, Math.max(0, this.volume())));
+  readonly volumeSliderPercent = computed(() => Math.round(this.volumeSliderValue() * 100));
+  readonly volumeSliderValueText = computed(() => this.volumeOff() ? 'Silenciado' : this.volumePercentLabel());
+  readonly volumeRestorePercent = computed(() => {
+    const current = this.volume();
+    const level = current > 0.001 ? current : this.lastAudibleVolume();
+    return Math.round(Math.min(1, Math.max(0, level)) * 100);
   });
+  readonly volumeLabel = computed(() => this.volumeOff() ? `Activar sonido (${this.volumeRestorePercent()}%)` : 'Silenciar');
+  readonly volumeIconHref = computed(() => this.volumeOff() ? '/icons.svg#volume-off' : this.volumeSliderPercent() <= 50 ? '/icons.svg#volume-low' : '/icons.svg#volume');
   readonly fullscreen = signal(false);
   readonly nativeFullscreen = signal(false);
   readonly pictureInPicture = signal(false);
@@ -336,8 +343,10 @@ export class PlayerComponent implements OnInit, OnDestroy {
   private traktScrobbleState: 'idle' | 'playing' | 'paused' | 'stopped' = 'idle';
   private naturalEndPlaybackId = '';
   private naturalEndSavedPlaybackId = '';
+  private completionPlaybackId = '';
+  private completionPromise?: Promise<void>;
   private shouldFocusNextOffer = false;
-  private nextEpisodeContext?: { playbackId: string; routeGeneration: number; routeUrl: string; sourceId: string; seriesId: string; episodeId: string };
+  private nextEpisodeContext?: NextEpisodeContext;
   private segmentsRequestGeneration = 0;
   private outroOfferPlaybackId = '';
   private skipPromptSegmentKey = '';
@@ -586,14 +595,14 @@ export class PlayerComponent implements OnInit, OnDestroy {
   @HostListener('document:click', ['$event'])
   closeControlPickersOnOutsideClick(event: MouseEvent): void {
     const target = event.target;
-    if (target instanceof Element && target.closest('details.track-picker,details.version-picker,details.volume-picker')) return;
-    if (this.playerSurfaceRef?.nativeElement.querySelector('details.track-picker[open],details.version-picker[open],details.volume-picker[open]')) this.closeControlPickers();
+    if (target instanceof Element && target.closest('details.track-picker,details.version-picker')) return;
+    if (this.playerSurfaceRef?.nativeElement.querySelector('details.track-picker[open],details.version-picker[open]')) this.closeControlPickers();
   }
 
   @HostListener('document:keydown.escape', ['$event'])
   exitCssFullscreenOnEscape(event: KeyboardEvent): void {
     if (this.confirmOpen() || event.defaultPrevented) return;
-    const openPicker = this.playerSurfaceRef?.nativeElement.querySelector<HTMLDetailsElement>('details.track-picker[open],details.version-picker[open],details.volume-picker[open]');
+    const openPicker = this.playerSurfaceRef?.nativeElement.querySelector<HTMLDetailsElement>('details.track-picker[open],details.version-picker[open]');
     if (openPicker) {
       event.preventDefault();
       const summary = openPicker.querySelector<HTMLElement>('summary');
@@ -910,7 +919,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
     this.closeControlPickers();
     this.failed.set(false); this.loading.set(true); this.needsTap.set(false); this.allowExplicitTranscode.set(false);
     this.naturalEndState.set(false); this.nextEpisode.set(null); this.nextEpisodeStatus.set(''); this.nextEpisodeBusy.set(false);
-    this.naturalEndPlaybackId = ''; this.naturalEndSavedPlaybackId = ''; this.nextEpisodeContext = undefined;
+    this.naturalEndPlaybackId = ''; this.naturalEndSavedPlaybackId = ''; this.completionPlaybackId = ''; this.completionPromise = undefined; this.nextEpisodeContext = undefined;
     this.nativeDurationValue.set(0);
     this.resetEpisodeSegments();
     this.sourcePlayback = playback;
@@ -1622,11 +1631,11 @@ export class PlayerComponent implements OnInit, OnDestroy {
     if (!sourceId || !seriesId || !episodeId) return;
     this.outroOfferPlaybackId = playback.id;
     if (this.nextEpisodeStatus()) return;
-    const context = { playbackId: playback.id, routeGeneration: this.routeGeneration, routeUrl: this.router.url, sourceId, seriesId, episodeId };
+    const context: NextEpisodeContext = { playbackId: playback.id, contentKey: playback.contentKey, routeGeneration: this.routeGeneration, routeUrl: this.router.url, sourceId, seriesId, episodeId };
     this.nextEpisodeContext = context;
     void this.prefetchNextEpisodeAtOutro(context);
   }
-  private async prefetchNextEpisodeAtOutro(context: { playbackId: string; routeGeneration: number; routeUrl: string; sourceId: string; seriesId: string; episodeId: string }): Promise<void> {
+  private async prefetchNextEpisodeAtOutro(context: NextEpisodeContext): Promise<void> {
     try {
       const result = await firstValueFrom(this.api.seriesContinuation(context.sourceId, context.seriesId, context.episodeId));
       if (!this.isCurrentNextEpisodeContext(context) || this.naturalEndState() || this.closing) return;
@@ -1713,14 +1722,6 @@ export class PlayerComponent implements OnInit, OnDestroy {
       void this.loadPlaybackVersions(true);
     } else this.revealControls();
   }
-  onVolumeMenuToggle(event: Event): void {
-    const details = event.currentTarget as HTMLDetailsElement | null;
-    if (details?.open) {
-      this.closeOtherControlPickers(details);
-      this.controlsVisible.set(true);
-      this.timers.clearTimeout('controlHide');
-    } else this.revealControls();
-  }
   currentVersionId(): string {
     return this.playbackState.kind() === 'episode' ? this.playbackState.seriesId() || '' : this.playbackState.itemId();
   }
@@ -1780,10 +1781,10 @@ export class PlayerComponent implements OnInit, OnDestroy {
     this.versionSwitching.set('');
   }
   private closeControlPickers(): void {
-    this.playerSurfaceRef?.nativeElement.querySelectorAll<HTMLDetailsElement>('details.track-picker[open],details.version-picker[open],details.volume-picker[open]').forEach(details => { details.open = false; });
+    this.playerSurfaceRef?.nativeElement.querySelectorAll<HTMLDetailsElement>('details.track-picker[open],details.version-picker[open]').forEach(details => { details.open = false; });
   }
   private closeOtherControlPickers(keep: HTMLDetailsElement | null): void {
-    this.playerSurfaceRef?.nativeElement.querySelectorAll<HTMLDetailsElement>('details.track-picker[open],details.version-picker[open],details.volume-picker[open]').forEach(details => {
+    this.playerSurfaceRef?.nativeElement.querySelectorAll<HTMLDetailsElement>('details.track-picker[open],details.version-picker[open]').forEach(details => {
       if (details !== keep) details.open = false;
     });
   }
@@ -1887,8 +1888,8 @@ export class PlayerComponent implements OnInit, OnDestroy {
     if (this.playbackState.kind() === 'live' || this.failed()) return;
     const target = event.target;
     if (!(target instanceof Element)) return;
-    const openPicker = !!this.playerSurfaceRef?.nativeElement.querySelector('details.track-picker[open],details.version-picker[open],details.volume-picker[open]');
-    if (openPicker && !target.closest('details.track-picker,details.version-picker,details.volume-picker')) {
+    const openPicker = !!this.playerSurfaceRef?.nativeElement.querySelector('details.track-picker[open],details.version-picker[open]');
+    if (openPicker && !target.closest('details.track-picker,details.version-picker')) {
       this.closeControlPickers();
       this.revealControls();
       return;
@@ -2056,13 +2057,13 @@ export class PlayerComponent implements OnInit, OnDestroy {
     const video = this.videoRef?.nativeElement;
     if (!video) return;
     if (video.muted || video.volume <= 0) {
-      if (video.volume <= 0) video.volume = 0.5;
+      if (video.volume <= 0) video.volume = this.lastAudibleVolume() > 0 ? this.lastAudibleVolume() : 0.5;
       video.muted = false;
     } else {
       video.muted = true;
     }
-    this.volume.set(video.volume);
-    this.muted.set(video.muted);
+    this.syncVolumeSignals(video);
+    this.revealControls();
   }
 
   setVolume(event: Event): void {
@@ -2071,13 +2072,30 @@ export class PlayerComponent implements OnInit, OnDestroy {
     if (!video || !Number.isFinite(value)) return;
     video.volume = Math.max(0, Math.min(1, value));
     if (video.volume > 0) video.muted = false;
-    this.volume.set(video.volume);
-    this.muted.set(video.muted);
+    this.syncVolumeSignals(video);
+    this.revealControls();
+  }
+
+  stepVolume(delta: number): void {
+    const video = this.videoRef?.nativeElement;
+    if (!video || !Number.isFinite(delta)) return;
+    const base = video.muted || video.volume <= 0 ? 0 : video.volume;
+    const next = Math.max(0, Math.min(1, Math.round((base + delta) * 100) / 100));
+    video.volume = next;
+    if (next > 0) video.muted = false;
+    this.syncVolumeSignals(video);
+    this.revealControls();
   }
 
   syncVolume(): void {
     const video = this.videoRef?.nativeElement;
-    if (video) { this.volume.set(video.volume); this.muted.set(video.muted); }
+    if (video) this.syncVolumeSignals(video);
+  }
+
+  private syncVolumeSignals(video: HTMLVideoElement): void {
+    this.volume.set(video.volume);
+    this.muted.set(video.muted);
+    if (!video.muted && video.volume > 0) this.lastAudibleVolume.set(video.volume);
   }
 
   async toggleFullscreen(): Promise<void> {
@@ -2356,6 +2374,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
     }
     const context = {
       playbackId: playback.id,
+      contentKey: playback.contentKey,
       routeGeneration: this.routeGeneration,
       routeUrl: this.router.url,
       sourceId: this.playbackState.sourceId(),
@@ -2363,13 +2382,13 @@ export class PlayerComponent implements OnInit, OnDestroy {
       episodeId: kind === 'episode' ? this.playbackState.itemId() : '',
     };
     if (kind === 'episode' && context.sourceId && context.seriesId && context.episodeId) {
-      this.nextEpisodeContext = context as { playbackId: string; routeGeneration: number; routeUrl: string; sourceId: string; seriesId: string; episodeId: string };
+      this.nextEpisodeContext = context as NextEpisodeContext;
       this.nextEpisodeStatus.set('loading');
     }
     void this.finishNaturally(playback, kind, context);
   }
 
-  private async finishNaturally(playback: Playback, kind: PlaybackKind, context: { playbackId: string; routeGeneration: number; routeUrl: string; sourceId: string | null; seriesId: string | undefined; episodeId: string }): Promise<void> {
+  private async finishNaturally(playback: Playback, kind: PlaybackKind, context: { playbackId: string; contentKey: string; routeGeneration: number; routeUrl: string; sourceId: string | null; seriesId: string | undefined; episodeId: string }): Promise<void> {
     if (kind !== 'movie' && kind !== 'episode') return;
     // Persist the terminal position and Trakt stop before the viewed decision so
     // the durable action is ordered after this playback's final scrobble.
@@ -2394,7 +2413,15 @@ export class PlayerComponent implements OnInit, OnDestroy {
         if (this.isCurrentNextEpisodeContext(context)) { this.nextEpisodeStatus.set('save_failed'); this.focusNextOfferIfNeeded(); }
         return;
       }
-      if (this.isCurrentNextEpisodeContext(context) && this.nextEpisodeContext) await this.resolveNextEpisode(this.nextEpisodeContext);
+      if (context.sourceId && context.seriesId && context.episodeId) {
+        const nextContext: NextEpisodeContext = {
+          playbackId: context.playbackId, contentKey: context.contentKey,
+          routeGeneration: context.routeGeneration, routeUrl: context.routeUrl,
+          sourceId: context.sourceId, seriesId: context.seriesId, episodeId: context.episodeId,
+        };
+        if (this.isCurrentNextEpisodeContext(nextContext) && this.nextEpisodeContext) await this.resolveNextEpisode(this.nextEpisodeContext);
+        else this.persistNextUpForEpisode(nextContext);
+      }
       return;
     }
     if (this.isCurrentNaturalEnd(playback.id, context.routeGeneration, context.routeUrl)) await this.exit();
@@ -2408,13 +2435,14 @@ export class PlayerComponent implements OnInit, OnDestroy {
     return this.isCurrentNaturalEnd(context.playbackId, context.routeGeneration, context.routeUrl);
   }
 
-  private async resolveNextEpisode(context: { playbackId: string; routeGeneration: number; routeUrl: string; sourceId: string; seriesId: string; episodeId: string }): Promise<void> {
+  private async resolveNextEpisode(context: NextEpisodeContext): Promise<void> {
     this.nextEpisodeBusy.set(true);
     this.nextEpisode.set(null);
     this.nextEpisodeStatus.set('loading');
     this.resetNextEpisodeMetadata();
     try {
       const result = await firstValueFrom(this.api.seriesContinuation(context.sourceId, context.seriesId, context.episodeId));
+      this.persistNextUpFromContinuation(context.contentKey, result);
       if (!this.isCurrentNextEpisodeContext(context)) return;
       if (result.status === 'ready' && result.episode) {
         this.nextEpisode.set(result.episode);
@@ -2547,6 +2575,8 @@ export class PlayerComponent implements OnInit, OnDestroy {
       this.naturalEndState.set(false);
       this.naturalEndPlaybackId = '';
       this.naturalEndSavedPlaybackId = '';
+      this.completionPlaybackId = '';
+      this.completionPromise = undefined;
       this.finalProgressConfirmed = false;
       this.nextEpisode.set(null);
       this.nextEpisodeStatus.set('dismissed');
@@ -2836,20 +2866,29 @@ export class PlayerComponent implements OnInit, OnDestroy {
         ? firstValueFrom(this.api.cancelTranscode(playback.id)).catch(() => undefined)
         : Promise.resolve(undefined);
       const finalWrites: Promise<unknown>[] = [];
-      if (playback && this.playbackState.kind() !== 'live') {
+      const closingKind = this.playbackState.kind();
+      if (playback && closingKind !== 'live') {
         // Capture the terminal position before detaching the video element so
         // a retry after a failed close can still persist the same values.
         if (!this.finalSnapshot) {
           const snapshot = this.playbackProgressPosition();
           if (snapshot) this.finalSnapshot = snapshot;
         }
-        finalWrites.push(this.saveProgress(true));
+        const progressWrite = this.saveProgress(true);
+        finalWrites.push(progressWrite);
+        let stopWrite: Promise<unknown> = Promise.resolve();
         if (this.traktScrobbleState === 'playing' || this.traktScrobbleState === 'paused') {
           const previousState = this.traktScrobbleState;
           this.traktScrobbleState = 'stopped';
-          finalWrites.push(this.reportTraktEvent('stop').then(ok => {
+          stopWrite = this.reportTraktEvent('stop').then(ok => {
             if (!ok) this.traktScrobbleState = previousState;
-          }));
+          });
+          finalWrites.push(stopWrite);
+        }
+        const completionContext = this.completionContextFor(playback, closingKind);
+        const snapshot = this.finalSnapshot;
+        if (completionContext && snapshot && this.canCompleteOnExit(playback.id, closingKind, snapshot)) {
+          finalWrites.push(Promise.allSettled([progressWrite, stopWrite]).then(() => this.completePlaybackOnExit(completionContext)));
         }
       }
       // Stop local playback before waiting on any provider or API request.
@@ -2881,6 +2920,64 @@ export class PlayerComponent implements OnInit, OnDestroy {
     })();
     this.closeOperation = task;
     try { return await task; } finally { if (this.closeOperation === task) this.closeOperation = undefined; }
+  }
+
+  private completionContextFor(playback: Playback, kind: PlaybackKind): PlaybackCompletionContext | null {
+    if (kind !== 'movie' && kind !== 'episode') return null;
+    return {
+      playbackId: playback.id,
+      contentKey: playback.contentKey,
+      kind,
+      sourceId: this.playbackState.sourceId() || null,
+      seriesId: kind === 'episode' ? this.playbackState.seriesId() : undefined,
+      episodeId: kind === 'episode' ? this.playbackState.itemId() : '',
+    };
+  }
+
+  private canCompleteOnExit(playbackId: string, kind: PlaybackKind, snapshot: { position: number; duration: number }): boolean {
+    if (kind === 'live' || this.failed()) return false;
+    if (this.naturalEndPlaybackId === playbackId || this.naturalEndSavedPlaybackId === playbackId || this.completionPlaybackId === playbackId) return false;
+    if (progressCompleted(snapshot.position, snapshot.duration)) return true;
+    if (kind === 'episode') {
+      const outro = this.outroSegment();
+      if (outro && snapshot.duration > 0 && outro.startSeconds >= snapshot.duration * 0.5 && snapshot.position >= outro.startSeconds) return true;
+    }
+    return false;
+  }
+
+  private completePlaybackOnExit(context: PlaybackCompletionContext): Promise<void> {
+    if (this.completionPlaybackId === context.playbackId && this.completionPromise) return this.completionPromise;
+    this.completionPlaybackId = context.playbackId;
+    const task = (async () => {
+      try {
+        const continuationPromise = context.kind === 'episode' && context.sourceId && context.seriesId && context.episodeId
+          ? firstValueFrom(this.api.seriesContinuation(context.sourceId, context.seriesId, context.episodeId)).catch(() => null)
+          : Promise.resolve(null);
+        const [, continuation] = await Promise.all([
+          firstValueFrom(this.api.setLibraryItemState(context.contentKey, 'watched')),
+          continuationPromise,
+        ]);
+        if (continuation?.status === 'ready' && continuation.episode?.contentKey) {
+          await firstValueFrom(this.api.saveNextUp(context.contentKey, continuation.episode)).catch(() => undefined);
+        }
+      } catch {
+        // Leaving the player is independent of network failures. The final
+        // progress snapshot remains saved if the completion request fails.
+      }
+    })();
+    this.completionPromise = task;
+    return task;
+  }
+
+  private persistNextUpFromContinuation(previousContentKey: string, result: SeriesContinuation | null | undefined): void {
+    if (!previousContentKey || result?.status !== 'ready' || !result.episode?.contentKey) return;
+    void firstValueFrom(this.api.saveNextUp(previousContentKey, result.episode)).catch(() => undefined);
+  }
+
+  private persistNextUpForEpisode(context: NextEpisodeContext): void {
+    void firstValueFrom(this.api.seriesContinuation(context.sourceId, context.seriesId, context.episodeId))
+      .then(result => this.persistNextUpFromContinuation(context.contentKey, result))
+      .catch(() => undefined);
   }
 
   private async cleanupPlayback(playback: Playback, cancelTranscode = false): Promise<boolean> {
@@ -3803,6 +3900,24 @@ export class PlayerComponent implements OnInit, OnDestroy {
     this.syncFullscreenOrientation(false);
     this.timers.clearAll();
     this.clearSubtitleCues();
-    if (!this.closing) { this.saveProgress(true); this.releaseMedia(); }
+    if (!this.closing) {
+      const playback = this.playback();
+      const kind = this.playbackState.kind();
+      if (playback && (kind === 'movie' || kind === 'episode')) {
+        if (!this.finalSnapshot) {
+          const snapshot = this.playbackProgressPosition();
+          if (snapshot) this.finalSnapshot = snapshot;
+        }
+        const progressWrite = this.saveProgress(true);
+        const context = this.completionContextFor(playback, kind);
+        const snapshot = this.finalSnapshot;
+        if (context && snapshot && this.canCompleteOnExit(playback.id, kind, snapshot)) {
+          void progressWrite.then(() => this.completePlaybackOnExit(context));
+        }
+      } else {
+        void this.saveProgress(true);
+      }
+      this.releaseMedia();
+    }
   }
 }

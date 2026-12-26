@@ -1,17 +1,25 @@
-<details class="volume-picker" [class.is-muted]="host.volumeOff()" (toggle)="host.onVolumeMenuToggle($event)">
-  <summary [attr.aria-label]="host.volumeControlLabel()" [title]="host.volumeControlLabel()">
+<div class="volume-inline" [class.is-muted]="host.volumeOff()" (wheel)="onWheel($event)">
+  <button
+    type="button"
+    class="volume-button"
+    [attr.aria-label]="host.volumeLabel()"
+    [attr.aria-pressed]="host.volumeOff()"
+    [title]="host.volumeLabel()"
+    (click)="onMuteClick()">
     <svg class="volume-icon" aria-hidden="true"><use [attr.href]="host.volumeIconHref()"/></svg>
-    <span class="volume-summary-value" aria-hidden="true">{{ host.volumePercentLabel() }}</span>
-  </summary>
-  <div class="volume-options" role="group" aria-label="Ajustar volumen" (click)="$event.stopPropagation()">
-    <div class="volume-options-head">
-      <strong class="volume-options-title">Volumen</strong>
-      <span class="volume-options-value" aria-hidden="true">{{ host.volumePercentLabel() }}</span>
-    </div>
-    <input class="volume-slider" type="range" min="0" max="1" step="0.05" [value]="host.volume()" aria-label="Volumen" [attr.aria-valuetext]="host.volumePercentLabel()" [style.--volume-fill]="host.volumePercent() + '%'" (input)="host.setVolume($event)">
-    <button type="button" class="volume-mute-action" [attr.aria-pressed]="host.volumeOff()" (click)="host.toggleMute()">
-      <svg class="volume-action-icon" aria-hidden="true"><use [attr.href]="host.volumeOff() ? '/icons.svg#volume-off' : '/icons.svg#volume'"/></svg>
-      <span>{{ host.volumeOff() ? 'Activar sonido' : 'Silenciar' }}</span>
-    </button>
+  </button>
+  <div class="volume-rail">
+    <input
+      class="volume-slider"
+      type="range"
+      min="0"
+      max="1"
+      step="0.01"
+      [value]="host.volumeSliderValue()"
+      aria-label="Volumen"
+      [attr.aria-valuetext]="host.volumeSliderValueText()"
+      [style.--volume-fill]="host.volumeSliderPercent() + '%'"
+      (input)="onSliderInput($event)">
   </div>
-</details>
+  <span class="volume-inline-value" [class.is-visible]="percentVisible()" aria-hidden="true">{{ host.volumeSliderPercent() }}%</span>
+</div>

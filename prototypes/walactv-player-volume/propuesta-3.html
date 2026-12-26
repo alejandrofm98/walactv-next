@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WalacTV · Reproductor · Volumen · Propuesta 3 · Gesto vertical</title>
+  <meta name="description" content="Mockup interactivo del control de volumen del reproductor de WalacTV: propuesta Gesto vertical: el porcentaje aparece en el propio botón mientras se desliza el altavoz o el borde derecho del vídeo, sin popups.">
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+  <link rel="stylesheet" href="assets/fonts.css">
+  <link rel="stylesheet" href="assets/base.css">
+  <link rel="stylesheet" href="assets/player.css">
+  <link rel="stylesheet" href="assets/p3.css">
+</head>
+<body class="proto-page" data-proposal="3">
+  <header class="proto-shell">
+    <div class="proto-bar">
+      <div class="proto-brand"><img src="assets/logo.png" alt=""><span>Reproductor · volumen</span></div>
+      <span class="proto-tag">Propuesta 3 · Gesto vertical</span>
+      <nav class="proto-links" aria-label="Propuestas">
+        <a href="index.html">Inicio</a>
+        <a href="propuesta-1.html">1 · Riel en barra</a>
+        <a href="propuesta-2.html">2 · Riel al mover</a>
+        <a href="propuesta-3.html" aria-current="page">3 · Gesto vertical</a>
+      </nav>
+    </div>
+    <div class="proto-controls" aria-label="Controles del mockup">
+      <div class="pc-group">
+        <span class="pc-label">Contenido</span>
+        <div class="seg" role="group" aria-label="Contenido">
+          <button type="button" data-content="vod" aria-pressed="true">Película / serie</button>
+          <button type="button" data-content="live" aria-pressed="false">Directo</button>
+        </div>
+      </div>
+      <div class="pc-group">
+        <span class="pc-label">Vista</span>
+        <div class="seg" role="group" aria-label="Tamaño del lienzo">
+          <button type="button" data-view="desktop" aria-pressed="true">Escritorio</button>
+          <button type="button" data-view="tablet" aria-pressed="false">Tablet</button>
+          <button type="button" data-view="mobile" aria-pressed="false">Móvil 390</button>
+          <button type="button" data-view="small" aria-pressed="false">320</button>
+        </div>
+      </div>
+      <div class="pc-group">
+        <span class="pc-label">Volumen</span>
+        <div class="seg" role="group" aria-label="Nivel de volumen">
+          <button type="button" data-vol="0" aria-pressed="false">Silencio</button>
+          <button type="button" data-vol="0.3" aria-pressed="false">30%</button>
+          <button type="button" data-vol="0.7" aria-pressed="true">70%</button>
+          <button type="button" data-vol="1" aria-pressed="false">100%</button>
+        </div>
+      </div>
+      <div class="seg" role="group" aria-label="Demostración del gesto">
+        <button type="button" data-demo="swipe">Simular gesto</button>
+      </div>
+      <span class="pc-readout" id="demoState" role="status" aria-live="polite">Volumen 70%</span>
+      <span class="proto-hint">Desliza en vertical el altavoz o el borde derecho · clic silencia</span>
+    </div>
+  </header>
+
+  <main class="proto-stage">
+    <div class="proto-frame" id="protoFrame" data-view="desktop">
+      <div id="playerMount"></div>
+    </div>
+  </main>
+
+  <script src="assets/art.js"></script>
+  <script src="assets/p3.js"></script>
+  <script src="assets/vol-common.js"></script>
+</body>
+</html>

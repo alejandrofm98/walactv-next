@@ -1,6 +1,7 @@
 import { Component, HostListener, Input, computed, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import type { Favorite, ListKind, Progress, SeriesFollow, UserList, UserListItem } from '../../models';
+import { WATCHED_PROGRESS_PERCENT } from '../../core/progress';
 import type { LibraryComponent } from './library.component';
 
 type LibraryTab = 'favorites' | 'history' | 'lists';
@@ -97,7 +98,7 @@ export class LibraryFavoritesComponent {
     const filter = this.histFilter();
     const query = this.normalize(this.histQuery());
     return this.host.progress()
-      .filter(entry => !entry.hidden)
+      .filter(entry => !entry.hidden && !entry.nextUp)
       .filter(entry => {
         const watched = this.historyWatched(entry);
         if (filter === 'movie' && entry.kind !== 'movie') return false;
@@ -109,7 +110,7 @@ export class LibraryFavoritesComponent {
       .map((entry): HistoryEntry => ({ progress: entry, status: this.historyWatched(entry) ? 'watched' : 'inprogress', percent: this.host.progressPercent(entry) }))
       .sort((a, b) => String(b.progress.updatedAt || '').localeCompare(String(a.progress.updatedAt || '')));
   });
-  readonly historyVisibleCount = computed(() => this.host.progress().filter(entry => !entry.hidden).length);
+  readonly historyVisibleCount = computed(() => this.host.progress().filter(entry => !entry.hidden && !entry.nextUp).length);
 
   readonly activeList = computed<UserList | null>(() => this.host.lists().find(list => list.id === this.activeListId()) || null);
   readonly addTitlesList = computed<UserList | null>(() => this.host.lists().find(list => list.id === this.addTitlesListId()) || null);
@@ -139,7 +140,7 @@ export class LibraryFavoritesComponent {
   }
   private favoriteWatched(favorite: Favorite): boolean {
     const entry = this.progressFor(favorite.contentKey);
-    return !!entry && (entry.watched === true || this.host.progressPercent(entry) >= 95);
+    return !!entry && (entry.watched === true || this.host.progressPercent(entry) >= WATCHED_PROGRESS_PERCENT);
   }
   private favoritePercent(favorite: Favorite): number {
     const entry = this.progressFor(favorite.contentKey);
@@ -167,7 +168,7 @@ export class LibraryFavoritesComponent {
   setHistQuery(event: Event): void { this.histQuery.set((event.target as HTMLInputElement).value); }
   clearFavFilters(): void { this.favFilter.set('all'); this.favQuery.set(''); }
 
-  historyWatched(entry: Progress): boolean { return entry.watched === true || this.host.progressPercent(entry) >= 95; }
+  historyWatched(entry: Progress): boolean { return entry.watched === true || this.host.progressPercent(entry) >= WATCHED_PROGRESS_PERCENT; }
   historyTypeLabel(entry: Progress): string { return entry.kind === 'episode' ? 'Serie' : entry.kind === 'movie' ? 'Película' : 'Directo'; }
   historyTitle(entry: Progress): string { return entry.catalogTitle || entry.title || 'Contenido'; }
   historyDate(entry: Progress): string {

@@ -130,6 +130,10 @@ func (a *API) putLibraryItemState(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if _, err := tx.Exec(ctx, `DELETE FROM series_next_up WHERE user_id=$1 AND (content_key=$2 OR previous_content_key=$2)`, sess.User.ID, contentKey); err != nil {
+		writeError(w, http.StatusServiceUnavailable, "INTEGRATION_STORE_UNAVAILABLE", "No se pudo actualizar el siguiente episodio.")
+		return
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM trakt_scrobble_outbox WHERE user_id=$1 AND content_key=$2 AND playback_started_at<=$3`, sess.User.ID, contentKey, actionAt); err != nil {
 		writeError(w, http.StatusServiceUnavailable, "INTEGRATION_STORE_UNAVAILABLE", "No se pudo ordenar la sincronización de Trakt.")
 		return

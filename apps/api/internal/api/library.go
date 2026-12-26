@@ -763,6 +763,12 @@ func (a *API) putProgress(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "INTEGRATION_STORE_UNAVAILABLE", "No se pudo actualizar el estado de la biblioteca.")
 		return
 	}
+	if input.Kind == "episode" {
+		if _, err := tx.Exec(ctx, `DELETE FROM series_next_up WHERE user_id=$1 AND content_key=$2`, s.User.ID, input.ContentKey); err != nil {
+			writeError(w, http.StatusServiceUnavailable, "INTEGRATION_STORE_UNAVAILABLE", "No se pudo actualizar el siguiente episodio.")
+			return
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		writeError(w, 500, "INTERNAL", "No se pudo guardar el progreso.")
 		return

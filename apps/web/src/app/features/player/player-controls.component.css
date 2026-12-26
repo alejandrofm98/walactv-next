@@ -260,3 +260,13 @@
   line-height: 1;
 }
 .vod-control-bar > .speed-action:hover { border-color: var(--color-accent); background: color-mix(in oklab, var(--color-accent) 16%, oklch(6% 0.006 264 / 0.55)); color: var(--color-text); }
+
+/* El volumen inline ocupa la fila: se retiran controles secundarios en pantallas estrechas */
+@media (max-width: 560px) {
+  .vod-control-bar .speed-action,
+  .vod-control-bar .version-picker,
+  .vod-control-bar .pip-action { display: none; }
+}
+@media (max-width: 380px) {
+  .vod-control-bar .track-picker { display: none; }
+}

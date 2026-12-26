@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WalacTV · Reproductor · Control de volumen · 3 propuestas</title>
+  <meta name="description" content="Tres mockups HTML interactivos para rediseñar el control de volumen del reproductor de WalacTV con la mecánica de Nuvio, sin popups: riel en barra, riel al mover y gesto vertical con el porcentaje solo al ajustar.">
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+  <link rel="stylesheet" href="assets/fonts.css">
+  <link rel="stylesheet" href="assets/base.css">
+  <style>
+    .hub-page { width: min(100%, 1320px); margin: 0 auto; padding: 54px 34px 80px; }
+    .hub-intro { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(280px, 0.85fr); gap: 40px; align-items: end; margin-bottom: 42px; }
+    .hub-kicker { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 16px; color: var(--accent-strong); font-family: var(--font-mono); font-size: 0.6875rem; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; }
+    .hub-kicker i { width: 7px; height: 7px; border-radius: 50%; background: var(--live); }
+    .hub-intro h1 { font-family: var(--font-display); font-size: clamp(2.9rem, 5.1vw, 4.7rem); font-weight: 400; line-height: 0.92; letter-spacing: -0.018em; }
+    .hub-lede { max-width: 48ch; color: var(--text-soft); font-size: 0.9375rem; line-height: 1.68; }
+    .hub-lede strong { color: var(--text); font-weight: 650; }
+    .hub-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+    .hub-meta span { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 0 11px; border: 1px solid var(--line); border-radius: var(--radius-pill); background: rgba(24, 24, 30, 0.6); color: var(--text-muted); font-size: 0.6875rem; }
+    .hub-meta span::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+
+    .hub-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+    .hub-card { position: relative; display: flex; flex-direction: column; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.085); border-radius: 24px; background: linear-gradient(160deg, rgba(28, 28, 35, 0.9), rgba(18, 18, 24, 0.96)); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.32); text-decoration: none; transition: border-color 0.18s var(--ease-out), transform 0.18s var(--ease-out); }
+    .hub-card:hover { border-color: rgba(255, 111, 125, 0.48); transform: translateY(-3px); }
+    .hub-badge { position: absolute; top: 14px; right: 14px; z-index: 5; padding: 4px 9px; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: var(--radius-pill); background: rgba(10, 10, 14, 0.66); color: var(--text-soft); font-size: 0.5625rem; font-weight: 650; letter-spacing: 0.02em; backdrop-filter: blur(8px); }
+    .hub-card:hover .hub-badge { border-color: rgba(255, 111, 125, 0.45); color: var(--accent-strong); }
+
+    /* ---------- Vistas previas en miniatura ---------- */
+    .hub-preview { position: relative; height: 232px; padding: 16px; overflow: hidden; border-bottom: 1px solid rgba(255, 255, 255, 0.07); background: radial-gradient(260px 130px at 85% 0%, rgba(255, 111, 125, 0.12), transparent 65%), rgba(14, 14, 19, 0.68); }
+    .pv-screen { position: absolute; inset: 16px 16px 0; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.13); border-bottom: 0; border-radius: 12px 12px 0 0; background: #050808; box-shadow: 0 16px 38px rgba(0, 0, 0, 0.5); }
+    .pv-art { position: absolute; inset: 0; background: radial-gradient(120% 90% at 63% 46%, rgba(224, 242, 228, 0.32), transparent 36%), linear-gradient(135deg, #0a1a17 0%, #1e3b34 48%, #0a1513 100%); }
+    .pv-art::before { content: ''; position: absolute; left: 22%; right: 18%; top: 28%; bottom: 0; border-left: 1px solid rgba(190, 226, 214, 0.16); border-right: 1px solid rgba(190, 226, 214, 0.16); background: linear-gradient(180deg, transparent 55%, rgba(3, 8, 7, 0.6)); clip-path: polygon(34% 0, 66% 0, 100% 100%, 0 100%); }
+    .pv-shade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(4, 6, 6, 0.68), transparent 38%, transparent 52%, rgba(4, 6, 6, 0.82)); }
+    .pv-top { position: absolute; top: 9px; left: 10px; right: 10px; z-index: 2; display: flex; align-items: center; gap: 6px; }
+    .pv-dot { width: 12px; height: 12px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.26); background: rgba(8, 8, 10, 0.5); }
+    .pv-title { font-family: var(--font-display); font-size: 0.82rem; line-height: 1; color: #fff; }
+    .pv-ep { font-family: var(--font-mono); font-size: 0.42rem; color: rgba(246, 241, 233, 0.6); transform: translateY(1px); }
+    .pv-chip { margin-left: auto; padding: 2px 5px; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 99px; background: rgba(8, 8, 10, 0.5); color: rgba(255, 255, 255, 0.76); font-family: var(--font-mono); font-size: 0.4rem; }
+    .pv-dock { position: absolute; left: 0; right: 0; bottom: 0; z-index: 4; padding: 24px 10px 8px; background: linear-gradient(180deg, transparent, rgba(4, 5, 6, 0.86) 58%, rgba(4, 5, 6, 0.97)); }
+    .pv-timeline { position: relative; height: 3px; margin-bottom: 9px; border-radius: 99px; background: rgba(255, 255, 255, 0.22); }
+    .pv-timeline i { position: absolute; left: 0; top: 0; bottom: 0; width: 24%; border-radius: inherit; background: var(--accent); }
+    .pv-timeline i::after { content: ''; position: absolute; right: -2px; top: -2px; width: 7px; height: 7px; border-radius: 50%; background: #fff; border: 1.5px solid var(--accent); }
+    .pv-row { display: flex; align-items: center; gap: 5px; min-height: 19px; }
+    .pv-circle { display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; background: rgba(255, 255, 255, 0.09); color: rgba(255, 255, 255, 0.92); }
+    .pv-vol { display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; color: #fff; }
+    .pv-vol.is-active { background: var(--accent-soft); box-shadow: 0 0 0 1px rgba(255, 111, 125, 0.5); }
+    .pv-ic { width: 9px; height: 9px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+    .pv-play { fill: currentColor; stroke: none; }
+    .pv-spacer { flex: 1 1 auto; }
+    .pv-slider { position: relative; display: inline-block; flex: 0 0 auto; width: 42px; height: 3px; border-radius: 99px; background: rgba(255, 255, 255, 0.22); --fill: 70%; }
+    .pv-slider i { position: absolute; left: 0; top: 0; bottom: 0; width: var(--fill); border-radius: inherit; background: var(--accent); }
+    .pv-slider b { position: absolute; left: calc(var(--fill) - 3.5px); top: -2px; width: 7px; height: 7px; border-radius: 50%; background: #fff; border: 1.5px solid var(--accent); }
+    .pv-slider.is-long { width: 46px; }
+    .pv-slider.is-mid { width: 30px; }
+    .pv-readout { color: #fff; font-family: var(--font-mono); font-size: 0.45rem; font-weight: 500; line-height: 1; }
+    .pv-drawer { display: inline-flex; align-items: center; gap: 4px; height: 17px; padding: 0 5px 0 4px; border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 99px; background: rgba(255, 255, 255, 0.055); }
+    .pv-pct { display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; background: var(--accent-soft); color: #fff; font-family: var(--font-mono); font-size: 0.36rem; font-weight: 500; line-height: 1; box-shadow: 0 0 0 1px rgba(255, 111, 125, 0.5); }
+    .pv-cue { position: absolute; right: 14px; top: 50%; width: 2.5px; height: 26px; border-radius: 99px; background: rgba(255, 255, 255, 0.3); transform: translateY(-50%); }
+
+    .hub-card-body { display: flex; flex-direction: column; flex: 1; padding: 20px 20px 22px; }
+    .hub-num { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 9px; color: var(--text-muted); font-family: var(--font-mono); font-size: 0.625rem; letter-spacing: 0.04em; }
+    .hub-num i { width: 22px; height: 1px; background: var(--accent); }
+    .hub-card h2 { font-family: var(--font-display); font-size: 1.85rem; font-weight: 400; line-height: 1; letter-spacing: -0.012em; margin-bottom: 10px; }
+    .hub-card p { color: var(--text-soft); font-size: 0.8125rem; line-height: 1.58; margin-bottom: 16px; }
+    .hub-card p strong { color: var(--text); font-weight: 650; }
+    .hub-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 22px; }
+    .hub-tags span { padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--text-muted); font-size: 0.625rem; font-weight: 550; }
+    .hub-open { display: inline-flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 44px; margin-top: auto; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: var(--radius-pill); color: var(--text-soft); font-size: 0.8125rem; font-weight: 600; }
+    .hub-card:hover .hub-open { border-color: var(--accent); background: rgba(255, 111, 125, 0.12); color: var(--text); }
+
+    /* ---------- Comparativa ---------- */
+    .hub-section { margin-top: 52px; padding-top: 34px; border-top: 1px solid rgba(255, 255, 255, 0.085); }
+    .hub-section-head { display: grid; grid-template-columns: minmax(200px, 0.72fr) minmax(0, 1.28fr); gap: 38px; align-items: start; margin-bottom: 24px; }
+    .hub-section h2 { font-family: var(--font-display); font-size: clamp(1.9rem, 3.4vw, 2.7rem); font-weight: 400; line-height: 0.98; letter-spacing: -0.012em; margin-bottom: 10px; }
+    .hub-section-copy { color: var(--text-muted); font-size: 0.8125rem; line-height: 1.6; max-width: 56ch; }
+    .cmp-wrap { overflow-x: auto; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 18px; background: rgba(18, 18, 24, 0.52); }
+    .cmp { display: grid; min-width: 760px; grid-template-columns: 160px repeat(3, minmax(0, 1fr)); }
+    .cmp > div { padding: 12px 16px; border-bottom: 1px solid rgba(255, 255, 255, 0.07); font-size: 0.78125rem; line-height: 1.52; color: var(--text-soft); }
+    .cmp > div:nth-last-child(-n + 4) { border-bottom: 0; }
+    .cmp .cmp-head { padding-top: 14px; padding-bottom: 14px; color: var(--text); font-weight: 650; background: rgba(255, 255, 255, 0.025); }
+    .cmp .cmp-head span { display: block; color: var(--accent-strong); font-family: var(--font-mono); font-size: 0.625rem; font-weight: 500; letter-spacing: 0.03em; margin-bottom: 4px; }
+    .cmp .cmp-label { color: var(--text-muted); font-family: var(--font-mono); font-size: 0.625rem; letter-spacing: 0.03em; text-transform: uppercase; background: rgba(255, 255, 255, 0.015); }
+    .cmp code, .hub-common code, .hub-foot code { padding: 2px 6px; border: 1px solid var(--line); border-radius: 5px; background: rgba(255, 255, 255, 0.03); font-family: var(--font-mono); font-size: 0.6875rem; color: var(--text-soft); }
+    .hub-common { display: flex; gap: 10px; align-items: flex-start; margin-top: 14px; color: var(--text-muted); font-size: 0.75rem; line-height: 1.55; }
+    .hub-common::before { content: ''; flex: 0 0 auto; width: 6px; height: 6px; margin-top: 6px; border-radius: 50%; background: var(--live); }
+
+    /* ---------- Referencia Nuvio ---------- */
+    .ref-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; }
+    .ref-item { position: relative; padding-top: 16px; border-top: 1px solid rgba(255, 255, 255, 0.11); }
+    .ref-item::before { content: ''; position: absolute; top: -1px; left: 0; width: 28px; height: 1px; background: var(--accent); }
+    .ref-tag { display: block; margin-bottom: 8px; color: var(--text-muted); font-family: var(--font-mono); font-size: 0.625rem; letter-spacing: 0.03em; }
+    .ref-item h3 { font-family: var(--font-sans); font-size: 0.8125rem; font-weight: 650; margin-bottom: 6px; color: var(--text); }
+    .ref-item p { color: var(--text-muted); font-size: 0.75rem; line-height: 1.6; }
+    .ref-item code { font-family: var(--font-mono); font-size: 0.6875rem; color: var(--text-soft); }
+    .ref-note { margin-top: 24px; padding: 14px 16px; border: 1px solid rgba(255, 255, 255, 0.09); border-radius: 14px; background: rgba(255, 255, 255, 0.025); color: var(--text-muted); font-size: 0.75rem; line-height: 1.6; }
+    .ref-note strong { color: var(--text-soft); font-weight: 650; }
+    .ref-note a { color: var(--text-soft); text-decoration: none; border-bottom: 1px solid rgba(255, 111, 125, 0.45); }
+    .ref-note a:hover { color: var(--accent-strong); }
+
+    .hub-foot { display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap; margin-top: 34px; padding-top: 20px; border-top: 1px solid rgba(255, 255, 255, 0.075); color: var(--text-muted); font-size: 0.75rem; line-height: 1.55; }
+    .hub-foot a { color: var(--text-soft); text-decoration: none; border-bottom: 1px solid rgba(255, 111, 125, 0.45); padding-bottom: 1px; }
+    .hub-foot a:hover { color: var(--accent-strong); }
+
+    @media (max-width: 1080px) {
+      .hub-intro { grid-template-columns: 1fr; gap: 20px; }
+      .hub-grid { grid-template-columns: 1fr; max-width: 640px; }
+      .hub-section-head { grid-template-columns: 1fr; gap: 12px; }
+      .ref-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 560px) {
+      .hub-page { padding: 34px 16px 56px; }
+      .hub-intro h1 { font-size: 2.9rem; }
+      .hub-grid { max-width: none; }
+      .hub-preview { height: 220px; }
+      .ref-grid { grid-template-columns: 1fr; gap: 16px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .hub-card { transition: none; }
+    }
+  </style>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7z"/></symbol>
+    <symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6l-5 4H4Z"/><path d="M16 9a5 5 0 0 1 0 6m2-9a9 9 0 0 1 0 12"/></symbol>
+    <symbol id="i-fullscreen" viewBox="0 0 24 24"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/></symbol>
+    <symbol id="i-subtitles" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M6.5 10h5m-5 4h3m4-4h3m-3 4h5"/></symbol>
+  </svg>
+
+  <header class="proto-shell">
+    <div class="proto-bar">
+      <div class="proto-brand"><img src="assets/logo.png" alt=""><span>Mockups · Reproductor</span></div>
+      <span class="proto-tag">3 propuestas de volumen · HTML interactivo</span>
+      <nav class="proto-links" aria-label="Propuestas">
+        <a href="index.html" aria-current="page">Inicio</a>
+        <a href="propuesta-1.html">1 · Riel en barra</a>
+        <a href="propuesta-2.html">2 · Riel al mover</a>
+        <a href="propuesta-3.html">3 · Gesto vertical</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="hub-page">
+    <section class="hub-intro">
+      <div>
+        <span class="hub-kicker"><i></i>Reproductor VOD y directo</span>
+        <h1>El volumen no necesita un panel.</h1>
+      </div>
+      <div>
+        <p class="hub-lede">Hoy el botón de volumen es una píldora con icono y «100%» que abre una tarjeta con título, porcentaje, deslizador y un botón «Silenciar». Estas tres propuestas aplican la mecánica de Nuvio <strong>sin popups ni píldoras flotantes</strong>: el altavoz silencia y recupera el nivel anterior, el ajuste se queda en la barra y <strong>el porcentaje solo aparece mientras mueves el volumen</strong>, en el propio control.</p>
+        <div class="hub-meta">
+          <span>VOD + directo</span>
+          <span>Sin popups</span>
+          <span>Escritorio · tablet · móvil 390 · 320</span>
+          <span>Dirección Coral editorial</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="hub-grid" aria-label="Propuestas de volumen">
+      <a class="hub-card" href="propuesta-1.html">
+        <span class="hub-badge">Nuvio Desktop</span>
+        <div class="hub-preview" aria-hidden="true">
+          <div class="pv-screen">
+            <div class="pv-art"></div>
+            <div class="pv-shade"></div>
+            <div class="pv-top"><span class="pv-dot"></span><span class="pv-title">Separación</span><span class="pv-ep">T02 E02</span><span class="pv-chip">1080p</span></div>
+            <div class="pv-dock">
+              <div class="pv-timeline"><i></i></div>
+              <div class="pv-row">
+                <span class="pv-circle"><svg class="pv-ic pv-play"><use href="#i-play"/></svg></span>
+                <span class="pv-circle"><svg class="pv-ic"><use href="#i-subtitles"/></svg></span>
+                <span class="pv-vol"><svg class="pv-ic"><use href="#i-volume"/></svg></span>
+                <span class="pv-slider is-long"><i></i><b></b></span>
+                <span class="pv-readout">70%</span>
+                <span class="pv-spacer"></span>
+                <span class="pv-circle"><svg class="pv-ic"><use href="#i-fullscreen"/></svg></span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="hub-card-body">
+          <span class="hub-num"><i></i>Propuesta 1</span>
+          <h2>Riel en barra</h2>
+          <p>El altavoz y un <strong>deslizador horizontal</strong> viven en la barra, siempre a mano. Nada flota sobre el vídeo: al arrastrar, girar la rueda o usar ↑/↓, el <strong>porcentaje aparece en línea</strong> junto al riel y se apaga solo. El clic en el altavoz silencia y recupera el nivel anterior.</p>
+          <div class="hub-tags"><span>Deslizador fijo</span><span>Porcentaje en línea</span><span>Sin popups</span><span>Móvil: 46–76 px</span></div>
+          <span class="hub-open">Abrir propuesta 1 <span aria-hidden="true">→</span></span>
+        </div>
+      </a>
+
+      <a class="hub-card" href="propuesta-2.html">
+        <span class="hub-badge">Inline · sin popup</span>
+        <div class="hub-preview" aria-hidden="true">
+          <div class="pv-screen">
+            <div class="pv-art"></div>
+            <div class="pv-shade"></div>
+            <div class="pv-top"><span class="pv-dot"></span><span class="pv-title">Separación</span><span class="pv-ep">T02 E02</span><span class="pv-chip">1080p</span></div>
+            <div class="pv-dock">
+              <div class="pv-timeline"><i></i></div>
+              <div class="pv-row">
+                <span class="pv-circle"><svg class="pv-ic pv-play"><use href="#i-play"/></svg></span>
+                <span class="pv-circle"><svg class="pv-ic"><use href="#i-subtitles"/></svg></span>
+                <span class="pv-vol is-active"><svg class="pv-ic"><use href="#i-volume"/></svg></span>
+                <span class="pv-drawer"><span class="pv-slider is-mid"><i></i><b></b></span><span class="pv-readout">70%</span></span>
+                <span class="pv-spacer"></span>
+                <span class="pv-circle"><svg class="pv-ic"><use href="#i-fullscreen"/></svg></span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="hub-card-body">
+          <span class="hub-num"><i></i>Propuesta 2</span>
+          <h2>Riel al mover</h2>
+          <p>En reposo la barra solo muestra el <strong>altavoz</strong>. Al arrastrar sobre el icono, usar la rueda o ↑/↓, un <strong>riel se despliega en la misma fila</strong> con el porcentaje mientras lo mueves y se recoge al soltar. Clic limpio en el altavoz: silencia y recupera; en táctil, arrastra en horizontal.</p>
+          <div class="hub-tags"><span>Barra limpia</span><span>Riel inline</span><span>Porcentaje al mover</span><span>Se recoge solo</span></div>
+          <span class="hub-open">Abrir propuesta 2 <span aria-hidden="true">→</span></span>
+        </div>
+      </a>
+
+      <a class="hub-card" href="propuesta-3.html">
+        <span class="hub-badge">Nuvio Mobile</span>
+        <div class="hub-preview" aria-hidden="true">
+          <div class="pv-screen">
+            <div class="pv-art"></div>
+            <div class="pv-shade"></div>
+            <div class="pv-top"><span class="pv-dot"></span><span class="pv-title">Separación</span><span class="pv-ep">T02 E02</span><span class="pv-chip">1080p</span></div>
+            <div class="pv-dock">
+              <div class="pv-timeline"><i></i></div>
+              <div class="pv-row">
+                <span class="pv-circle"><svg class="pv-ic pv-play"><use href="#i-play"/></svg></span>
+                <span class="pv-circle"><svg class="pv-ic"><use href="#i-subtitles"/></svg></span>
+                <span class="pv-pct">70%</span>
+                <span class="pv-spacer"></span>
+                <span class="pv-circle"><svg class="pv-ic"><use href="#i-fullscreen"/></svg></span>
+              </div>
+            </div>
+            <span class="pv-cue"></span>
+          </div>
+        </div>
+        <div class="hub-card-body">
+          <span class="hub-num"><i></i>Propuesta 3</span>
+          <h2>Gesto vertical</h2>
+          <p>Sin deslizador visible: arrastra en <strong>vertical sobre el altavoz</strong> o desliza el borde derecho del vídeo. Mientras ajustas, el propio <strong>botón muestra el porcentaje</strong> en lugar del icono y vuelve a él al soltar. Clic en el altavoz para silenciar y recuperar el nivel anterior.</p>
+          <div class="hub-tags"><span>Gesto vertical</span><span>Porcentaje en el botón</span><span>Sin overlays</span><span>Táctil primero</span></div>
+          <span class="hub-open">Abrir propuesta 3 <span aria-hidden="true">→</span></span>
+        </div>
+      </a>
+    </section>
+
+    <section class="hub-section" aria-labelledby="compareTitle">
+      <div class="hub-section-head">
+        <div>
+          <h2 id="compareTitle">Tres mecánicas, sin nada encima del vídeo.</h2>
+        </div>
+        <p class="hub-section-copy">Las tres eliminan el panel desplegable y cualquier capa flotante sobre el vídeo. Cambian dónde y cómo se ajusta: riel fijo en la barra, riel que se despliega dentro de la fila o gesto vertical con el porcentaje en el botón.</p>
+      </div>
+      <div class="cmp-wrap">
+        <div class="cmp" role="table" aria-label="Comparación de las tres propuestas">
+          <div class="cmp-head cmp-label" role="columnheader">Diferencia</div>
+          <div class="cmp-head" role="columnheader"><span>Propuesta 1</span>Riel en barra</div>
+          <div class="cmp-head" role="columnheader"><span>Propuesta 2</span>Riel al mover</div>
+          <div class="cmp-head" role="columnheader"><span>Propuesta 3</span>Gesto vertical</div>
+
+          <div class="cmp-label" role="rowheader">En la barra</div>
+          <div role="cell">Altavoz + riel horizontal fijo (104 px de escritorio; 46–76 px en móvil) y porcentaje en línea.</div>
+          <div role="cell">Solo altavoz; al mover se despliega un riel inline (78–130 px) en la misma fila.</div>
+          <div role="cell">Solo altavoz; el porcentaje sustituye al icono mientras se ajusta.</div>
+
+          <div class="cmp-label" role="rowheader">Ajustar con ratón</div>
+          <div role="cell">Arrastrar el riel, rueda o ↑/↓.</div>
+          <div role="cell">Arrastrar en horizontal sobre el altavoz, o usar el riel desplegado, la rueda o ↑/↓.</div>
+          <div role="cell">Arrastrar en vertical sobre el altavoz o el borde derecho del vídeo; rueda o ↑/↓.</div>
+
+          <div class="cmp-label" role="rowheader">Ajustar en táctil</div>
+          <div role="cell">Riel compacto siempre visible en la barra.</div>
+          <div role="cell">Arrastrar en horizontal sobre el altavoz; el riel se abre en la fila mientras mueves.</div>
+          <div role="cell">Deslizar en vertical el altavoz o el borde derecho del vídeo; sin riel visible.</div>
+
+          <div class="cmp-label" role="rowheader">Feedback</div>
+          <div role="cell">Porcentaje en línea junto al riel; aparece al mover y se apaga en ~1,1 s.</div>
+          <div role="cell">Riel inline + porcentaje que se recoge ~1,2 s después de soltar.</div>
+          <div role="cell">Porcentaje dentro del botón (≈1 s); vuelve el icono al soltar. Nada flota.</div>
+
+          <div class="cmp-label" role="rowheader">Móvil 390 / 320</div>
+          <div role="cell">Riel corto y porcentaje en la misma fila de controles.</div>
+          <div role="cell">El riel inline cabe entre el altavoz y el resto de controles sin tapar el vídeo.</div>
+          <div role="cell">Manilla discreta en el borde derecho; el porcentaje sale en el botón.</div>
+
+          <div class="cmp-label" role="rowheader">Cuándo encaja</div>
+          <div role="cell">Si quieres el volumen siempre visible y directo en escritorio.</div>
+          <div role="cell">Si prefieres la barra limpia y que el riel solo aparezca al mover.</div>
+          <div role="cell">Si el uso es táctil o te gustan los gestos.</div>
+        </div>
+      </div>
+      <p class="hub-common"><span>Común a las tres: clic en el altavoz silencia y recupera el nivel anterior; <code>↑</code>/<code>↓</code> ajustan ±5 %, <code>M</code> silencia y la rueda sobre el control ajusta ±5 %; <strong>ninguna capa flotante ni popup sobre el vídeo</strong>; foco visible y objetivos de 44 px. Cada mockup permite cambiar entre VOD y directo, vista y nivel.</span></p>
+    </section>
+
+    <section class="hub-section" aria-labelledby="refTitle">
+      <div class="hub-section-head">
+        <div>
+          <h2 id="refTitle">La mecánica de Nuvio que se toma como referencia.</h2>
+        </div>
+        <p class="hub-section-copy">Se contrastó el comportamiento público de Nuvio en escritorio, HTPC y móvil. Se toma la lógica de interacción; por indicación del usuario se descartan las píldoras y cápsulas flotantes: el porcentaje vive en el propio control.</p>
+      </div>
+      <div class="ref-grid">
+        <div class="ref-item">
+          <span class="ref-tag">NuvioDesktop · controls.js</span>
+          <h3>Altavoz con memoria</h3>
+          <p>El botón alterna entre silenciar y activar sonido, cambia el icono y devuelve el nivel anterior al reactivar. El control de música de Nuvio-HTPC guarda el volumen audible antes de bajar a cero.</p>
+        </div>
+        <div class="ref-item">
+          <span class="ref-tag">NuvioDesktop · volume-control</span>
+          <h3>Ajuste directo en barra</h3>
+          <p>El reproductor de escritorio coloca altavoz y <code>input[type=range]</code> horizontal en la fila de acciones. En HTPC el HUD sincroniza el deslizador con el volumen real y los atajos de teclado lo mueven sin abrir nada.</p>
+        </div>
+        <div class="ref-item">
+          <span class="ref-tag">NuvioDesktop / HTPC · volumePill</span>
+          <h3>Porcentaje temporal, sin popup</h3>
+          <p>Nuvio enciende <code>#volumePill</code> (icono + porcentaje) cuando el volumen cambia desde fuera del control. Aquí se descarta esa píldora flotante: el porcentaje se muestra <strong>en línea</strong> (propuesta 1) o <strong>dentro del propio control</strong> (propuestas 2 y 3) solo mientras se mueve.</p>
+        </div>
+        <div class="ref-item">
+          <span class="ref-tag">NuvioMobile · gestos y feedback</span>
+          <h3>Gesto vertical</h3>
+          <p>En NuvioMobile el arrastre vertical en la mitad derecha del vídeo ajusta el volumen (<code>rightVerticalPanRef</code>), con <code>ArrowUp/Down</code> y pasos de <code>1/15</code>; el silencio se marca como alerta. Se conserva el gesto y se lleva el porcentaje al botón de la barra, sin cápsula periférica.</p>
+        </div>
+      </div>
+      <p class="ref-note"><strong>Lo que no se incluye:</strong> no se copian marcas ni iconos de Nuvio, no se usan píldoras flotantes, cápsulas ni paneles sobre el vídeo, y no se propone el refuerzo por encima de 100 %, porque el <code>&lt;video&gt;</code> de WalacTV llega a 100 % y superarlo exigiría Web Audio y cambiar el pipeline de audio. Tampoco cambia la API ni el contrato de playback. Detalles y fragmentos de referencia en <a href="README.md">README.md</a>.</p>
+    </section>
+
+    <footer class="hub-foot">
+      <span>Mockups autónomos en <code>prototypes/walactv-player-volume/</code> · sin red, sin credenciales, arte SVG propio y fuentes locales OFL · no modifica <code>apps/web</code>.</span>
+      <span>Notas y decisiones en <a href="README.md">README.md</a></span>
+    </footer>
+  </main>
+</body>
+</html>

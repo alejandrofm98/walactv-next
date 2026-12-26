@@ -1,0 +1,37 @@
+/* Propuesta 3 · Gesto vertical (Nuvio Mobile: gesto de volumen; porcentaje dentro del botón) */
+.vol-gesture { position: relative; display: inline-flex; align-items: center; flex: 0 0 auto; }
+.vol-gesture .vol-btn { touch-action: none; -webkit-user-select: none; user-select: none; cursor: ns-resize; }
+
+.vol-btn-pct {
+  display: none; font-family: var(--font-mono); font-size: 0.625rem; font-weight: 500;
+  line-height: 1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums;
+}
+.vol-btn.is-pct .vol-glyph { display: none; }
+.vol-btn.is-pct .vol-btn-pct { display: block; }
+
+/* Zona de gesto: mitad derecha del vídeo, como el gesto vertical de Nuvio Mobile */
+.swipe-zone {
+  position: absolute; z-index: 5; top: 64px; right: 0; bottom: 96px;
+  width: clamp(120px, 34%, 320px);
+  touch-action: none; cursor: ns-resize;
+  -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
+}
+.swipe-cue {
+  position: absolute; right: 7px; top: 50%; width: 4px; height: 46px;
+  border-radius: var(--radius-pill); background: rgba(255, 255, 255, 0.26);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.15); pointer-events: none;
+  transform: translateY(-50%);
+  transition: background-color 0.16s ease, height 0.18s var(--ease-out), opacity 0.16s ease;
+}
+.swipe-zone:hover .swipe-cue { background: rgba(255, 255, 255, 0.46); height: 58px; }
+.swipe-zone.is-swiping .swipe-cue { opacity: 0; }
+
+@container player (max-width: 680px) {
+  .swipe-zone { top: 58px; bottom: 84px; width: clamp(110px, 38%, 260px); }
+}
+@container player (max-width: 380px) {
+  .vol-btn-pct { font-size: 0.59375rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .swipe-cue { transition: none; }
+}

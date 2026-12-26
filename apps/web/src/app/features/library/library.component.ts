@@ -24,6 +24,7 @@ import { LibraryHomeLanguagesComponent } from './library-home-languages.componen
 import { LibraryNotificationsComponent } from './library-notifications.component';
 import { displayMediaTitle, inferMediaQuality } from '../../core/media-info';
 import { AccountLanguageOption, AdminUser, AppNotification, CatalogItem, CatalogKind, CatalogLanguage, CatalogStatus, Category, ContentFeedback, DiscoveryPage, Episode, Favorite, HomeRowPreference, LibraryItemAction, LibraryItemState, LibrarySection, ListKind, LiveGuide, LiveGuideProgram, MetadataEpisode, MetadataResponse, PlaybackKind, Progress, ProgressResponse, Reminder, RuntimeVersion, SeriesContinuation, SeriesFollow, Source, SpanishMetadata, TraktStatus, UserList, UserListItem } from '../../models';
+import { WATCHED_PROGRESS_PERCENT } from '../../core/progress';
 
 const SECTIONS: { id: LibrarySection; label: string; shortLabel?: string; glyph: string; group: string }[] = [
   { id: 'home', label: 'Inicio', glyph: 'home', group: 'Explorar' },
@@ -58,7 +59,7 @@ const HOME_COPY: Record<string, Record<string, string>> = {
     progressUnavailable: 'No se pudo sincronizar el progreso de Trakt.', retryProgress: 'Reintentar progreso', availableInIptv: 'Disponible en tu IPTV',
     movie: 'Película', seriesSingular: 'Serie',
     viewOptions: 'Ver ficha', explore: 'Explorar', moviesLower: 'películas', seriesLower: 'series', traktProgress: 'Progreso de Trakt',
-    resumePlayback: 'Progreso', continueWatching: 'Seguir viendo', search: 'Buscar', inCatalogToContinue: 'en el catálogo para continuar',
+    resumePlayback: 'Progreso', continueWatching: 'Seguir viendo', nextEpisode: 'Siguiente episodio', search: 'Buscar', inCatalogToContinue: 'en el catálogo para continuar',
     searchInCatalog: 'Buscar en el catálogo', continueExact: 'Continuar reproducción', chooseVersion: 'Buscar y elegir versión', openingProgress: 'Abriendo…', viewDetails: 'Ver detalles', loadingRecommendations: 'Cargando recomendaciones', updatingRecommendations: 'Actualizando recomendaciones…',
     viewingActions: 'Acciones', markWatched: 'Marcar visto', markUnwatched: 'Marcar como no visto', hideContinue: 'Quitar de Seguir viendo', restartPlayback: 'Empezar desde cero', loadingLibraryState: 'Cargando estado…', retryLibraryState: 'Reintentar', refreshTraktState: 'Actualizar Trakt', stateWatched: 'Visto', stateUnwatched: 'No visto', stateHidden: 'Oculto de Seguir viendo', stateVisible: 'Visible en Seguir viendo', localOnly: 'Solo local; Trakt no está actualizado.', noActions: 'Sin acciones de visionado guardadas.', syncPending: 'Pendiente de envío a Trakt.', syncComplete: 'Sincronizado con Trakt.', syncFailed: 'Falló Trakt; guardado local.',
     someRecommendationsFailed: 'No se cargaron algunas recomendaciones.', updating: 'Actualizando…', retry: 'Reintentar', viewCatalog: 'Ver catálogo',
@@ -74,7 +75,7 @@ const HOME_COPY: Record<string, Record<string, string>> = {
     progressUnavailable: 'No se pudo sincronizar el progreso de Trakt.', retryProgress: 'Reintentar progreso', availableInIptv: 'Disponible en tu IPTV',
     movie: 'Película', seriesSingular: 'Serie',
     viewOptions: 'Ver ficha', explore: 'Explorar', moviesLower: 'películas', seriesLower: 'series', traktProgress: 'Progreso de Trakt',
-    resumePlayback: 'Progreso', continueWatching: 'Continuar viendo', search: 'Buscar', inCatalogToContinue: 'en el catálogo para continuar',
+    resumePlayback: 'Progreso', continueWatching: 'Continuar viendo', nextEpisode: 'Siguiente episodio', search: 'Buscar', inCatalogToContinue: 'en el catálogo para continuar',
     searchInCatalog: 'Buscar en el catálogo', continueExact: 'Continuar reproducción', chooseVersion: 'Buscar y elegir versión', openingProgress: 'Abriendo…', viewDetails: 'Ver detalles', loadingRecommendations: 'Actualizando recomendaciones…',
     viewingActions: 'Acciones', markWatched: 'Marcar visto', markUnwatched: 'Marcar como no visto', hideContinue: 'Quitar de Continuar viendo', restartPlayback: 'Empezar desde cero', loadingLibraryState: 'Cargando estado…', retryLibraryState: 'Reintentar', refreshTraktState: 'Actualizar Trakt', stateWatched: 'Visto', stateUnwatched: 'No visto', stateHidden: 'Oculto de Continuar viendo', stateVisible: 'Visible en Continuar viendo', localOnly: 'Solo local; Trakt no está actualizado.', noActions: 'Sin acciones de visionado guardadas.', syncPending: 'Pendiente de envío a Trakt.', syncComplete: 'Sincronizado con Trakt.', syncFailed: 'Falló Trakt; guardado local.',
     someRecommendationsFailed: 'No se cargaron algunas recomendaciones.', updating: 'Actualizando…', retry: 'Reintentar', viewCatalog: 'Ver catálogo',
@@ -90,7 +91,7 @@ const HOME_COPY: Record<string, Record<string, string>> = {
     progressUnavailable: 'Could not sync Trakt progress.', retryProgress: 'Retry progress', availableInIptv: 'Available on your IPTV',
     movie: 'Movie', seriesSingular: 'Series',
     viewOptions: 'View details', explore: 'Explore', moviesLower: 'movies', seriesLower: 'series', traktProgress: 'Trakt progress',
-    resumePlayback: 'Progress', continueWatching: 'Continue watching', search: 'Search', inCatalogToContinue: 'in the catalog to continue',
+    resumePlayback: 'Progress', continueWatching: 'Continue watching', nextEpisode: 'Next episode', search: 'Search', inCatalogToContinue: 'in the catalog to continue',
     searchInCatalog: 'Find in catalog', continueExact: 'Continue playback', chooseVersion: 'Find and choose a version', openingProgress: 'Opening…', viewDetails: 'View details', loadingRecommendations: 'Loading recommendations', updatingRecommendations: 'Updating recommendations…',
     viewingActions: 'Actions', markWatched: 'Mark watched', markUnwatched: 'Mark as unwatched', hideContinue: 'Remove from Continue watching', restartPlayback: 'Start over', loadingLibraryState: 'Loading state…', retryLibraryState: 'Retry', refreshTraktState: 'Refresh Trakt', stateWatched: 'Watched', stateUnwatched: 'Not watched', stateHidden: 'Hidden from Continue watching', stateVisible: 'Visible in Continue watching', localOnly: 'Local only; Trakt is not up to date.', noActions: 'No viewing actions saved yet.', syncPending: 'Waiting to sync with Trakt.', syncComplete: 'Synced with Trakt.', syncFailed: 'Trakt sync failed; saved locally.',
     someRecommendationsFailed: 'Some recommendations failed to load.', updating: 'Updating…', retry: 'Retry', viewCatalog: 'View catalog',
@@ -324,6 +325,7 @@ export class LibraryComponent implements OnInit {
   readonly seriesContinuationLoadingKeys = signal<Record<string, boolean>>({});
   readonly seriesContinuationErrors = signal<Record<string, string>>({});
   readonly progress = signal<Progress[]>([]);
+  readonly continueWatchingProgress = computed(() => this.progress().filter(entry => entry.nextUp === true || this.progressPercent(entry) < WATCHED_PROGRESS_PERCENT));
   readonly progressOpening = signal('');
   readonly progressActionError = signal('');
   readonly libraryStates = signal<Record<string, LibraryItemState>>({});
@@ -2784,7 +2786,7 @@ export class LibraryComponent implements OnInit {
   }
   detailEpisodeWatched(episode: Episode): boolean {
     const entry = this.detailEpisodeProgressEntry(episode);
-    return !!entry && (entry.watched === true || this.progressPercent(entry) >= 95);
+    return !!entry && (entry.watched === true || this.progressPercent(entry) >= WATCHED_PROGRESS_PERCENT);
   }
   blurUnwatchedEpisode(episode: Episode): boolean {
     return !!this.playbackPrefs.preferences().blurUnwatched && !this.detailEpisodeWatched(episode);
@@ -2794,7 +2796,7 @@ export class LibraryComponent implements OnInit {
     const episodes = this.episodes();
     if (!episodes.length) return null;
     const entries = this.progress()
-      .filter(entry => entry.kind === 'episode' && this.progressPercent(entry) > 0 && this.progressPercent(entry) < 95)
+      .filter(entry => entry.kind === 'episode' && !entry.nextUp && this.progressPercent(entry) > 0 && this.progressPercent(entry) < WATCHED_PROGRESS_PERCENT)
       .sort((left, right) => (right.updatedAt || '').localeCompare(left.updatedAt || ''));
     for (const entry of entries) {
       const episode = episodes.find(candidate => candidate.contentKey === entry.contentKey);
@@ -2808,7 +2810,12 @@ export class LibraryComponent implements OnInit {
     if (continueEpisode) return continueEpisode;
     const episodes = [...this.episodes()].sort((left, right) => left.season - right.season || left.episode - right.episode);
     if (!episodes.length) return null;
-    const watchedKeys = new Set(this.progress().filter(entry => entry.kind === 'episode' && (entry.watched === true || this.progressPercent(entry) >= 95)).map(entry => entry.contentKey));
+    const nextUpEntry = this.progress().find(entry => entry.kind === 'episode' && entry.nextUp === true);
+    if (nextUpEntry) {
+      const nextEpisode = episodes.find(episode => episode.contentKey === nextUpEntry.contentKey);
+      if (nextEpisode) return nextEpisode;
+    }
+    const watchedKeys = new Set(this.progress().filter(entry => entry.kind === 'episode' && !entry.nextUp && (entry.watched === true || this.progressPercent(entry) >= WATCHED_PROGRESS_PERCENT)).map(entry => entry.contentKey));
     return episodes.find(episode => episode.contentKey && !watchedKeys.has(episode.contentKey)) || episodes[0];
   }
   detailEpisodeIsPrimary(episode: Episode): boolean {
@@ -2819,7 +2826,7 @@ export class LibraryComponent implements OnInit {
   detailEpisodeActionLabel(episode: Episode): string {
     const entry = this.detailEpisodeProgressEntry(episode);
     const percent = entry ? this.progressPercent(entry) : 0;
-    return `${percent > 0 && percent < 95 ? 'Continuar' : 'Reproducir'} ${this.episodeCode(episode)}`;
+    return `${percent > 0 && percent < WATCHED_PROGRESS_PERCENT ? 'Continuar' : 'Reproducir'} ${this.episodeCode(episode)}`;
   }
   metadataGenreText(): string { return this.metadata()?.metadata?.genres?.map(genre => genre.name).join(' · ') || ''; }
   metadataCreditText(): string { return this.metadata()?.metadata?.credits?.map(person => person.character ? `${person.name} (${person.character})` : person.name).join(' · ') || ''; }
@@ -3883,7 +3890,15 @@ export class LibraryComponent implements OnInit {
   progressFocusKey(entry: Progress): string { return `progress:${this.progressKey(entry)}`; }
   progressCanResumeExact(entry: Progress): boolean { return entry.resolutionStatus === 'exact' && !!entry.destination && !!entry.contentKey; }
   progressActionLabel(entry: Progress): string {
+    if (entry.nextUp) return this.homeText('nextEpisode');
     return this.homeText(this.progressCanResumeExact(entry) ? 'continueExact' : 'chooseVersion');
+  }
+  progressKindLabel(entry: Progress): string {
+    if (entry.nextUp) return this.homeText('nextEpisode');
+    return entry.kind === 'episode' ? this.homeText('seriesSingular') : this.homeKindName(entry.kind);
+  }
+  progressAriaDescription(entry: Progress): string {
+    return entry.nextUp ? this.progressEpisodeContext(entry) : this.progressDescription(entry);
   }
 
   async resume(entry: Progress): Promise<void> {

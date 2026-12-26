@@ -60,21 +60,23 @@
                 <div class="home-progress-skeleton-row" aria-hidden="true"><span></span><span></span><span></span></div>
               </section>
             }
-            @if (host.progress().length) {
+            @if (host.continueWatchingProgress().length) {
               <section class="continue-row home-continue" aria-labelledby="home-continue-title">
                 <div class="home-section-heading"><h2 id="home-continue-title">{{ host.homeText('continueWatching') }}</h2></div>
                 @if (host.progressActionError()) { <p class="inline-error" role="alert">{{ host.progressActionError() }}</p> }
                 @if (actionErrorKey(); as key) { @if (host.libraryActionError(key); as message) { <p class="inline-error" role="alert">{{ message }}</p> } }
                 <div class="progress-list home-progress-list" (scroll)="onProgressScroll()">
-                  @for (entry of host.progress().slice(0,8); track entry.progressId || entry.contentKey || entry.title) {
+                  @for (entry of host.continueWatchingProgress().slice(0,8); track entry.progressId || entry.contentKey || entry.title) {
                     <article class="home-progress-card" (contextmenu)="openContextMenu($event, entry)">
-                      <button class="progress-item home-progress-item" (click)="host.resume(entry)" [disabled]="!!host.progressOpening()" [attr.aria-busy]="host.progressOpening() === host.progressKey(entry) ? 'true' : null" [attr.data-content-key]="host.progressFocusKey(entry)" [attr.aria-label]="host.progressActionLabel(entry) + ': ' + (entry.catalogTitle || entry.title) + '. ' + host.progressDescription(entry)">
+                      <button class="progress-item home-progress-item" (click)="host.resume(entry)" [disabled]="!!host.progressOpening()" [attr.aria-busy]="host.progressOpening() === host.progressKey(entry) ? 'true' : null" [attr.data-content-key]="host.progressFocusKey(entry)" [attr.aria-label]="host.progressActionLabel(entry) + ': ' + (entry.catalogTitle || entry.title) + '. ' + host.progressAriaDescription(entry)">
                         <span class="home-progress-art" aria-hidden="true">
                           @if (host.progressArtwork(entry); as image) { <img [src]="image" alt="" loading="lazy" decoding="async" (error)="host.showPosterFallback($event, host.progressArtworkFallback(entry))"> }
                           <span class="home-progress-art-fallback"><svg><use [attr.href]="entry.kind === 'episode' ? '/icons.svg#series' : '/icons.svg#movie'"/></svg></span>
-                          <span class="home-progress-kind">{{ entry.kind === 'episode' ? host.homeText('seriesSingular') : host.homeKindName(entry.kind) }}</span>
-                          @if (entry.durationSeconds > 0 || entry.progressPercent !== undefined) { <span class="home-progress-value">{{ host.progressPercentText(entry) }}</span> }
-                          <span class="home-progress-meter"><i><span [class.has-progress]="host.progressPercent(entry) > 0" [style.width.%]="host.progressPercent(entry)"></span></i></span>
+                          <span class="home-progress-kind">{{ host.progressKindLabel(entry) }}</span>
+                          @if (!entry.nextUp) {
+                            @if (entry.durationSeconds > 0 || entry.progressPercent !== undefined) { <span class="home-progress-value">{{ host.progressPercentText(entry) }}</span> }
+                            <span class="home-progress-meter"><i><span [class.has-progress]="host.progressPercent(entry) > 0" [style.width.%]="host.progressPercent(entry)"></span></i></span>
+                          }
                         </span>
                         <span class="home-progress-copy">
                           <small class="home-progress-context">{{ entry.kind === 'episode' ? host.progressEpisodeContext(entry) : host.progressDescription(entry) }}</small>

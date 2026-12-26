@@ -190,6 +190,12 @@ export class ApiService {
   libraryItemState(contentKey: string): Observable<LibraryItemState> {
     return this.http.get<LibraryItemState>(`${BASE}/library/items/${encodeURIComponent(contentKey)}/state`);
   }
+  saveNextUp(previousContentKey: string, episode: Episode): Observable<{ contentKey: string }> {
+    if (!episode.contentKey) return new Observable(subscriber => { subscriber.error(new Error('NEXT_UP_CONTENT_KEY_REQUIRED')); });
+    return this.http.put<{ contentKey: string }>(`${BASE}/library/items/${encodeURIComponent(previousContentKey)}/next-up`, {
+      contentKey: episode.contentKey, title: episode.title, season: episode.season, episode: episode.episode,
+    }, { headers: this.writeHeaders });
+  }
   seriesFollows(): Observable<{ follows: SeriesFollow[] }> { return this.http.get<{ follows: SeriesFollow[] }>(`${BASE}/series-follows`); }
   followSeries(sourceId: string, seriesId: string): Observable<SeriesFollow> {
     return this.http.post<SeriesFollow>(`${BASE}/series-follows`, { sourceId, seriesId }, { headers: this.writeHeaders });

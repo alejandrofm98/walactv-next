@@ -34,6 +34,10 @@ type libraryProgressState struct {
 }
 
 func (a *API) enrichAndDedupeProgress(ctx context.Context, userID string, items []map[string]any) ([]map[string]any, error) {
+	items, err := a.attachNextUpProgress(ctx, userID, items)
+	if err != nil {
+		return nil, err
+	}
 	enriched, err := a.enrichLibraryProgress(ctx, userID, items)
 	if err != nil {
 		return nil, err
@@ -43,6 +47,7 @@ func (a *API) enrichAndDedupeProgress(ctx context.Context, userID string, items 
 	if err != nil {
 		return nil, err
 	}
+	enriched, workKeys = filterNextUpProgress(enriched, workKeys)
 	attachProgressIdentityKeys(enriched, workKeys)
 	merged := mergeDuplicateProgressItems(enriched, workKeys)
 	a.prioritizeAutomaticIdentityForProgress(ctx, userID, merged)

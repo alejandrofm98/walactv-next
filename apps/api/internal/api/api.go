@@ -88,6 +88,7 @@ var apiContractCapabilities = []string{
 	"external-epg",
 	"home-personalization",
 	"library-item-state",
+	"continue-watching-next-up",
 	"live-channel-navigation",
 	"live-guide-batch",
 	"live-playback-diagnostics",
@@ -336,6 +337,7 @@ func (a *API) routes() {
 	a.mux.Handle("PUT /api/v1/progress", a.auth(a.csrf(http.HandlerFunc(a.putProgress))))
 	a.mux.Handle("PUT /api/v1/library/items/{contentKey}/state", a.auth(a.csrf(http.HandlerFunc(a.putLibraryItemState))))
 	a.mux.Handle("GET /api/v1/library/items/{contentKey}/state", a.auth(http.HandlerFunc(a.getLibraryItemState)))
+	a.mux.Handle("PUT /api/v1/library/items/{contentKey}/next-up", a.auth(a.csrf(http.HandlerFunc(a.putLibraryNextUp))))
 	a.mux.Handle("GET /api/v1/integrations/trakt", a.auth(http.HandlerFunc(a.traktStatus)))
 	a.mux.Handle("POST /api/v1/integrations/trakt/device", a.auth(a.csrf(http.HandlerFunc(a.startTraktDeviceAuthorization))))
 	a.mux.Handle("POST /api/v1/integrations/trakt/device/poll", a.auth(a.csrf(http.HandlerFunc(a.pollTraktDeviceAuthorization))))
