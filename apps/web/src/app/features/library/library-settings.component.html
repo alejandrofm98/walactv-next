@@ -374,6 +374,49 @@
               </div>
             </article>
 
+            @if (host.runtimeSupports('device-sessions')) {
+              <article class="integration-card account-sessions-card">
+                <div class="integration-heading">
+                  <span class="language-mark" aria-hidden="true"><svg><use href="/icons.svg#shield"/></svg></span>
+                  <div><h2>Sesiones y dispositivos</h2><p>Cierra el acceso en un televisor o navegador que ya no uses.</p></div>
+                </div>
+                @if (host.accountSessionsLoading() && !host.accountSessions().length) {
+                  <p class="settings-copy" role="status">Cargando sesiones…</p>
+                } @else if (host.accountSessionsError() && !host.accountSessions().length) {
+                  <p class="inline-error" role="alert">{{ host.accountSessionsError() }} <button type="button" class="text-action" [disabled]="host.accountSessionsLoading()" (click)="host.loadAccountSessions(true)">Reintentar</button></p>
+                } @else if (!host.accountSessions().length) {
+                  <p class="settings-copy">No hay sesiones activas.</p>
+                } @else {
+                  <ul class="account-sessions-list">
+                    @for (session of host.accountSessions(); track session.id) {
+                      <li class="account-session-item" [class.is-current]="session.current">
+                        <div class="account-session-copy">
+                          <strong>{{ host.accountSessionLabel(session) }}</strong>
+                          <small>
+                            @if (session.current) { Sesión actual · }
+                            {{ session.kind === 'device' ? 'Dispositivo' : 'Navegador' }}
+                            · Caduca {{ host.accountSessionDateLabel(session.expiresAt) }}
+                          </small>
+                        </div>
+                        @if (session.current) {
+                          <span class="account-session-current">Actual</span>
+                        } @else {
+                          <button type="button" class="outline-button settings-action" [disabled]="host.accountSessionBusyId() === session.id" (click)="host.requestRevokeAccountSession(session)">
+                            <svg aria-hidden="true"><use href="/icons.svg#logout"/></svg>
+                            {{ host.accountSessionBusyId() === session.id ? 'Cerrando…' : 'Cerrar sesión' }}
+                          </button>
+                        }
+                      </li>
+                    }
+                  </ul>
+                }
+                @if (host.accountSessionsError() && host.accountSessions().length) {
+                  <p class="inline-error" role="alert">{{ host.accountSessionsError() }} <button type="button" class="text-action" [disabled]="host.accountSessionsLoading()" (click)="host.loadAccountSessions(true)">Reintentar</button></p>
+                }
+                @if (host.accountSessionsNotice()) { <p class="language-save-status" role="status">{{ host.accountSessionsNotice() }}</p> }
+              </article>
+            }
+
             @if (host.auth.user()?.role === 'admin' && host.runtimeSupports('admin-users')) {
               <article class="integration-card admin-users-card">
                 <div class="integration-heading">
@@ -415,4 +458,5 @@
   </div>
 
   <wtv-confirm-dialog [open]="host.adminConfirmOpen()" title="¿Restablecer la contraseña?" [message]="host.adminResetMessage()" confirmLabel="Restablecer" cancelLabel="Cancelar" (confirmed)="host.confirmAdminReset()" (cancelled)="host.cancelAdminReset()" />
+  <wtv-confirm-dialog [open]="!!host.accountSessionConfirm()" title="¿Cerrar esa sesión?" [message]="host.revokeAccountSessionMessage()" confirmLabel="Cerrar sesión" cancelLabel="Cancelar" (confirmed)="host.confirmRevokeAccountSession()" (cancelled)="host.cancelRevokeAccountSession()" />
 </section>

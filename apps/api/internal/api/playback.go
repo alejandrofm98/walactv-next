@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"io"
 	"mime"
@@ -226,7 +227,7 @@ func (a *API) createPlayback(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	traktIdentity := a.resolveTraktPlaybackIdentity(r.Context(), sess.User.ID, src.ID, input.Kind, input.ItemID, input.SeriesID, selectedEpisode)
 	resumeIdentity := a.resolvePlaybackIdentity(r.Context(), sess.User.ID, src.ID, input.Kind, input.ItemID, input.SeriesID, selectedEpisode)
-	p := &playback{ID: id, UserID: sess.User.ID, SourceID: src.ID, Fingerprint: src.Fingerprint, ExpiresAt: minTime(now.Add(30*time.Second), minTime(sess.Absolute, src.AbsoluteExpiresAt)), StartedAt: now, Title: title, Kind: input.Kind, ContentKey: key, TraktIdentity: traktIdentity, Format: format, RootAsset: asset, Assets: map[string]string{asset: upstream}, AssetByURL: map[string]string{upstream: asset}, AssetUsed: map[string]time.Time{asset: now}, Ctx: playCtx, Cancel: cancel, Done: make(chan struct{}), MediaCtx: mediaCtx, MediaCancel: mediaCancel}
+	p := &playback{ID: id, UserID: sess.User.ID, SessionHash: hex.EncodeToString(hashToken(sess.Token)), SourceID: src.ID, Fingerprint: src.Fingerprint, ExpiresAt: minTime(now.Add(30*time.Second), minTime(sess.Absolute, src.AbsoluteExpiresAt)), StartedAt: now, Title: title, Kind: input.Kind, ContentKey: key, TraktIdentity: traktIdentity, Format: format, RootAsset: asset, Assets: map[string]string{asset: upstream}, AssetByURL: map[string]string{upstream: asset}, AssetUsed: map[string]time.Time{asset: now}, Ctx: playCtx, Cancel: cancel, Done: make(chan struct{}), MediaCtx: mediaCtx, MediaCancel: mediaCancel}
 	a.private.storeMu.Lock()
 	checkCtx, checkCancel := context.WithTimeout(r.Context(), 5*time.Second)
 	if err := a.private.checkSourceSession(checkCtx, sess); err != nil {

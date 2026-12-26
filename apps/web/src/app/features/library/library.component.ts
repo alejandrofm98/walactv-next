@@ -23,7 +23,7 @@ import { LibraryCategoriesComponent } from './library-categories.component';
 import { LibraryHomeLanguagesComponent } from './library-home-languages.component';
 import { LibraryNotificationsComponent } from './library-notifications.component';
 import { displayMediaTitle, inferMediaQuality } from '../../core/media-info';
-import { AccountLanguageOption, AdminUser, AppNotification, CatalogItem, CatalogKind, CatalogLanguage, CatalogStatus, Category, ContentFeedback, DiscoveryPage, Episode, Favorite, HomeRowPreference, LibraryItemAction, LibraryItemState, LibrarySection, ListKind, LiveGuide, LiveGuideProgram, MetadataEpisode, MetadataResponse, PlaybackKind, Progress, ProgressResponse, Reminder, RuntimeVersion, SeriesContinuation, SeriesFollow, Source, SpanishMetadata, TraktStatus, UserList, UserListItem } from '../../models';
+import { AccountLanguageOption, AccountSession, AdminUser, AppNotification, CatalogItem, CatalogKind, CatalogLanguage, CatalogStatus, Category, ContentFeedback, DiscoveryPage, Episode, Favorite, HomeRowPreference, LibraryItemAction, LibraryItemState, LibrarySection, ListKind, LiveGuide, LiveGuideProgram, MetadataEpisode, MetadataResponse, PlaybackKind, Progress, ProgressResponse, Reminder, RuntimeVersion, SeriesContinuation, SeriesFollow, Source, SpanishMetadata, TraktStatus, UserList, UserListItem } from '../../models';
 import { WATCHED_PROGRESS_PERCENT } from '../../core/progress';
 
 const SECTIONS: { id: LibrarySection; label: string; shortLabel?: string; glyph: string; group: string }[] = [
@@ -262,14 +262,54 @@ export class LibraryComponent implements OnInit {
   readonly liveGuideLoading = signal(false);
   readonly liveGuideError = signal('');
   readonly homeRecommendations = signal<HomeRecommendationRow[]>([]);
-  readonly homeLoading = signal(false);
-  readonly homeFeatured = computed(() => {
-    const rows = this.homeRecommendations();
-    return rows.find(row => row.id === 'cinemeta-movies')?.items[0]
-      || rows.find(row => row.id === 'cinemeta-series')?.items[0]
-      || rows.find(row => row.items.length)?.items[0]
-      || null;
+  readonly homeWatchedMovieKeys = computed<Set<string>>(() => {
+    const keys = new Set(this.watchedMovieKeys());
+    for (const entry of this.progress()) {
+      if (entry.kind !== 'movie' || entry.nextUp || !entry.contentKey) continue;
+      if (this.watchedFromLibraryAndProgress(this.libraryStateFor(entry.contentKey), entry)) keys.add(entry.contentKey);
+      else keys.delete(entry.contentKey);
+    }
+    return keys;
   });
+  readonly homeVisibleRecommendations = computed<HomeRecommendationRow[]>(() => {
+    const watched = this.homeWatchedMovieKeys();
+    if (!watched.size) return this.homeRecommendations();
+    return this.homeRecommendations()
+      .map(row => ({
+        ...row,
+        items: row.items.filter(item => !(item.kind === 'movie' && item.contentKey && watched.has(item.contentKey))),
+      }))
+      .filter(row => row.items.length > 0);
+  });
+  readonly homeFeaturedPool = computed<CatalogItem[]>(() => {
+    const rows = this.homeVisibleRecommendations();
+    const pool: CatalogItem[] = [];
+    if (!rows.length) return pool;
+    const seen = new Set<string>();
+    const rowLimit = Math.min(rows.length, 6);
+    for (let rank = 0; rank < 12 && pool.length < 8; rank++) {
+      for (let rowIndex = 0; rowIndex < rowLimit && pool.length < 8; rowIndex++) {
+        const item = rows[rowIndex].items[rank];
+        if (!item) continue;
+        const key = item.kind + ':' + item.id;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        pool.push(item);
+      }
+    }
+    return pool;
+  });
+  readonly homeFeaturedIndex = signal(0);
+  readonly homeFeatured = computed(() => {
+    const pool = this.homeFeaturedPool();
+    if (!pool.length) return null;
+    return pool[this.homeFeaturedActiveIndex()] || pool[0];
+  });
+  readonly homeFeaturedItems = computed<CatalogItem[]>(() => {
+    const featured = this.homeFeatured();
+    return featured ? [featured] : [];
+  });
+  readonly homeLoading = signal(false);
   readonly homeFeaturedMetadata = signal<SpanishMetadata | null>(null);
   readonly homeFeaturedBackdropFailed = signal(false);
   readonly homeLoadError = signal('');
@@ -334,6 +374,10 @@ export class LibraryComponent implements OnInit {
   readonly libraryActionBusyKeys = signal<Record<string, boolean>>({});
   readonly libraryActionErrors = signal<Record<string, string>>({});
   readonly pendingLibraryAction = signal<PendingLibraryAction | null>(null);
+  readonly detailBulkBusy = signal<'' | 'season' | 'previous'>('');
+  readonly detailBulkError = signal('');
+  readonly detailBulkNotice = signal('');
+  readonly watchedMovieKeys = signal<Set<string>>(new Set());
   readonly progressPreference = signal<'trakt'|'local'|null>(null);
   readonly progressPreferenceDraft = signal<'trakt'|'local'|null>(null);
   readonly progressSourceSaving = signal(false);
@@ -380,6 +424,13 @@ export class LibraryComponent implements OnInit {
     const bytes = new TextEncoder().encode(password).length;
     return bytes >= 12 && bytes <= 72;
   });
+  readonly accountSessions = signal<AccountSession[]>([]);
+  readonly accountSessionsLoading = signal(false);
+  readonly accountSessionsLoaded = signal(false);
+  readonly accountSessionsError = signal('');
+  readonly accountSessionsNotice = signal('');
+  readonly accountSessionBusyId = signal('');
+  readonly accountSessionConfirm = signal<AccountSession | null>(null);
   readonly detailFor = signal<CatalogItem | null>(null);
   readonly detailVersions = signal<CatalogItem[]>([]);
   readonly versionPreference = signal<VersionPreference | null>(null);
@@ -397,6 +448,18 @@ export class LibraryComponent implements OnInit {
   readonly selectedSeason = signal<number | null>(null);
   readonly seasons = computed(() => [...new Set(this.episodes().map(episode => episode.season))].sort((a, b) => a - b));
   readonly filteredEpisodes = computed(() => this.episodes().filter(episode => episode.season === this.selectedSeason()));
+  readonly detailSeasonWatchedTargets = computed<Episode[]>(() => {
+    if (this.detailFor()?.kind !== 'series' || this.selectedSeason() === null) return [];
+    return this.filteredEpisodes().filter(episode => !!episode.contentKey && !this.detailEpisodeWatched(episode));
+  });
+  readonly detailPreviousWatchedTargets = computed<Episode[]>(() => {
+    if (this.detailFor()?.kind !== 'series') return [];
+    const primary = this.detailPrimaryEpisode();
+    if (!primary) return [];
+    return this.episodes().filter(episode => episode.season > 0 && !!episode.contentKey
+      && (episode.season < primary.season || episode.season === primary.season && episode.episode < primary.episode)
+      && !this.detailEpisodeWatched(episode));
+  });
   private searchTimer?: ReturnType<typeof setTimeout>;
   private progressArtworkRetryTimer?: ReturnType<typeof setTimeout>;
   private progressArtworkRetried = false;
@@ -409,7 +472,9 @@ export class LibraryComponent implements OnInit {
   private homeRequest?: Subscription;
   private homeCategoryRequest?: Subscription;
   private homeFeaturedRequest?: Subscription;
+  private watchedMovieKeysRequest?: Subscription;
   private progressRequest?: Subscription;
+  private readonly homeFeaturedMetadataCache = new Map<string, SpanishMetadata>();
   private runtimeVersionRequest?: Subscription;
   private liveSavedRequest?: Subscription;
   private liveRequestGeneration = 0;
@@ -423,6 +488,7 @@ export class LibraryComponent implements OnInit {
   private liveGuideRequest?: Subscription;
   private liveGuideGeneration = 0;
   private episodesRequest?: Subscription;
+  private detailBulkRequest?: Subscription;
   private versionsRequest?: Subscription;
   private versionSelectionGeneration = 0;
   private metadataRequest?: Subscription;
@@ -468,6 +534,12 @@ export class LibraryComponent implements OnInit {
       } else {
         this.cancelTraktPreference();
       }
+    });
+    effect(() => {
+      const source = this.source();
+      const featured = this.homeFeatured();
+      if (!source || !featured || this.section() !== 'home') return;
+      this.loadHomeFeaturedMetadata(source, featured, this.homeRequestGeneration);
     });
   }
 
@@ -565,6 +637,7 @@ export class LibraryComponent implements OnInit {
           return;
         }
         this.runtimeCapabilities.set(version.capabilities);
+        this.loadWatchedMovieKeys();
         if (version.contractVersion < 1) {
           this.runtimeCompatibilityError.set('La API usa un contrato antiguo. Actualiza API y web como una unidad para habilitar las funciones nuevas.');
           this.loadLibrary();
@@ -574,7 +647,7 @@ export class LibraryComponent implements OnInit {
         this.loadLibrary();
         this.loadTraktStatus();
         this.loadAccountPreferences(() => this.loadSources());
-        if (this.section() === 'settings') this.loadAdminUsers();
+        if (this.section() === 'settings') { this.loadAdminUsers(); this.loadAccountSessions(); }
       },
       error: () => {
         this.runtimeVersionChecked.set(true);
@@ -820,6 +893,32 @@ export class LibraryComponent implements OnInit {
     return this.homeText(kind === 'movie' ? 'movie' : 'seriesSingular');
   }
 
+  private loadWatchedMovieKeys(): void {
+    if (!this.runtimeSupports('home-watched-filter')) {
+      this.watchedMovieKeys.set(new Set());
+      return;
+    }
+    this.watchedMovieKeysRequest?.unsubscribe();
+    this.watchedMovieKeysRequest = this.api.libraryWatched('movie').pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: result => this.watchedMovieKeys.set(new Set(Array.isArray(result.contentKeys) ? result.contentKeys : [])),
+      error: () => undefined,
+    });
+  }
+  homeFeaturedActiveIndex(): number {
+    const length = this.homeFeaturedPool().length;
+    if (!length) return 0;
+    return ((this.homeFeaturedIndex() % length) + length) % length;
+  }
+  advanceHomeFeatured(delta: number): void {
+    const length = this.homeFeaturedPool().length;
+    if (length < 2) return;
+    this.homeFeaturedIndex.set((this.homeFeaturedActiveIndex() + delta + length) % length);
+  }
+  selectHomeFeatured(index: number): void {
+    if (index < 0 || index >= this.homeFeaturedPool().length) return;
+    this.homeFeaturedIndex.set(index);
+  }
+
   homeRecommendationTitle(row: HomeRecommendationRow): string {
     if (row.id === 'cinemeta-movies') return this.homeText('popularMovies');
     if (row.id === 'cinemeta-series') return this.homeText('popularSeries');
@@ -1058,6 +1157,7 @@ export class LibraryComponent implements OnInit {
     if (routeSection === 'settings') {
       this.loadTraktStatus();
       this.loadAdminUsers();
+      this.loadAccountSessions();
     }
     if (this.source() && routeSection === 'home') this.loadHome();
     else if (this.source() && routeSection && ['live', 'movie', 'series'].includes(routeSection)) this.loadCatalog();
@@ -1477,7 +1577,7 @@ export class LibraryComponent implements OnInit {
 
   private loadSelectedSection(): void {
     const section = this.section();
-    if (section === 'settings') { this.loadTraktStatus(); this.loadAdminUsers(); }
+    if (section === 'settings') { this.loadTraktStatus(); this.loadAdminUsers(); this.loadAccountSessions(); }
     if (section === 'home' && this.source()) this.loadHome();
     else if (['live', 'movie', 'series'].includes(section) && this.source()) this.loadCatalog();
     else if (section === 'favorites') { this.loadFavorites(); this.loadProgress(); this.loadLists(); }
@@ -1575,6 +1675,77 @@ export class LibraryComponent implements OnInit {
       error: err => {
         this.adminBusy.set(false);
         this.adminError.set(this.safeMessage(err, 'No se pudo restablecer la contraseña.'));
+      },
+    });
+  }
+
+  loadAccountSessions(force = false): void {
+    if (!this.runtimeSupports('device-sessions')) return;
+    if (this.accountSessionsLoading() || (!force && this.accountSessionsLoaded())) return;
+    this.accountSessionsLoading.set(true);
+    this.accountSessionsError.set('');
+    this.api.accountSessions().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: ({ sessions }) => {
+        this.accountSessions.set(sessions);
+        this.accountSessionsLoaded.set(true);
+        this.accountSessionsLoading.set(false);
+        const pending = this.accountSessionConfirm();
+        if (pending && !sessions.some(session => session.id === pending.id)) this.accountSessionConfirm.set(null);
+      },
+      error: err => {
+        this.accountSessionsLoading.set(false);
+        this.accountSessionsError.set(this.safeMessage(err, 'No se pudieron cargar las sesiones.'));
+      },
+    });
+  }
+
+  accountSessionLabel(session: AccountSession): string {
+    if (session.kind === 'device') return session.deviceName || 'Dispositivo';
+    return 'Navegador';
+  }
+
+  accountSessionDateLabel(value: string): string {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    return new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short', year: 'numeric' }).format(date);
+  }
+
+  revokeAccountSessionMessage(): string {
+    const target = this.accountSessionConfirm();
+    if (!target) return '';
+    if (target.current) return 'Se cerrará tu sesión actual y volverás al inicio de sesión.';
+    if (target.kind === 'device') return `Se cerrará la sesión de «${this.accountSessionLabel(target)}». El dispositivo tendrá que iniciar sesión de nuevo.`;
+    return 'Se cerrará esa sesión de navegador.';
+  }
+
+  requestRevokeAccountSession(session: AccountSession): void {
+    if (this.accountSessionBusyId()) return;
+    this.accountSessionConfirm.set(session);
+  }
+
+  cancelRevokeAccountSession(): void { this.accountSessionConfirm.set(null); }
+
+  confirmRevokeAccountSession(): void {
+    const target = this.accountSessionConfirm();
+    this.accountSessionConfirm.set(null);
+    if (!target || this.accountSessionBusyId()) return;
+    this.accountSessionBusyId.set(target.id);
+    this.accountSessionsError.set('');
+    this.accountSessionsNotice.set('');
+    this.api.revokeAccountSession(target.id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: () => {
+        this.accountSessionBusyId.set('');
+        if (target.current) {
+          this.auth.expire();
+          void this.router.navigateByUrl('/login', { state: { loginNotice: 'La sesión se ha cerrado.' } });
+          return;
+        }
+        this.accountSessions.update(sessions => sessions.filter(session => session.id !== target.id));
+        this.accountSessionsNotice.set(`Sesión cerrada: ${this.accountSessionLabel(target)}.`);
+      },
+      error: err => {
+        this.accountSessionBusyId.set('');
+        this.accountSessionsError.set(this.safeMessage(err, 'No se pudo cerrar la sesión.'));
       },
     });
   }
@@ -1738,7 +1909,7 @@ export class LibraryComponent implements OnInit {
       : { sourceType: 'xtream' as const, serverUrl: this.providerServerUrl.trim(), username: this.providerUsername, password: this.providerPassword };
     this.busy.set(true); this.error.set('');
     this.api.connect(payload).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-      next: source => { this.cancelSavedLiveChannels(); this.providerSourceType = 'xtream'; this.providerServerUrl = ''; this.providerUsername = ''; this.providerPassword = ''; this.providerPlaylistUrl = ''; this.providerMaxConnections = 1; this.sourceMaxConnectionsError.set(''); this.sourceMaxConnectionsNotice.set(''); this.viewState.setSourceId(source.id); this.resetHomeForSource(); this.languages.set([]); this.catalogStatus.set(null); this.contentUrls.set({}); this.favorites.set([]); this.progress.set([]); this.libraryStates.set({}); this.seriesFollows.set([]); this.seriesFollowsLoaded.set(false); this.source.set(source); this.sources.set([source]); this.notice.set(source.label === 'Lista M3U' ? 'Lista M3U conectada.' : 'Cuenta conectada.'); const section = this.section(); if (section === 'home') { this.loadProgress(true); this.loadHome(); this.loadFavorites(); } else { if (section === 'live' || section === 'movie' || section === 'series') this.applyDefaultCatalogLanguage(); else this.catalogLanguageAuto = false; this.loadCatalog(); this.loadLibrary(true); } this.pollCatalogStatus(); },
+      next: source => { this.cancelSavedLiveChannels(); this.providerSourceType = 'xtream'; this.providerServerUrl = ''; this.providerUsername = ''; this.providerPassword = ''; this.providerPlaylistUrl = ''; this.providerMaxConnections = 1; this.sourceMaxConnectionsError.set(''); this.sourceMaxConnectionsNotice.set(''); this.viewState.setSourceId(source.id); this.resetHomeForSource(); this.languages.set([]); this.catalogStatus.set(null); this.contentUrls.set({}); this.favorites.set([]); this.progress.set([]); this.libraryStates.set({}); this.watchedMovieKeys.set(new Set()); this.seriesFollows.set([]); this.seriesFollowsLoaded.set(false); this.source.set(source); this.sources.set([source]); this.notice.set(source.label === 'Lista M3U' ? 'Lista M3U conectada.' : 'Cuenta conectada.'); const section = this.section(); if (section === 'home') { this.loadProgress(true); this.loadHome(); this.loadFavorites(); } else { if (section === 'live' || section === 'movie' || section === 'series') this.applyDefaultCatalogLanguage(); else this.catalogLanguageAuto = false; this.loadCatalog(); this.loadLibrary(true); } this.pollCatalogStatus(); },
       error: err => { this.providerPassword = ''; this.error.set(this.safeMessage(err, payload.sourceType === 'm3u' ? 'No se pudo conectar. Revisa la URL de la lista.' : 'No se pudo conectar. Revisa el servidor y las credenciales.')); this.busy.set(false); },
       complete: () => this.busy.set(false),
     });
@@ -1778,7 +1949,7 @@ export class LibraryComponent implements OnInit {
         this.seriesFollows.update(follows => follows.filter(follow => follow.sourceId !== source.id));
         this.seriesContinuations.update(values => { const next = { ...values }; for (const id of removedFollowIDs) delete next[id]; return next; });
         this.cancelSavedLiveChannels(); this.source.set(null); this.sources.set([]); this.viewState.setSourceId(null); this.resetHomeForSource(); this.languages.set([]); this.catalogStatus.set(null); this.sourceMaxConnectionsError.set(''); this.sourceMaxConnectionsNotice.set('');
-        this.favorites.set([]); this.progress.set([]); this.libraryStates.set({}); this.libraryActionErrors.set({}); this.libraryStateErrors.set({}); this.seriesFollows.set([]); this.seriesFollowsLoaded.set(false); this.contentUrls.set({});
+        this.favorites.set([]); this.progress.set([]); this.libraryStates.set({}); this.watchedMovieKeys.set(new Set()); this.libraryActionErrors.set({}); this.libraryStateErrors.set({}); this.seriesFollows.set([]); this.seriesFollowsLoaded.set(false); this.contentUrls.set({});
         this.notice.set('Fuente guardada eliminada.');
       },
       error: err => { this.error.set(this.safeMessage(err, 'No se pudo eliminar la fuente.')); this.busy.set(false); },
@@ -2462,13 +2633,15 @@ export class LibraryComponent implements OnInit {
     this.loadVersionPreference();
     this.detailTrigger = trigger;
     this.metadataRequest?.unsubscribe(); this.metadataSeasonRequest?.unsubscribe(); this.versionsRequest?.unsubscribe();
+    this.detailBulkRequest?.unsubscribe();
+    this.detailBulkBusy.set(''); this.detailBulkError.set(''); this.detailBulkNotice.set('');
     this.metadata.set({ status: 'loading' }); this.metadataSeason.set(null);
     this.detailFor.set(item); this.detailVersions.set([item]); this.versionsDisclosureOpen.set(false); this.versionsCursorValue = ''; this.versionsLoading.set(false); this.versionsHasMore.set(false); this.versionsPartial.set(false); this.versionsError.set('');
     this.focusAfterRender(() => this.detailDialogElement()?.querySelector<HTMLButtonElement>('.detail-close')?.focus());
     this.error.set('');
     const source = this.source();
     if (source) void this.contentRoutes.item(source, item).then(url => { if (this.source()?.id === source.id) this.contentUrls.update(urls => ({ ...urls, [`${item.kind}:${item.id}`]: url })); }).catch(() => undefined);
-    if (item.kind === 'movie' && item.contentKey) this.loadLibraryItemState(item.contentKey);
+    if (item.kind === 'movie' && item.contentKey) this.loadLibraryItemState(item.contentKey, true);
     if (item.kind === 'series') this.loadSeriesFollows();
     if (source && (item.kind === 'movie' || item.kind === 'series')) this.loadItemVersions(item, '', false);
     if (source) this.metadataRequest = this.api.metadata(source.id, item.kind as 'movie'|'series', item.id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({ next: value => this.metadata.set(value), error: () => this.metadata.set({ status: 'unavailable' }) });
@@ -2482,11 +2655,14 @@ export class LibraryComponent implements OnInit {
       const source = this.source();
       if (!source || item.kind !== 'series') return;
       const sourceId = source.id;
+      this.detailBulkRequest?.unsubscribe();
+      this.detailBulkBusy.set(''); this.detailBulkError.set(''); this.detailBulkNotice.set('');
       this.episodesFor.set(item); this.episodesError.set(''); this.episodes.set([]); this.selectedSeason.set(null); this.episodesLoading.set(true);
       this.episodesRequest?.unsubscribe();
       this.episodesRequest = this.api.episodes(sourceId, item.id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-        next: ({ episodes }) => {
+        next: ({ episodes, states }) => {
           if (this.source()?.id !== sourceId || this.detailFor()?.id !== item.id || this.routeRef()?.id !== item.id) return;
+          if (states) this.libraryStates.update(values => ({ ...values, ...states }));
           this.episodes.set(episodes);
           const seasons = [...new Set(episodes.map(episode => episode.season))].sort((a, b) => a - b);
           const legacy = this.route.snapshot.data['legacy'] === true;
@@ -2707,6 +2883,8 @@ export class LibraryComponent implements OnInit {
   private urlTree(url: string | null | undefined): UrlTree | null { return url ? this.router.parseUrl(url) : null; }
 
   selectSeason(season: number): void {
+    this.detailBulkNotice.set('');
+    this.detailBulkError.set('');
     this.selectedSeason.set(season);
     const item = this.detailFor();
     if (item?.kind === 'series') {
@@ -2776,7 +2954,7 @@ export class LibraryComponent implements OnInit {
   versionResolutionLabel(item: CatalogItem): string { return this.versionResolution(item)?.replace(' (indicado)', '') || ''; }
   private detailEpisodeProgressEntry(episode: Episode): Progress | null {
     if (!episode.contentKey) return null;
-    return this.progress().find(entry => entry.kind === 'episode' && entry.contentKey === episode.contentKey) || null;
+    return this.progress().find(entry => entry.kind === 'episode' && !entry.nextUp && entry.contentKey === episode.contentKey) || null;
   }
   detailEpisodeProgress(episode: Episode): number | null {
     const entry = this.detailEpisodeProgressEntry(episode);
@@ -2784,9 +2962,27 @@ export class LibraryComponent implements OnInit {
     const percent = Math.round(this.progressPercent(entry));
     return percent > 0 && percent < 100 ? percent : null;
   }
+  private watchedFromLibraryAndProgress(state: LibraryItemState | null, entry: Progress | null): boolean {
+    if (state?.watched === true || entry?.watched === true) return true;
+    const stateUpdatedAt = state?.updatedAt || entry?.libraryUpdatedAt;
+    if (stateUpdatedAt) {
+      const stateAt = Date.parse(stateUpdatedAt);
+      const entryAt = entry?.updatedAt ? Date.parse(entry.updatedAt) : Number.NaN;
+      if (Number.isFinite(stateAt) && (!Number.isFinite(entryAt) || stateAt >= entryAt)) return false;
+    }
+    return !!entry && this.progressPercent(entry) >= WATCHED_PROGRESS_PERCENT;
+  }
+  detailContentWatched(contentKey?: string): boolean {
+    if (!contentKey) return false;
+    const entry = this.progress().find(item => !item.nextUp && item.contentKey === contentKey) || null;
+    return this.watchedFromLibraryAndProgress(this.libraryStateFor(contentKey), entry);
+  }
+  detailMovieStateLabel(state: LibraryItemState, contentKey?: string): string {
+    const watched = contentKey ? this.detailContentWatched(contentKey) : state.watched;
+    return `${watched ? this.homeText('stateWatched') : this.homeText('stateUnwatched')}${state.hidden ? ' · ' + this.homeText('stateHidden') : ''}`;
+  }
   detailEpisodeWatched(episode: Episode): boolean {
-    const entry = this.detailEpisodeProgressEntry(episode);
-    return !!entry && (entry.watched === true || this.progressPercent(entry) >= WATCHED_PROGRESS_PERCENT);
+    return this.watchedFromLibraryAndProgress(this.libraryStateFor(episode.contentKey), this.detailEpisodeProgressEntry(episode));
   }
   blurUnwatchedEpisode(episode: Episode): boolean {
     return !!this.playbackPrefs.preferences().blurUnwatched && !this.detailEpisodeWatched(episode);
@@ -2815,18 +3011,88 @@ export class LibraryComponent implements OnInit {
       const nextEpisode = episodes.find(episode => episode.contentKey === nextUpEntry.contentKey);
       if (nextEpisode) return nextEpisode;
     }
-    const watchedKeys = new Set(this.progress().filter(entry => entry.kind === 'episode' && !entry.nextUp && (entry.watched === true || this.progressPercent(entry) >= WATCHED_PROGRESS_PERCENT)).map(entry => entry.contentKey));
-    return episodes.find(episode => episode.contentKey && !watchedKeys.has(episode.contentKey)) || episodes[0];
+    return episodes.find(episode => !!episode.contentKey && !this.detailEpisodeWatched(episode)) || episodes[0];
   }
   detailEpisodeIsPrimary(episode: Episode): boolean {
     const continueEpisode = this.detailContinueEpisode();
     if (continueEpisode) return continueEpisode.id === episode.id;
-    return this.detailPrimaryEpisode()?.id === episode.id;
+    const primary = this.detailPrimaryEpisode();
+    if (!primary || this.detailEpisodeWatched(primary)) return false;
+    return primary.id === episode.id;
   }
   detailEpisodeActionLabel(episode: Episode): string {
     const entry = this.detailEpisodeProgressEntry(episode);
     const percent = entry ? this.progressPercent(entry) : 0;
     return `${percent > 0 && percent < WATCHED_PROGRESS_PERCENT ? 'Continuar' : 'Reproducir'} ${this.episodeCode(episode)}`;
+  }
+  detailSeasonWatchedCount(): number { return this.detailSeasonWatchedTargets().length; }
+  detailPreviousWatchedCount(): number { return this.detailPreviousWatchedTargets().length; }
+  canMarkSelectedSeasonWatched(): boolean {
+    return !this.detailBulkBusy() && this.runtimeSupports('library-bulk-actions') && this.detailSeasonWatchedTargets().length > 0;
+  }
+  canMarkPreviousEpisodesWatched(): boolean {
+    return !this.detailBulkBusy() && this.runtimeSupports('library-bulk-actions') && this.detailPreviousWatchedTargets().length > 0;
+  }
+  seasonWatchedBulkTitle(): string {
+    const season = this.selectedSeason();
+    if (season === null) return '';
+    const count = this.detailSeasonWatchedCount();
+    if (!count) return `Marcar temporada ${season} como vista: ya está vista.`;
+    return `Marcar temporada ${season} como vista: ${count} ${count === 1 ? 'episodio pendiente' : 'episodios pendientes'}.`;
+  }
+  previousEpisodesBulkTitle(): string {
+    const primary = this.detailPrimaryEpisode();
+    const count = this.detailPreviousWatchedCount();
+    if (!primary) return 'Marcar capítulos anteriores como vistos: no hay capítulos anteriores.';
+    if (!count) return `Marcar capítulos anteriores como vistos: no hay capítulos pendientes antes de ${this.episodeCode(primary)}.`;
+    return `Marcar capítulos anteriores como vistos: ${count} ${count === 1 ? 'capítulo pendiente' : 'capítulos pendientes'} antes de ${this.episodeCode(primary)}.`;
+  }
+  markSelectedSeasonWatched(): void {
+    if (!this.canMarkSelectedSeasonWatched()) return;
+    const season = this.selectedSeason();
+    if (season === null) return;
+    this.markDetailEpisodesWatched('season', this.detailSeasonWatchedTargets(), `Temporada ${season}`);
+  }
+  markPreviousEpisodesWatched(): void {
+    if (!this.canMarkPreviousEpisodesWatched()) return;
+    const primary = this.detailPrimaryEpisode();
+    if (!primary) return;
+    this.markDetailEpisodesWatched('previous', this.detailPreviousWatchedTargets(), `anteriores a ${this.episodeCode(primary)}`);
+  }
+  private markDetailEpisodesWatched(kind: 'season' | 'previous', episodes: Episode[], label: string): void {
+    if (this.detailBulkBusy() || !this.runtimeSupports('library-bulk-actions')) return;
+    const keys = Array.from(new Set(episodes.map(episode => episode.contentKey).filter((key): key is string => !!key)));
+    if (!keys.length) return;
+    this.detailBulkBusy.set(kind);
+    this.detailBulkError.set('');
+    this.detailBulkNotice.set('');
+    this.detailBulkRequest?.unsubscribe();
+    this.detailBulkRequest = this.api.setLibraryItemsState(keys, 'watched').pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: result => {
+        const states = Array.isArray(result.states) ? result.states : [];
+        this.libraryStates.update(values => {
+          const next = { ...values };
+          for (const state of states) if (state?.contentKey) next[state.contentKey] = state;
+          return next;
+        });
+        const failed = states.filter(state => state.syncStatus === 'failed').length;
+        const pending = states.filter(state => state.syncStatus === 'pending').length;
+        const count = states.length;
+        let notice = kind === 'season'
+          ? `${label} marcada como vista (${count} ${count === 1 ? 'episodio' : 'episodios'}).`
+          : `Capítulos ${label} marcados como vistos (${count} ${count === 1 ? 'episodio' : 'episodios'}).`;
+        if (failed) notice += ` ${failed} no se ${failed === 1 ? 'pudo' : 'pudieron'} enviar a Trakt.`;
+        else if (pending) notice += ' Sincronización con Trakt pendiente.';
+        this.detailBulkNotice.set(notice);
+        this.detailBulkError.set('');
+        this.loadProgress(true);
+      },
+      error: err => {
+        this.detailBulkError.set(this.safeMessage(err, 'No se pudieron marcar los episodios como vistos.'));
+        this.detailBulkBusy.set('');
+      },
+      complete: () => this.detailBulkBusy.set(''),
+    });
   }
   metadataGenreText(): string { return this.metadata()?.metadata?.genres?.map(genre => genre.name).join(' · ') || ''; }
   metadataCreditText(): string { return this.metadata()?.metadata?.credits?.map(person => person.character ? `${person.name} (${person.character})` : person.name).join(' · ') || ''; }
@@ -2873,6 +3139,8 @@ export class LibraryComponent implements OnInit {
     this.favoriteActionError.set('');
     this.routeResolveGeneration++;
     this.versionSelectionGeneration++;
+    this.detailBulkRequest?.unsubscribe();
+    this.detailBulkBusy.set(''); this.detailBulkError.set(''); this.detailBulkNotice.set('');
     this.episodesRequest?.unsubscribe(); this.metadataRequest?.unsubscribe(); this.metadataSeasonRequest?.unsubscribe(); this.versionsRequest?.unsubscribe(); this.versionsCursorValue = ''; this.detailVersions.set([]); this.versionsLoading.set(false); this.versionsHasMore.set(false); this.versionsPartial.set(false); this.versionsError.set(''); this.episodesLoading.set(false); this.detailFor.set(null); this.episodesFor.set(null); this.episodes.set([]); this.selectedSeason.set(null); this.metadata.set(null); this.metadataSeason.set(null); this.detailTrigger = null;
   }
   async closeDetail(restoreFocus = true): Promise<void> {
@@ -2897,6 +3165,8 @@ export class LibraryComponent implements OnInit {
     this.homeRequest?.unsubscribe();
     this.homeCategoryRequest?.unsubscribe();
     this.homeFeaturedRequest?.unsubscribe();
+    this.homeFeaturedMetadataCache.clear();
+    this.homeFeaturedIndex.set(0);
     this.homeLoadingSourceId = null;
     this.homeLoadedSourceId = null;
     this.homeLoadedAt = 0;
@@ -2967,6 +3237,7 @@ export class LibraryComponent implements OnInit {
     if (!force && (this.homeLoadingSourceId === source.id || fresh)) return;
     if (!force && !this.catalogStatus()) this.checkHomeCatalogStatus(source.id);
     if (force) this.homeLoadedSourceId = null;
+    this.homeFeaturedIndex.set(0);
 
     this.homeRequest?.unsubscribe();
     this.homeCategoryRequest?.unsubscribe();
@@ -3089,8 +3360,6 @@ export class LibraryComponent implements OnInit {
             this.homeLoadingSourceId = null;
             this.homeLoading.set(false);
             this.updateHomeRequestStatus(allRows, recommendationFailures);
-            const featured = this.homeFeatured();
-            if (featured) this.loadHomeFeaturedMetadata(source, featured, generation);
           }).catch(() => {
             if (generation !== this.homeRequestGeneration || this.source()?.id !== source.id) return;
             this.homeRecommendations.set(allRows);
@@ -3132,15 +3401,23 @@ export class LibraryComponent implements OnInit {
   }
 
   private loadHomeFeaturedMetadata(source: Source, item: CatalogItem, generation: number): void {
+    const cacheKey = `${source.id}:${item.kind}:${item.id}:${this.accountLanguage()}`;
+    const cached = this.homeFeaturedMetadataCache.get(cacheKey);
     this.homeFeaturedRequest?.unsubscribe();
-    this.homeFeaturedMetadata.set(null);
     this.homeFeaturedBackdropFailed.set(false);
+    if (cached) {
+      this.homeFeaturedMetadata.set(cached);
+      return;
+    }
+    this.homeFeaturedMetadata.set(null);
     this.homeFeaturedRequest = this.api.recommendationMetadata(source.id, item.kind as 'movie' | 'series', item.id)
       .pipe(catchError(() => of(null)), takeUntilDestroyed(this.destroyRef))
       .subscribe(metadata => {
+        const value = metadata?.metadata || null;
+        if (value) this.homeFeaturedMetadataCache.set(cacheKey, value);
         const current = this.homeFeatured();
         if (generation !== this.homeRequestGeneration || this.source()?.id !== source.id || current?.kind !== item.kind || current?.id !== item.id) return;
-        this.homeFeaturedMetadata.set(metadata?.metadata || null);
+        this.homeFeaturedMetadata.set(value);
       });
   }
 
@@ -3396,6 +3673,7 @@ export class LibraryComponent implements OnInit {
     void this.toggleReminder('series', seriesId, title, detail);
   }
   private loadProgress(force = false): void {
+    this.loadWatchedMovieKeys();
     if (!force && this.progressLoading() && this.progressRequest && !this.progressRequest.closed) return;
     this.progressRequest?.unsubscribe();
     if (this.progressArtworkRetryTimer) clearTimeout(this.progressArtworkRetryTimer);
@@ -3838,7 +4116,7 @@ export class LibraryComponent implements OnInit {
     }
   }
   requestLibraryAction(event: MouseEvent, contentKey: string | undefined, title: string, action: LibraryItemAction, trigger?: HTMLElement | null): void {
-    if (!contentKey || this.libraryActionBusy(contentKey)) return;
+    if (!contentKey || this.libraryActionBusy(contentKey) || this.detailBulkBusy()) return;
     this.libraryConfirmTrigger = trigger ?? event.currentTarget as HTMLElement;
     this.libraryActionErrors.update(values => ({ ...values, [contentKey]: '' }));
     if (action === 'unwatched' || action === 'restart') {

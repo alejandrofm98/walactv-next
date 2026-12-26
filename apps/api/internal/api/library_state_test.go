@@ -55,6 +55,151 @@ func TestPutLibraryItemStatePersistsViewingActions(t *testing.T) {
 	}
 }
 
+func TestPutLibraryItemsStateMarksWatchedAtomically(t *testing.T) {
+	f := newTraktPreferencesFixture(t)
+	ctx := context.Background()
+	first := strings.Repeat("a", 64)
+	second := strings.Repeat("b", 64)
+	for _, key := range []string{first, second} {
+		if _, err := f.pool.Exec(ctx, `INSERT INTO progress(user_id,content_key,title,kind,position_seconds,duration_seconds,playback_id,trakt_sync_status)
+			VALUES($1,$2,'Bulk viewing fixture','episode',20,100,'fixture-playback','local')`, f.userID, key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO library_item_state(user_id,content_key,kind,watched,hidden,action_sequence,last_action,trakt_sync_status)
+		VALUES($1,$2,'episode',false,true,2,'hidden','not_applicable')`, f.userID, first); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"action":"watched","contentKeys":["` + first + `","` + second + `","` + first + `"]}`
+	r := sessionRequest(http.MethodPut, "/api/v1/library/items/bulk-state", f.userID, strings.NewReader(body))
+	w := httptest.NewRecorder()
+	f.api.putLibraryItemsState(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("bulk watched returned %d: %s", w.Code, w.Body.String())
+	}
+	var result struct {
+		Action string `json:"action"`
+		States []struct {
+			ContentKey string `json:"contentKey"`
+			Watched    bool   `json:"watched"`
+			Hidden     bool   `json:"hidden"`
+			Sequence   int64  `json:"sequence"`
+			SyncStatus string `json:"syncStatus"`
+		} `json:"states"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || result.Action != "watched" || len(result.States) != 2 {
+		t.Fatalf("bulk response: %s (%v)", w.Body.String(), err)
+	}
+	for _, state := range result.States {
+		if !state.Watched || state.Hidden || state.SyncStatus != "not_applicable" {
+			t.Fatalf("unexpected bulk state: %+v", state)
+		}
+		if state.ContentKey == first && state.Sequence != 3 {
+			t.Fatalf("existing state sequence = %d, want 3", state.Sequence)
+		}
+		if state.ContentKey == second && state.Sequence != 1 {
+			t.Fatalf("new state sequence = %d, want 1", state.Sequence)
+		}
+	}
+	var progressRows, watchedRows, hiddenRows int
+	if err := f.pool.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM progress WHERE user_id=$1 AND content_key=ANY($2::text[])),
+		(SELECT count(*) FROM library_item_state WHERE user_id=$1 AND content_key=ANY($2::text[]) AND watched),
+		(SELECT count(*) FROM library_item_state WHERE user_id=$1 AND content_key=ANY($2::text[]) AND hidden)`,
+		f.userID, []string{first, second}).Scan(&progressRows, &watchedRows, &hiddenRows); err != nil {
+		t.Fatal(err)
+	}
+	if progressRows != 0 || watchedRows != 2 || hiddenRows != 0 {
+		t.Fatalf("bulk persistence progress=%d watched=%d hidden=%d", progressRows, watchedRows, hiddenRows)
+	}
+	states, err := f.api.libraryItemStatesForKeys(ctx, f.userID, []string{first, second})
+	if err != nil || len(states) != 2 || states[first]["watched"] != true || states[second]["watched"] != true {
+		t.Fatalf("library states lookup = %#v (%v)", states, err)
+	}
+}
+
+func TestPutLibraryItemsStateRejectsForeignKeysWithoutChanges(t *testing.T) {
+	f := newTraktPreferencesFixture(t)
+	ctx := context.Background()
+	owned := strings.Repeat("c", 64)
+	foreign := strings.Repeat("d", 64)
+	if _, err := f.pool.Exec(ctx, `INSERT INTO progress(user_id,content_key,title,kind,position_seconds,duration_seconds,playback_id,trakt_sync_status)
+		VALUES($1,$2,'Owned episode','episode',20,100,'owned-playback','local')`, f.userID, owned); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"action":"watched","contentKeys":["` + owned + `","` + foreign + `"]}`
+	r := sessionRequest(http.MethodPut, "/api/v1/library/items/bulk-state", f.userID, strings.NewReader(body))
+	w := httptest.NewRecorder()
+	f.api.putLibraryItemsState(w, r)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("foreign bulk action returned %d: %s", w.Code, w.Body.String())
+	}
+	var progressRows, stateRows int
+	if err := f.pool.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM progress WHERE user_id=$1 AND content_key=$2),
+		(SELECT count(*) FROM library_item_state WHERE user_id=$1 AND content_key=ANY($3::text[]))`,
+		f.userID, owned, []string{owned, foreign}).Scan(&progressRows, &stateRows); err != nil {
+		t.Fatal(err)
+	}
+	if progressRows != 1 || stateRows != 0 {
+		t.Fatalf("rejected bulk action changed rows progress=%d states=%d", progressRows, stateRows)
+	}
+	r = sessionRequest(http.MethodPut, "/api/v1/library/items/bulk-state", f.userID, strings.NewReader(`{"action":"unwatched","contentKeys":["`+owned+`"]}`))
+	w = httptest.NewRecorder()
+	f.api.putLibraryItemsState(w, r)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("unsupported bulk action returned %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestGetLibraryWatchedReturnsCompletedMoviesAndRespectsUnwatched(t *testing.T) {
+	f := newTraktPreferencesFixture(t)
+	ctx := context.Background()
+	stateWatched := strings.Repeat("1", 64)
+	progressWatched := strings.Repeat("2", 64)
+	explicitUnwatched := strings.Repeat("3", 64)
+	episodeWatched := strings.Repeat("4", 64)
+	if _, err := f.pool.Exec(ctx, `INSERT INTO library_item_state(user_id,content_key,kind,watched,updated_at)
+		VALUES($1,$2,'movie',true,now()),($1,$3,'episode',true,now())`, f.userID, stateWatched, episodeWatched); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO progress(user_id,content_key,title,kind,position_seconds,duration_seconds,updated_at,trakt_sync_status)
+		VALUES($1,$2,'Completed movie','movie',96,100,now()-interval '1 hour','local'),
+		      ($1,$3,'Explicit unwatched','movie',96,100,now()-interval '1 hour','local')`, f.userID, progressWatched, explicitUnwatched); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO library_item_state(user_id,content_key,kind,watched,updated_at)
+		VALUES($1,$2,'movie',false,now())`, f.userID, explicitUnwatched); err != nil {
+		t.Fatal(err)
+	}
+	r := sessionRequest(http.MethodGet, "/api/v1/library/watched?kind=movie", f.userID, nil)
+	w := httptest.NewRecorder()
+	f.api.getLibraryWatched(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("watched lookup returned %d: %s", w.Code, w.Body.String())
+	}
+	var result struct {
+		Kind        string   `json:"kind"`
+		ContentKeys []string `json:"contentKeys"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || result.Kind != "movie" {
+		t.Fatalf("watched response: %s (%v)", w.Body.String(), err)
+	}
+	found := map[string]bool{}
+	for _, key := range result.ContentKeys {
+		found[key] = true
+	}
+	if !found[stateWatched] || !found[progressWatched] || found[explicitUnwatched] || found[episodeWatched] || len(found) != 2 {
+		t.Fatalf("watched movie keys = %#v", result.ContentKeys)
+	}
+	r = sessionRequest(http.MethodGet, "/api/v1/library/watched?kind=series", f.userID, nil)
+	w = httptest.NewRecorder()
+	f.api.getLibraryWatched(w, r)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("invalid watched kind returned %d", w.Code)
+	}
+}
+
 func TestPutProgressAcceptsActivePlaybackWithoutRAMCatalogEntry(t *testing.T) {
 	f := newTraktPreferencesFixture(t)
 	contentKey := strings.Repeat("d", 64)

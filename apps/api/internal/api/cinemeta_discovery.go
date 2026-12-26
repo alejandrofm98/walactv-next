@@ -491,6 +491,18 @@ func (s *cinemetaService) invalidateUser(userID string) {
 	delete(s.userRequests, userID)
 }
 
+func (s *cinemetaService) invalidateSession(userID, sessionHash string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	seen := map[*discoveryContext]bool{}
+	for _, state := range s.contexts {
+		if state.userID == userID && state.sessionHash == sessionHash && !seen[state] {
+			seen[state] = true
+			s.removeContextLocked(state)
+		}
+	}
+}
+
 func (s *cinemetaService) invalidateSource(sourceID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

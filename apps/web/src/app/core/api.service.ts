@@ -1,7 +1,7 @@
 import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
-import { AccountPreferences, AdminUser, AppNotification, CatalogKind, CatalogLanguage, CatalogPage, CatalogStatus, Category, ContentFeedback, DiscoveryPage, Episode, EpisodeSegments, Favorite, HomeRowPreference, ItemVersionsPage, LibraryItemAction, LibraryItemState, ListKind, LiveChannelNavigation, LiveGuide, MetadataResponse, Playback, PlaybackDiagnostic, PlaybackKind, PlaybackPreferences, Progress, ProgressResponse, Reminder, RuntimeVersion, SeriesContinuation, SeriesFollow, Session, Source, SportsEventsResponse, TraktDeviceAuthorization, TraktDevicePoll, TraktStatus, TranscodePlayback, UserList, UserListItem, VodTracks } from '../models';
+import { AccountPreferences, AccountSession, AdminUser, AppNotification, CatalogKind, CatalogLanguage, CatalogPage, CatalogStatus, Category, ContentFeedback, DiscoveryPage, Episode, EpisodeListResponse, EpisodeSegments, Favorite, HomeRowPreference, ItemVersionsPage, LibraryBulkStateResponse, LibraryItemAction, LibraryItemState, ListKind, LiveChannelNavigation, LiveGuide, MetadataResponse, Playback, PlaybackDiagnostic, PlaybackKind, PlaybackPreferences, Progress, ProgressResponse, Reminder, RuntimeVersion, SeriesContinuation, SeriesFollow, Session, Source, SportsEventsResponse, TraktDeviceAuthorization, TraktDevicePoll, TraktStatus, TranscodePlayback, UserList, UserListItem, VodTracks } from '../models';
 
 const BASE = '/api/v1';
 
@@ -20,6 +20,8 @@ export class ApiService {
   }
   me(): Observable<Session> { return this.http.get<Session>(`${BASE}/auth/me`); }
   logout(): Observable<void> { return this.http.post<void>(`${BASE}/auth/logout`, {}, { headers: this.writeHeaders }); }
+  accountSessions(): Observable<{ sessions: AccountSession[] }> { return this.http.get<{ sessions: AccountSession[] }>(`${BASE}/account/sessions`); }
+  revokeAccountSession(id: string): Observable<void> { return this.http.delete<void>(`${BASE}/account/sessions/${encodeURIComponent(id)}`, { headers: this.writeHeaders }); }
   adminUsers(): Observable<{ users: AdminUser[] }> { return this.http.get<{ users: AdminUser[] }>(`${BASE}/admin/users`); }
   resetAdminUserPassword(userId: string, password: string, passwordConfirm: string): Observable<void> {
     return this.http.put<void>(`${BASE}/admin/users/${encodeURIComponent(userId)}/password`, { password, passwordConfirm }, { headers: this.writeHeaders });
@@ -125,8 +127,8 @@ export class ApiService {
     if (cursor) params = params.set('cursor', cursor);
     return this.http.get<ItemVersionsPage>(`${BASE}/sources/${encodeURIComponent(sourceId)}/items/${kind}/${encodeURIComponent(itemId)}/versions`, { params });
   }
-  episodes(sourceId: string, seriesId: string): Observable<{ episodes: Episode[] }> {
-    return this.http.get<{ episodes: Episode[] }>(`${BASE}/sources/${encodeURIComponent(sourceId)}/series/${encodeURIComponent(seriesId)}/episodes`);
+  episodes(sourceId: string, seriesId: string): Observable<EpisodeListResponse> {
+    return this.http.get<EpisodeListResponse>(`${BASE}/sources/${encodeURIComponent(sourceId)}/series/${encodeURIComponent(seriesId)}/episodes`);
   }
   episodeSegments(sourceId: string, seriesId: string, episodeId: string): Observable<EpisodeSegments> {
     return this.http.get<EpisodeSegments>(`${BASE}/sources/${encodeURIComponent(sourceId)}/series/${encodeURIComponent(seriesId)}/episodes/${encodeURIComponent(episodeId)}/segments`);
@@ -187,8 +189,14 @@ export class ApiService {
   setLibraryItemState(contentKey: string, action: LibraryItemAction, confirmHistoryRemoval = false): Observable<LibraryItemState> {
     return this.http.put<LibraryItemState>(`${BASE}/library/items/${encodeURIComponent(contentKey)}/state`, { action, ...(confirmHistoryRemoval ? { confirmHistoryRemoval: true } : {}) }, { headers: this.writeHeaders });
   }
+  setLibraryItemsState(contentKeys: string[], action: 'watched' = 'watched'): Observable<LibraryBulkStateResponse> {
+    return this.http.put<LibraryBulkStateResponse>(`${BASE}/library/items/bulk-state`, { action, contentKeys }, { headers: this.writeHeaders });
+  }
   libraryItemState(contentKey: string): Observable<LibraryItemState> {
     return this.http.get<LibraryItemState>(`${BASE}/library/items/${encodeURIComponent(contentKey)}/state`);
+  }
+  libraryWatched(kind: 'movie' | 'episode' = 'movie'): Observable<{ kind: 'movie' | 'episode'; contentKeys: string[] }> {
+    return this.http.get<{ kind: 'movie' | 'episode'; contentKeys: string[] }>(`${BASE}/library/watched`, { params: { kind } });
   }
   saveNextUp(previousContentKey: string, episode: Episode): Observable<{ contentKey: string }> {
     if (!episode.contentKey) return new Observable(subscriber => { subscriber.error(new Error('NEXT_UP_CONTENT_KEY_REQUIRED')); });

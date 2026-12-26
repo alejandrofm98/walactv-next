@@ -1,4 +1,4 @@
-import { Component, DestroyRef, ElementRef, HostListener, Injector, Input, afterNextRender, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, ElementRef, HostListener, Injector, Input, afterNextRender, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import type { CatalogItem, HomeRowPreference, LibraryItemAction, Progress } from '../../models';
@@ -32,6 +32,9 @@ export class LibraryHomeComponent {
   readonly feedbackItem = signal<CatalogItem | null>(null);
   readonly moodOpen = signal(false);
   readonly moodChoice = signal('familia');
+  readonly featuredPaused = signal(typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  readonly featuredHovered = signal(false);
+  private static readonly featuredRotationMs = 9000;
   readonly moods: MoodChoice[] = [
     { id: 'ligero', label: 'Algo ligero', note: 'Comedia o romance para desconectar', genres: ['comedia', 'romance', 'comedy'] },
     { id: 'intenso', label: 'Algo intenso', note: 'Drama o thriller que te deje pensando', genres: ['drama', 'thriller', 'suspense', 'ciencia ficción', 'science fiction', 'crimen'] },
@@ -44,7 +47,7 @@ export class LibraryHomeComponent {
     const prefs = this.host.homeRowPrefs();
     const order = new Map(prefs.map((row, index) => [row.id, index]));
     const visibility = new Map(prefs.map(row => [row.id, row.visible]));
-    return this.host.homeRecommendations()
+    return this.host.homeVisibleRecommendations()
       .filter(row => visibility.get(row.id) !== false)
       .map(row => ({ ...row, items: row.items.filter(item => !item.contentKey || !this.host.isContentDismissed(item.contentKey)) }))
       .filter(row => row.items.length > 0)
@@ -53,7 +56,7 @@ export class LibraryHomeComponent {
   readonly moodResults = computed<CatalogItem[]>(() => {
     const choice = this.moods.find(mood => mood.id === this.moodChoice()) || this.moods[2];
     const items = new Map<string, CatalogItem>();
-    for (const row of this.host.homeRecommendations()) {
+    for (const row of this.host.homeVisibleRecommendations()) {
       for (const item of row.items) {
         if (!item.contentKey || this.host.isContentDismissed(item.contentKey)) continue;
         const key = item.kind + ':' + item.id;
@@ -80,6 +83,35 @@ export class LibraryHomeComponent {
 
   constructor() {
     this.destroyRef.onDestroy(() => { this.menuResizeObserver?.disconnect(); this.unlockBodyScroll(); });
+    effect(onCleanup => {
+      if (!this.host) return;
+      const poolSize = this.host.homeFeaturedPool().length;
+      const activeIndex = this.host.homeFeaturedActiveIndex();
+      const paused = this.featuredPaused() || this.featuredHovered() || this.host.homeLoading() || this.menuEntry() || this.editOpen() || this.moodOpen() || this.feedbackItem();
+      if (poolSize < 2 || paused) return;
+      const timer = setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
+        if (this.host.homeFeaturedActiveIndex() !== activeIndex) return;
+        this.host.advanceHomeFeatured(1);
+      }, LibraryHomeComponent.featuredRotationMs);
+      onCleanup(() => clearInterval(timer));
+    });
+  }
+
+  previousFeatured(): void { this.host.advanceHomeFeatured(-1); }
+  nextFeatured(): void { this.host.advanceHomeFeatured(1); }
+  selectFeatured(index: number): void { this.host.selectHomeFeatured(index); }
+  toggleFeaturedPaused(): void { this.featuredPaused.update(value => !value); }
+  onFeaturedMouseEnter(): void { this.featuredHovered.set(true); }
+  onFeaturedMouseLeave(): void { this.featuredHovered.set(false); }
+  onFeaturedFocusIn(event: FocusEvent): void {
+    const target = event.target as HTMLElement | null;
+    if (target?.matches?.(':focus-visible')) this.featuredHovered.set(true);
+  }
+  onFeaturedFocusOut(event: FocusEvent): void {
+    const next = event.relatedTarget as Node | null;
+    const current = event.currentTarget as HTMLElement | null;
+    if (!next || !current?.contains(next)) this.featuredHovered.set(false);
   }
 
   setContentFeedbackAction(item: CatalogItem, action: 'like' | 'seen' | 'dismiss'): void {

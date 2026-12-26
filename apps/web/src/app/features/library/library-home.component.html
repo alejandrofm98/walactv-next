@@ -22,8 +22,8 @@
               </div>
             </header>
 
-            @if (host.homeFeatured(); as featured) {
-              <section class="home-featured" aria-labelledby="home-feature-title" [class.home-featured-backdrop-failed]="host.homeFeaturedBackdropFailed()" [class.home-featured-poster-mode]="(!host.homeFeaturedMetadata()?.backdropUrl || host.homeFeaturedBackdropFailed()) && host.hasFeaturedPoster(featured)">
+            @for (featured of host.homeFeaturedItems(); track featured.kind + ':' + featured.id) {
+              <section class="home-featured" aria-labelledby="home-feature-title" [class.home-featured-backdrop-failed]="host.homeFeaturedBackdropFailed()" [class.home-featured-poster-mode]="(!host.homeFeaturedMetadata()?.backdropUrl || host.homeFeaturedBackdropFailed()) && host.hasFeaturedPoster(featured)" (mouseenter)="onFeaturedMouseEnter()" (mouseleave)="onFeaturedMouseLeave()" (focusin)="onFeaturedFocusIn($event)" (focusout)="onFeaturedFocusOut($event)">
                 @if (host.homeFeaturedMetadata()?.backdropUrl && !host.homeFeaturedBackdropFailed()) {
                   <img class="home-featured-backdrop" [src]="host.homeFeaturedMetadata()?.backdropUrl" alt="" aria-hidden="true" loading="eager" (error)="host.markHomeBackdropFailed()">
                 }
@@ -45,6 +45,20 @@
                     <a class="home-featured-primary" [routerLink]="host.itemUrl(featured)" [state]="host.contentNavigationState(featured.kind + ':' + featured.id)" [attr.data-content-key]="featured.kind + ':' + featured.id" (click)="host.rememberCatalogContext($event, featured.kind + ':' + featured.id)"><svg aria-hidden="true"><use href="/icons.svg#play"/></svg>{{ host.homeText('viewOptions') }}</a>
                     <button class="home-featured-secondary" (click)="host.selectSection(featured.kind)">Ver {{ featured.kind === 'movie' ? 'películas' : 'series' }}</button>
                   </div>
+                  @if (host.homeFeaturedPool().length > 1) {
+                    <div class="home-featured-controls" role="group" aria-label="Títulos destacados">
+                      <button type="button" class="home-featured-nav" (click)="previousFeatured()" aria-label="Título destacado anterior"><svg aria-hidden="true"><use href="/icons.svg#chevron-left"/></svg></button>
+                      <span class="home-featured-dots" role="group" aria-label="Elegir título destacado">
+                        @for (option of host.homeFeaturedPool(); track option.kind + ':' + option.id; let index = $index) {
+                          <button type="button" class="home-featured-dot" [class.is-active]="host.homeFeaturedActiveIndex() === index" [attr.aria-label]="'Mostrar ' + host.displayTitle(option.title, option.kind)" [attr.aria-current]="host.homeFeaturedActiveIndex() === index ? 'true' : null" (click)="selectFeatured(index)"></button>
+                        }
+                      </span>
+                      <button type="button" class="home-featured-nav" (click)="nextFeatured()" aria-label="Siguiente título destacado"><svg aria-hidden="true"><use href="/icons.svg#chevron-right"/></svg></button>
+                      <button type="button" class="home-featured-nav home-featured-toggle" (click)="toggleFeaturedPaused()" [attr.aria-label]="featuredPaused() ? 'Reanudar cambio automático' : 'Pausar cambio automático'" [attr.aria-pressed]="featuredPaused()">
+                        <svg aria-hidden="true"><use [attr.href]="featuredPaused() ? '/icons.svg#play' : '/icons.svg#pause'"/></svg>
+                      </button>
+                    </div>
+                  }
                 </div>
               </section>
             }
@@ -93,14 +107,14 @@
               </section>
             }
 
-            @if (host.homeLoading() && !host.homeRecommendations().length) {
+            @if (host.homeLoading() && !host.homeVisibleRecommendations().length) {
               <div class="home-recommendation-loading" role="status" [attr.aria-label]="host.homeText('loadingRecommendations')">
                 <div class="home-feature-skeleton"></div>
                 <section class="home-skeleton-shelf" aria-hidden="true"><span></span><div><i></i><i></i><i></i><i></i></div></section>
                 <section class="home-skeleton-shelf" aria-hidden="true"><span></span><div><i></i><i></i><i></i><i></i></div></section>
               </div>
             }
-            @if (host.homeLoading() && host.homeRecommendations().length) { <p class="home-loading-note" role="status">{{ host.homeText('updatingRecommendations') }}</p> }
+            @if (host.homeLoading() && host.homeVisibleRecommendations().length) { <p class="home-loading-note" role="status">{{ host.homeText('updatingRecommendations') }}</p> }
             @if (host.homeLoadWarning()) {
               <div class="home-feedback home-feedback-warning" role="status"><span>{{ host.homeText('someRecommendationsFailed') }}</span><button type="button" (click)="host.retryHome()" [disabled]="host.homeLoading()">{{ host.homeLoading() ? host.homeText('updating') : host.homeText('retry') }}</button></div>
             }
@@ -141,9 +155,9 @@
 
             @if (!host.homeLoading() && host.homeLoadError()) {
               <section class="home-state home-state-error" role="alert"><span class="home-state-icon" aria-hidden="true"><svg><use href="/icons.svg#alert"/></svg></span><div><h2>{{ host.homeText('recommendationsUnavailable') }}</h2><div class="home-state-actions"><button class="home-featured-primary" (click)="host.retryHome()">{{ host.homeText('retry') }}</button><button class="home-featured-secondary" (click)="host.selectSection('movie')">{{ host.homeText('movies') }}</button><button class="home-featured-secondary" (click)="host.selectSection('series')">{{ host.homeText('series') }}</button></div></div></section>
-            } @else if (!host.homeLoading() && !host.homeRecommendations().length && !host.progress().length) {
+            } @else if (!host.homeLoading() && !host.homeVisibleRecommendations().length && !host.progress().length) {
               <section class="home-state home-state-empty"><span class="home-state-icon" aria-hidden="true"><svg><use href="/icons.svg#movie"/></svg></span><div><h2>{{ host.homeText('noRecommendations') }}</h2><div class="home-state-actions"><button class="home-featured-primary" (click)="host.selectSection('movie')">{{ host.homeText('movies') }}</button><button class="home-featured-secondary" (click)="host.selectSection('series')">{{ host.homeText('series') }}</button><button class="home-featured-secondary" (click)="host.retryHome()">{{ host.homeText('tryAgain') }}</button></div></div></section>
-            } @else if (!host.homeLoading() && !host.homeRecommendations().length && host.progress().length && !host.homeLoadError()) {
+            } @else if (!host.homeLoading() && !host.homeVisibleRecommendations().length && host.progress().length && !host.homeLoadError()) {
               <section class="home-state home-state-empty"><span class="home-state-icon" aria-hidden="true"><svg><use href="/icons.svg#movie"/></svg></span><div><h2>{{ host.homeText('noMoreRecommendations') }}</h2><div class="home-state-actions"><button class="home-featured-secondary" (click)="host.selectSection('movie')">{{ host.homeText('movies') }}</button><button class="home-featured-secondary" (click)="host.selectSection('series')">{{ host.homeText('series') }}</button><button class="home-featured-secondary" (click)="host.retryHome()">{{ host.homeText('retry') }}</button></div></div></section>
             }
           </section>

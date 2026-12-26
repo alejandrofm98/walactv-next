@@ -409,6 +409,14 @@
 .session-copy strong { color: var(--color-text); font-size: 0.875rem; font-weight: 600; }
 .session-copy small { color: var(--color-text-muted); font-size: 0.75rem; }
 
+.account-sessions-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; width: 100%; }
+.account-session-item { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 11px 0; border-bottom: 1px solid var(--color-line); }
+.account-session-item:last-child { border-bottom: 0; }
+.account-session-copy { flex: 1; min-width: 160px; display: flex; flex-direction: column; gap: 2px; line-height: 1.4; }
+.account-session-copy strong { color: var(--color-text); font-size: 0.875rem; font-weight: 600; overflow-wrap: anywhere; }
+.account-session-copy small { color: var(--color-text-muted); font-size: 0.75rem; line-height: 1.45; }
+.account-session-current { display: inline-flex; align-items: center; padding: 4px 10px; border: 1px solid color-mix(in srgb, var(--color-live) 45%, transparent); border-radius: var(--radius-pill); color: var(--color-live); font-size: 0.7188rem; font-weight: 650; }
+
 @media (max-width: 1024px) {
   .settings-grid { column-gap: 38px; }
 }

@@ -84,6 +84,7 @@ type category struct {
 type playback struct {
 	ID                   string
 	UserID               string
+	SessionHash          string
 	SourceID             string
 	Fingerprint          string
 	ExpiresAt            time.Time
@@ -819,7 +820,19 @@ func (a *API) getEpisodes(w http.ResponseWriter, r *http.Request) {
 	if a.cfg.DB != nil {
 		a.attachAutomaticEpisodeIdentities(r.Context(), sess.User.ID, src.ID, seriesID, eps)
 	}
-	writeJSON(w, 200, map[string]any{"episodes": eps})
+	states := map[string]map[string]any{}
+	if len(eps) > 0 {
+		keys := make([]string, 0, len(eps))
+		for _, episode := range eps {
+			if episode.ContentKey != "" {
+				keys = append(keys, episode.ContentKey)
+			}
+		}
+		if loaded, err := a.libraryItemStatesForKeys(r.Context(), sess.User.ID, keys); err == nil {
+			states = loaded
+		}
+	}
+	writeJSON(w, 200, map[string]any{"episodes": eps, "states": states})
 }
 
 func (s *source) view() SourceView {

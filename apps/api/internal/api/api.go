@@ -12,14 +12,12 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"golang.org/x/crypto/bcrypt"
 )
 
 type Config struct {
@@ -74,8 +72,11 @@ type API struct {
 }
 
 const (
-	sessionIdleDuration     = 30 * time.Minute
-	sessionAbsoluteDuration = 12 * time.Hour
+	sessionIdleDuration           = 30 * time.Minute
+	sessionAbsoluteDuration       = 12 * time.Hour
+	deviceSessionIdleDuration     = 30 * 24 * time.Hour
+	deviceSessionAbsoluteDuration = 180 * 24 * time.Hour
+	deviceSessionRenewInterval    = 24 * time.Hour
 )
 
 const apiContractVersion = 1
@@ -84,9 +85,12 @@ var apiContractCapabilities = []string{
 	"admin-users",
 	"cinemeta-discovery",
 	"content-feedback",
+	"device-sessions",
 	"episode-segments",
 	"external-epg",
 	"home-personalization",
+	"home-watched-filter",
+	"library-bulk-actions",
 	"library-item-state",
 	"continue-watching-next-up",
 	"live-channel-navigation",
@@ -120,6 +124,8 @@ type user struct {
 
 type session struct {
 	User       user
+	ID         string
+	Kind       string
 	CSRF       string
 	Token      string
 	Absolute   time.Time
@@ -303,8 +309,11 @@ func (a *API) routes() {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 	a.mux.HandleFunc("POST /api/v1/auth/login", a.login)
+	a.mux.HandleFunc("POST /api/v1/auth/device", a.deviceLogin)
 	a.mux.Handle("GET /api/v1/auth/me", a.auth(http.HandlerFunc(a.me)))
 	a.mux.Handle("POST /api/v1/auth/logout", a.auth(a.csrf(http.HandlerFunc(a.logout))))
+	a.mux.Handle("GET /api/v1/account/sessions", a.auth(http.HandlerFunc(a.listAccountSessions)))
+	a.mux.Handle("DELETE /api/v1/account/sessions/{id}", a.auth(a.csrf(http.HandlerFunc(a.revokeAccountSession))))
 	a.mux.Handle("GET /api/v1/account/preferences", a.auth(http.HandlerFunc(a.getAccountPreferences)))
 	a.mux.Handle("PUT /api/v1/account/preferences", a.auth(a.csrf(http.HandlerFunc(a.putAccountPreferences))))
 	a.mux.Handle("GET /api/v1/account/playback-preferences", a.auth(http.HandlerFunc(a.getPlaybackPreferences)))
@@ -335,8 +344,10 @@ func (a *API) routes() {
 	a.mux.Handle("DELETE /api/v1/series-follows/{id}", a.auth(a.csrf(http.HandlerFunc(a.deleteSeriesFollow))))
 	a.mux.Handle("GET /api/v1/progress", a.auth(http.HandlerFunc(a.listProgress)))
 	a.mux.Handle("PUT /api/v1/progress", a.auth(a.csrf(http.HandlerFunc(a.putProgress))))
+	a.mux.Handle("PUT /api/v1/library/items/bulk-state", a.auth(a.csrf(http.HandlerFunc(a.putLibraryItemsState))))
 	a.mux.Handle("PUT /api/v1/library/items/{contentKey}/state", a.auth(a.csrf(http.HandlerFunc(a.putLibraryItemState))))
 	a.mux.Handle("GET /api/v1/library/items/{contentKey}/state", a.auth(http.HandlerFunc(a.getLibraryItemState)))
+	a.mux.Handle("GET /api/v1/library/watched", a.auth(http.HandlerFunc(a.getLibraryWatched)))
 	a.mux.Handle("PUT /api/v1/library/items/{contentKey}/next-up", a.auth(a.csrf(http.HandlerFunc(a.putLibraryNextUp))))
 	a.mux.Handle("GET /api/v1/integrations/trakt", a.auth(http.HandlerFunc(a.traktStatus)))
 	a.mux.Handle("POST /api/v1/integrations/trakt/device", a.auth(a.csrf(http.HandlerFunc(a.startTraktDeviceAuthorization))))
@@ -411,34 +422,9 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "INVALID_INPUT", "Solicitud de inicio de sesión no válida.")
 		return
 	}
-	input.Username = strings.TrimSpace(input.Username)
-	limitKey := a.loginAttempts.key(a.cfg.SessionSecret, loginClientID(r), input.Username)
-	if retryAfter, limited := a.loginAttempts.begin(limitKey, time.Now()); limited {
-		seconds := max(1, int((retryAfter+time.Second-1)/time.Second))
-		w.Header().Set("Retry-After", strconv.Itoa(seconds))
-		w.Header().Set("Cache-Control", "no-store")
-		writeError(w, http.StatusTooManyRequests, "LOGIN_RATE_LIMITED", "Demasiados intentos. Espera antes de volver a intentarlo.")
-		return
-	}
-	ctx, cancel := requestContext(r, 5*time.Second)
-	defer cancel()
-	var u user
-	var passwordHash string
-	err := a.cfg.DB.QueryRow(ctx, "SELECT id,username,role,password_hash FROM users WHERE username=$1", input.Username).Scan(&u.ID, &u.Username, &u.Role, &passwordHash)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		writeError(w, http.StatusServiceUnavailable, "UNAVAILABLE", "Servicio no disponible.")
-		return
-	}
-	passwordMatches := false
-	if errors.Is(err, pgx.ErrNoRows) {
-		_ = bcrypt.CompareHashAndPassword(dummyLoginPasswordHash, []byte(input.Password))
-	} else if cost, costErr := bcrypt.Cost([]byte(passwordHash)); costErr != nil || cost < bcrypt.MinCost || cost > bcrypt.MaxCost {
-		_ = bcrypt.CompareHashAndPassword(dummyLoginPasswordHash, []byte(input.Password))
-	} else {
-		passwordMatches = bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(input.Password)) == nil
-	}
-	if errors.Is(err, pgx.ErrNoRows) || !passwordMatches {
-		writeError(w, http.StatusUnauthorized, "INVALID_CREDENTIALS", "Usuario o contraseña incorrectos.")
+	username := strings.TrimSpace(input.Username)
+	u, limitKey, ok := a.verifyLoginCredentials(w, r, username, input.Password)
+	if !ok {
 		return
 	}
 	token, err := randomToken(32)
@@ -448,6 +434,8 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	}
 	csrf := csrfToken(a.cfg.SessionSecret, token)
 	now := time.Now().UTC()
+	ctx, cancel := requestContext(r, 5*time.Second)
+	defer cancel()
 	if _, err := a.cfg.DB.Exec(ctx, `INSERT INTO sessions(token_hash,user_id,idle_expires_at,absolute_expires_at)
 		VALUES($1,$2,$3,$4)`, hashToken(token), u.ID, now.Add(sessionIdleDuration), now.Add(sessionAbsoluteDuration)); err != nil {
 		writeError(w, http.StatusInternalServerError, "INTERNAL", "No se pudo crear la sesión")
@@ -516,8 +504,8 @@ func (a *API) auth(next http.Handler) http.Handler {
 		defer cancel()
 		var s session
 		var expires, absolute time.Time
-		err = a.cfg.DB.QueryRow(ctx, `SELECT u.id,u.username,u.role,s.idle_expires_at,s.absolute_expires_at
-			FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1`, hashToken(cookie.Value)).Scan(&s.User.ID, &s.User.Username, &s.User.Role, &expires, &absolute)
+		err = a.cfg.DB.QueryRow(ctx, `SELECT u.id,u.username,u.role,s.id,s.session_kind,s.idle_expires_at,s.absolute_expires_at
+			FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1`, hashToken(cookie.Value)).Scan(&s.User.ID, &s.User.Username, &s.User.Role, &s.ID, &s.Kind, &expires, &absolute)
 		now := time.Now().UTC()
 		if errors.Is(err, pgx.ErrNoRows) {
 			a.private.guide.purgeSession(hex.EncodeToString(hashToken(cookie.Value)))
@@ -536,22 +524,33 @@ func (a *API) auth(next http.Handler) http.Handler {
 			writeError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Se requiere iniciar sesión.")
 			return
 		}
-		// Refresh the sliding inactivity deadline on every authenticated request.
-		// The absolute session cap still bounds the total lifetime.
-		newExpiry := minTime(now.Add(sessionIdleDuration), absolute)
-		// The absolute cap can keep the idle deadline unchanged during the
-		// final minutes of a session; avoid rewriting the same value.
-		if newExpiry.After(expires) {
-			tag, updateErr := a.cfg.DB.Exec(ctx, `UPDATE sessions SET idle_expires_at=$2 WHERE token_hash=$1 AND idle_expires_at>now() AND absolute_expires_at>now()`, hashToken(cookie.Value), newExpiry)
-			if updateErr != nil {
-				writeError(w, http.StatusServiceUnavailable, "UNAVAILABLE", "Servicio no disponible.")
-				return
-			}
-			if tag.RowsAffected() != 1 {
-				a.private.guide.purgeSession(hex.EncodeToString(hashToken(cookie.Value)))
-				http.SetCookie(w, &http.Cookie{Name: "walactv_session", Value: "", Path: "/", HttpOnly: true, Secure: strings.HasPrefix(a.cfg.Origin, "https://"), SameSite: http.SameSiteStrictMode, MaxAge: -1})
-				writeError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Se requiere iniciar sesión.")
-				return
+		// Refresh the sliding inactivity deadline. Device sessions renew at most
+		// once per day so TV traffic does not write on every request; the
+		// absolute session cap still bounds the total lifetime.
+		kind := s.Kind
+		if kind == "" {
+			kind = "web"
+		}
+		idleDuration := sessionIdleDuration
+		shouldRefresh := true
+		if kind == "device" {
+			idleDuration = deviceSessionIdleDuration
+			shouldRefresh = expires.Sub(now) <= deviceSessionIdleDuration-deviceSessionRenewInterval
+		}
+		if shouldRefresh {
+			newExpiry := minTime(now.Add(idleDuration), absolute)
+			if newExpiry.After(expires) {
+				tag, updateErr := a.cfg.DB.Exec(ctx, `UPDATE sessions SET idle_expires_at=$2 WHERE token_hash=$1 AND idle_expires_at>now() AND absolute_expires_at>now()`, hashToken(cookie.Value), newExpiry)
+				if updateErr != nil {
+					writeError(w, http.StatusServiceUnavailable, "UNAVAILABLE", "Servicio no disponible.")
+					return
+				}
+				if tag.RowsAffected() != 1 {
+					a.private.guide.purgeSession(hex.EncodeToString(hashToken(cookie.Value)))
+					http.SetCookie(w, &http.Cookie{Name: "walactv_session", Value: "", Path: "/", HttpOnly: true, Secure: strings.HasPrefix(a.cfg.Origin, "https://"), SameSite: http.SameSiteStrictMode, MaxAge: -1})
+					writeError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Se requiere iniciar sesión.")
+					return
+				}
 			}
 		}
 		a.private.mu.Lock()

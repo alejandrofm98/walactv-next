@@ -127,6 +127,12 @@ func (s *iptvVersionsService) invalidateUser(userID string) {
 	s.invalidate(func(state *versionCursorState) bool { return state.userID == userID })
 }
 
+func (s *iptvVersionsService) invalidateSession(userID, sessionHash string) {
+	s.invalidate(func(state *versionCursorState) bool {
+		return state.userID == userID && state.sessionHash == sessionHash
+	})
+}
+
 func (s *iptvVersionsService) invalidateSource(sourceID string) {
 	s.invalidate(func(state *versionCursorState) bool { return state.sourceID == sourceID })
 }

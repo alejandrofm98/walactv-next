@@ -322,6 +322,44 @@
 .detail-select-label select:hover { border-color: var(--color-line-strong); }
 .detail-select-label select:focus-visible { border-color: var(--color-accent); box-shadow: var(--focus-ring); }
 .detail-season-overview { max-width: 68ch; margin-bottom: 20px; color: var(--color-text-muted); font-size: 0.8125rem; line-height: 1.58; }
+.detail-bulk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 16px;
+}
+.detail-bulk-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--color-text) 3%, transparent);
+  color: var(--color-text-soft);
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.18s var(--ease-out), border-color 0.18s var(--ease-out), color 0.18s var(--ease-out);
+}
+.detail-bulk-action:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--color-accent) 55%, var(--color-line));
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+.detail-bulk-action:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.detail-bulk-action:disabled { opacity: 0.55; cursor: not-allowed; }
+.detail-bulk-action svg { width: 15px; height: 15px; flex: none; }
+.detail-bulk-status,
+.detail-bulk-error { flex-basis: 100%; margin: 2px 0 0; font-size: 0.75rem; line-height: 1.45; }
+.detail-bulk-status { color: var(--color-success); }
+.detail-bulk-error { color: var(--color-danger); }
 
 /* ---------- versiones ---------- */
 .detail-versions, .detail-season-section { scroll-margin-top: 86px; }
@@ -691,6 +729,8 @@
   .detail-select-label { flex: 1 1 140px; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
   .detail-select-label select { width: 100%; min-width: 0; max-width: none; }
   .detail-season-overview { margin-bottom: 16px; font-size: 0.75rem; }
+  .detail-bulk-actions { align-items: stretch; }
+  .detail-bulk-action { flex: 1 1 100%; justify-content: flex-start; }
   .detail-resume { grid-template-columns: 1fr; margin-bottom: 18px; }
   .detail-resume-art { aspect-ratio: 16 / 9; min-height: 0; }
   .detail-resume-copy { padding: 14px 16px 16px; }

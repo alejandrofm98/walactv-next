@@ -164,7 +164,7 @@
                     <p class="library-state-error" role="alert">{{ message }} <button type="button" (click)="host.loadLibraryItemState(contentKey, true)">Reintentar</button></p>
                   }
                   @if (host.libraryStateFor(contentKey); as state) {
-                    <p class="library-state-message" role="status">{{ host.libraryStateLabel(state) }}</p>
+                    <p class="library-state-message" role="status">{{ host.detailMovieStateLabel(state, contentKey) }}</p>
                     @if (state.syncStatus === 'pending' || state.syncStatus === 'failed') {
                       <p class="library-sync-message" [class.is-pending]="state.syncStatus === 'pending'" [class.is-failed]="state.syncStatus === 'failed'">{{ host.librarySyncDescription(state) }}</p>
                     }
@@ -172,7 +172,7 @@
                       <button class="library-refresh" type="button" (click)="host.loadLibraryItemState(contentKey, true)">Actualizar estado de Trakt</button>
                     }
                     <div class="library-action-buttons">
-                      @if (!state.watched) {
+                      @if (!host.detailContentWatched(contentKey)) {
                         <button type="button" (click)="host.requestLibraryAction($event, contentKey, host.metadata()?.metadata?.title || host.detailFor()?.title || 'película', 'watched')" [disabled]="host.libraryActionBusy(contentKey)"><svg aria-hidden="true"><use href="/icons.svg#check"/></svg>Marcar visto</button>
                       } @else {
                         <button type="button" (click)="host.requestLibraryAction($event, contentKey, host.metadata()?.metadata?.title || host.detailFor()?.title || 'película', 'unwatched')" [disabled]="host.libraryActionBusy(contentKey)"><svg aria-hidden="true"><use href="/icons.svg#eye-off"/></svg>Marcar como no visto</button>
@@ -211,6 +211,20 @@
                     }
                   </div>
                 </header>
+                @if (host.runtimeSupports('library-bulk-actions') && host.selectedSeason() !== null && host.filteredEpisodes().length) {
+                  <div class="detail-bulk-actions" role="group" aria-label="Acciones rápidas de visionado">
+                    <button type="button" class="detail-bulk-action" (click)="host.markSelectedSeasonWatched()" [disabled]="!host.canMarkSelectedSeasonWatched()" [attr.title]="host.seasonWatchedBulkTitle()" [attr.aria-label]="host.seasonWatchedBulkTitle()">
+                      <svg aria-hidden="true"><use href="/icons.svg#check"/></svg>
+                      <span>{{ host.detailBulkBusy() === 'season' ? 'Guardando temporada…' : 'Marcar temporada como vista' }}</span>
+                    </button>
+                    <button type="button" class="detail-bulk-action" (click)="host.markPreviousEpisodesWatched()" [disabled]="!host.canMarkPreviousEpisodesWatched()" [attr.title]="host.previousEpisodesBulkTitle()" [attr.aria-label]="host.previousEpisodesBulkTitle()">
+                      <svg aria-hidden="true"><use href="/icons.svg#check"/></svg>
+                      <span>{{ host.detailBulkBusy() === 'previous' ? 'Guardando anteriores…' : 'Marcar capítulos anteriores como vistos' }}</span>
+                    </button>
+                    @if (host.detailBulkNotice()) { <p class="detail-bulk-status" role="status">{{ host.detailBulkNotice() }}</p> }
+                    @if (host.detailBulkError()) { <p class="detail-bulk-error" role="alert">{{ host.detailBulkError() }}</p> }
+                  </div>
+                }
                 @if (host.metadataSeason()?.season?.overview; as seasonOverview) {
                   <p class="detail-season-overview">{{ seasonOverview }}</p>
                 }

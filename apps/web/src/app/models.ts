@@ -42,6 +42,14 @@ export type LibrarySection = CatalogKind | 'home' | 'events' | 'favorites' | 'se
 export interface User { id: string; username: string; role: string; }
 export interface AdminUser { id: string; username: string; createdAt: string; }
 export interface Session { user: User; csrfToken: string; }
+export interface AccountSession {
+  id: string;
+  kind: 'web' | 'device';
+  deviceName?: string;
+  createdAt: string;
+  expiresAt: string;
+  current: boolean;
+}
 export interface AccountLanguageOption { code: string; name: string; catalogLanguage: string; }
 export interface AccountPreferences { language: string; languages: AccountLanguageOption[]; progressSource: 'trakt'|'local'; }
 export type PlaybackAudioLanguage = 'es' | 'en' | 'original';
@@ -87,6 +95,7 @@ export interface ItemVersionsPage { items: CatalogItem[]; nextCursor?: string; h
 export interface CatalogLanguage { id: string; name: string; }
 export interface CatalogStatus { status: 'empty' | 'syncing' | 'ready' | 'error'; updatedAt?: string; lastSucceededAt?: string; nextSyncAt?: string; errorCode?: string; counts: Record<CatalogKind, number>; }
 export interface Episode { id: string; title: string; season: number; episode: number; containerExtension: string; contentKey?: string; externalId?: string; }
+export interface EpisodeListResponse { episodes: Episode[]; states?: Record<string, LibraryItemState>; }
 export interface Playback { id: string; url: string; format: 'hls' | 'file'; title: string; contentKey: string; identityKeys?: string[]; expiresAt: string; }
 export interface PlaybackSegment { startSeconds: number; endSeconds: number; }
 export interface EpisodeSegments { status: 'ready' | 'empty' | 'unavailable'; intro?: PlaybackSegment; recap?: PlaybackSegment; outro?: PlaybackSegment; postCredits?: PlaybackSegment; }
@@ -119,6 +128,7 @@ export interface ProgressDestination { sourceId: string; itemId: string; seriesI
 export type LibrarySyncStatus = 'not_applicable' | 'pending' | 'synced' | 'failed';
 export type LibraryItemAction = 'watched' | 'unwatched' | 'hidden' | 'restart';
 export interface LibraryItemState { contentKey: string; kind: 'movie'|'episode'; action: LibraryItemAction | null; watched: boolean; hidden: boolean; sequence: number; updatedAt: string | null; syncStatus: LibrarySyncStatus; syncErrorCode?: string; }
+export interface LibraryBulkStateResponse { action: 'watched'; contentKeys: string[]; updatedAt: string; states: LibraryItemState[]; }
 export interface Progress { progressId?: string; contentKey: string; title: string; catalogTitle?: string; kind: LibraryKind; positionSeconds: number; durationSeconds: number; progressPercent?: number; identityKeys?: string[]; posterUrl?: string; backdropUrl?: string; imageUrl?: string; updatedAt: string; syncStatus?: 'pending'|'sent'|'skipped'|'local'|'failed'|'stale'; resolutionStatus?: 'exact'|'ambiguous'|'unavailable'; destination?: ProgressDestination; watched?: boolean; hidden?: boolean; nextUp?: boolean; librarySyncStatus?: LibrarySyncStatus; librarySyncErrorCode?: string; libraryActionSequence?: number; libraryUpdatedAt?: string; }
 export type TraktIntegrationState = 'not_configured' | 'configuration_required' | 'disconnected' | 'authorization_in_progress' | 'connected' | 'sync_pending' | 'degraded' | 'reauthorization_required';
 export type TraktHealthState = 'unknown' | 'healthy' | 'degraded' | 'reauthorization_required';

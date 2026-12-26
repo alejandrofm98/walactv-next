@@ -216,7 +216,11 @@ export class PlayerComponent implements OnInit, OnDestroy {
     return Math.round(Math.min(1, Math.max(0, level)) * 100);
   });
   readonly volumeLabel = computed(() => this.volumeOff() ? `Activar sonido (${this.volumeRestorePercent()}%)` : 'Silenciar');
-  readonly volumeIconHref = computed(() => this.volumeOff() ? '/icons.svg#volume-off' : this.volumeSliderPercent() <= 50 ? '/icons.svg#volume-low' : '/icons.svg#volume');
+  readonly volumeIconHref = computed(() => {
+    // La consulta evita que un service worker antiguo sirva el sprite sin volume-low.
+    const sprite = '/icons.svg?v=2';
+    return this.volumeOff() ? `${sprite}#volume-off` : this.volumeSliderPercent() <= 50 ? `${sprite}#volume-low` : `${sprite}#volume`;
+  });
   readonly fullscreen = signal(false);
   readonly nativeFullscreen = signal(false);
   readonly pictureInPicture = signal(false);
