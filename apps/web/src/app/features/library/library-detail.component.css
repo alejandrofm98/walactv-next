@@ -427,10 +427,7 @@
 .detail-resume-copy h3 { margin-bottom: 6px; font-family: var(--font-display); font-size: 1.75rem; font-weight: 400; line-height: 1.02; }
 .detail-resume-copy .detail-episode-meta { margin-bottom: 8px; }
 .detail-resume-overview {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
+  overflow-wrap: anywhere;
   margin-bottom: 12px;
   color: var(--color-text-soft);
   font-size: 0.8125rem;
@@ -537,10 +534,7 @@
 .detail-meta-item.detail-meta-rating svg { fill: #f0c36d; stroke: none; }
 .detail-meta-format { font-family: var(--font-mono); }
 .detail-episode-overview {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
+  overflow-wrap: anywhere;
   color: var(--color-text-muted);
   font-size: 0.8125rem;
   line-height: 1.5;
@@ -699,7 +693,6 @@
   .detail-resume-art { aspect-ratio: 16 / 9; min-height: 0; }
   .detail-resume-copy { padding: 14px 16px 16px; }
   .detail-resume-copy h3 { font-size: 1.55rem; }
-  .detail-resume-overview { -webkit-line-clamp: 3; }
   .detail-episode-main { grid-template-columns: 112px minmax(0, 1fr) 32px; align-items: start; gap: 11px; padding: 12px 2px; }
   .detail-episode-still { border-radius: 8px; }
   .detail-still-code { left: 5px; top: 5px; padding: 1px 4px; font-size: 0.5625rem; }
@@ -709,7 +702,7 @@
   .detail-episode-meta { gap: 3px 8px; font-size: 0.625rem; }
   .detail-meta-item svg { width: 11px; height: 11px; }
   .detail-meta-code { font-size: 0.625rem; }
-  .detail-episode-overview { -webkit-line-clamp: 2; font-size: 0.75rem; line-height: 1.45; }
+  .detail-episode-overview { font-size: 0.75rem; line-height: 1.45; }
   .detail-episode-play { width: 32px; height: 32px; border: 0; background: rgba(246, 241, 233, 0.05); }
   .detail-episode-play svg { width: 13px; height: 13px; }
   .detail-episode-actions .favorite,

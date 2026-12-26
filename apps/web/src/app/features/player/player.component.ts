@@ -2067,8 +2067,8 @@ export class PlayerComponent implements OnInit, OnDestroy {
       const state = await firstValueFrom(this.api.setLibraryItemState(playback.contentKey, 'watched'));
       viewedSaved = true;
       this.naturalEndSavedPlaybackId = playback.id;
-      if (state.syncStatus === 'pending') this.traktSyncWarning.set('Marcado como visto localmente. El historial de Trakt está pendiente.');
-      else if (state.syncStatus === 'failed') this.traktSyncWarning.set('Marcado como visto localmente, pero Trakt no pudo sincronizarlo.');
+      if (state.syncStatus === 'failed') this.traktSyncWarning.set('Marcado como visto localmente, pero Trakt no pudo sincronizarlo.');
+      else this.traktSyncWarning.set('');
     } catch {
       this.traktSyncWarning.set('No se pudo guardar el estado de visto al finalizar.');
     }
@@ -2159,8 +2159,8 @@ export class PlayerComponent implements OnInit, OnDestroy {
       const state = await firstValueFrom(this.api.setLibraryItemState(playback.contentKey, 'watched'));
       if (!this.isCurrentNextEpisodeContext(context)) return false;
       this.naturalEndSavedPlaybackId = context.playbackId;
-      if (state.syncStatus === 'pending') this.traktSyncWarning.set('Marcado como visto localmente. El historial de Trakt está pendiente.');
-      else if (state.syncStatus === 'failed') this.traktSyncWarning.set('Marcado como visto localmente, pero Trakt no pudo sincronizarlo.');
+      if (state.syncStatus === 'failed') this.traktSyncWarning.set('Marcado como visto localmente, pero Trakt no pudo sincronizarlo.');
+      else this.traktSyncWarning.set('');
       return true;
     } catch {
       this.finalProgressConfirmed = false;
@@ -3227,9 +3227,8 @@ export class PlayerComponent implements OnInit, OnDestroy {
 
   private applyProgressSyncStatus(status: 'pending'|'sent'|'skipped'|'local'|'failed'|'stale'|undefined, playbackId: string, sequence: number): void {
     if (this.closing || this.playback()?.id !== playbackId || this.progressSequence !== sequence) return;
-    if (status === 'pending') this.traktSyncWarning.set('El progreso local está guardado y pendiente de sincronizar con Trakt.');
-    else if (status === 'failed') this.traktSyncWarning.set('El progreso local se guardó, pero no pudo ponerse en cola para Trakt. Vuelve a intentarlo más tarde.');
-    else if (status === 'sent' || status === 'local' || status === 'skipped') this.traktSyncWarning.set('');
+    if (status === 'failed') this.traktSyncWarning.set('El progreso local se guardó, pero no pudo ponerse en cola para Trakt. Vuelve a intentarlo más tarde.');
+    else if (status === 'pending' || status === 'sent' || status === 'local' || status === 'skipped' || status === 'stale') this.traktSyncWarning.set('');
   }
 
   private applyProgressSyncFailure(playbackId: string, sequence: number, target: 'progress' | 'trakt'): void {
