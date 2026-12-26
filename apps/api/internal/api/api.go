@@ -95,6 +95,7 @@ var apiContractCapabilities = []string{
 	"continue-watching-next-up",
 	"live-channel-navigation",
 	"live-guide-batch",
+	"live-guide-groups",
 	"live-playback-diagnostics",
 	"m3u-playlist-sources",
 	"named-lists",

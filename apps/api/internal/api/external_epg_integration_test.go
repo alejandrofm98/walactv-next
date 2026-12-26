@@ -100,6 +100,7 @@ func TestExternalEPGSyncAndGuideIntegration(t *testing.T) {
 			`<channel id="M+Accion.es"><display-name>ES - M+ Acción</display-name></channel>` +
 			xmlTVProgramme("LA1.es", "Ahora La 1", start, end) +
 			xmlTVProgramme("LA1.es", "Siguiente La 1", end, nextEnd) +
+			xmlTVProgramme("LA1.es", "Futuro La 1", now.Add(72*time.Hour), now.Add(73*time.Hour)) +
 			xmlTVProgramme("M+Accion.es", "Ahora Accion", start, end) +
 			xmlTVProgramme("M+Accion.es", "Siguiente Accion", end, nextEnd) +
 			`</tv>`
@@ -124,7 +125,7 @@ func TestExternalEPGSyncAndGuideIntegration(t *testing.T) {
 			case "get_live_categories":
 				return jsonResponse(http.StatusOK, `[{"category_id":"1","category_name":"ES| TDT"}]`), nil
 			case "get_live_streams":
-				return jsonResponse(http.StatusOK, `[{"stream_id":"840257","name":"La 1","category_id":"1","epg_channel_id":"LA1.es"},{"stream_id":"840255","name":"M+ Acción","category_id":"1","epg_channel_id":"MPlusAccion.es"},{"stream_id":"840072","name":"Mega","category_id":"1","epg_channel_id":"Mega.es"}]`), nil
+				return jsonResponse(http.StatusOK, `[{"stream_id":"840257","name":"La 1","category_id":"1","epg_channel_id":"LA1.es"},{"stream_id":"840258","name":"ES: LA 1 HD","category_id":"1","epg_channel_id":"LA1.es"},{"stream_id":"840255","name":"M+ Acción","category_id":"1","epg_channel_id":"MPlusAccion.es"},{"stream_id":"840259","name":"GO: M+ ACCIÓN RAW","category_id":"1","epg_channel_id":"movistaraccion.es"},{"stream_id":"840260","name":"ES: MOVISTAR ACCION HD","category_id":"1","epg_channel_id":"MovistarAccion.es"},{"stream_id":"840072","name":"Mega","category_id":"1","epg_channel_id":"Mega.es"}]`), nil
 			case "get_vod_categories", "get_vod_streams", "get_series_categories", "get_series":
 				return jsonResponse(http.StatusOK, `[]`), nil
 			case "get_short_epg":
@@ -160,11 +161,11 @@ func TestExternalEPGSyncAndGuideIntegration(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT succeeded_at,error_code,channel_count,program_count FROM external_epg_feeds WHERE feed_key=$1`, externalEPGFeedKey(feedURL)).Scan(&succeeded, &errorCode, &channelCount, &programCount); err != nil {
 		t.Fatal(err)
 	}
-	if succeeded == nil || errorCode != "" || channelCount != 2 || programCount != 4 {
+	if succeeded == nil || errorCode != "" || channelCount != 2 || programCount != 5 {
 		t.Fatalf("unexpected feed state: succeeded=%v code=%q channels=%d programs=%d", succeeded, errorCode, channelCount, programCount)
 	}
 	var cannedKeys int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM external_epg_programs WHERE feed_key=$1 AND channel_key IN ('la1es','macciones')`, externalEPGFeedKey(feedURL)).Scan(&cannedKeys); err != nil || cannedKeys != 4 {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM external_epg_programs WHERE feed_key=$1 AND channel_key IN ('la1es','macciones')`, externalEPGFeedKey(feedURL)).Scan(&cannedKeys); err != nil || cannedKeys != 5 {
 		t.Fatalf("programmes were not stored under canonical keys: count=%d err=%v", cannedKeys, err)
 	}
 
@@ -175,8 +176,67 @@ func TestExternalEPGSyncAndGuideIntegration(t *testing.T) {
 		t.Fatalf("catalog sync failed: %v", err)
 	}
 	var mappingCount int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM source_live_epg_ids WHERE source_id=$1 AND generation=1 AND epg_channel_id IN ('LA1.es','MPlusAccion.es','Mega.es')`, sourceID).Scan(&mappingCount); err != nil || mappingCount != 3 {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM source_live_epg_ids WHERE source_id=$1 AND generation=1 AND epg_channel_id IN ('LA1.es','MPlusAccion.es','movistaraccion.es','MovistarAccion.es','Mega.es')`, sourceID).Scan(&mappingCount); err != nil || mappingCount != 6 {
 		t.Fatalf("catalog sync did not persist epg_channel_id mappings: count=%d err=%v", mappingCount, err)
+	}
+	groupedPage := func(page, pageSize int) (int, map[string]any) {
+		url := fmt.Sprintf("/api/v1/sources/%s/items?type=live&guide=1&grouped=1&page=%d&pageSize=%d", sourceID, page, pageSize)
+		r := sessionRequest(http.MethodGet, url, userID, nil)
+		r.SetPathValue("id", sourceID)
+		w := httptest.NewRecorder()
+		a.getItems(w, r)
+		var payload map[string]any
+		if w.Code == http.StatusOK {
+			if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return w.Code, payload
+	}
+	status, grouped := groupedPage(1, 40)
+	if status != http.StatusOK || grouped["grouped"] != true || grouped["total"] != float64(2) {
+		t.Fatalf("unexpected grouped guide page: status=%d payload=%+v", status, grouped)
+	}
+	rawItems, _ := grouped["items"].([]any)
+	if len(rawItems) != 2 {
+		t.Fatalf("expected two grouped channels, got %d: %+v", len(rawItems), rawItems)
+	}
+	groupVariants := map[string][]string{}
+	for _, raw := range rawItems {
+		item, _ := raw.(map[string]any)
+		variants, _ := item["variants"].([]any)
+		ids := make([]string, 0, len(variants))
+		for _, rawVariant := range variants {
+			variant, _ := rawVariant.(map[string]any)
+			if _, nested := variant["variants"]; nested {
+				t.Fatalf("variant must not embed nested variants: %+v", variant)
+			}
+			id, _ := variant["id"].(string)
+			ids = append(ids, id)
+		}
+		groupVariants[fmt.Sprint(item["id"])] = ids
+		sort.Strings(ids)
+		if len(ids) != 2 && len(ids) != 3 {
+			t.Fatalf("unexpected variant count for %v: %v", item["id"], ids)
+		}
+	}
+	allVariants := make([]string, 0, 5)
+	for _, ids := range groupVariants {
+		allVariants = append(allVariants, ids...)
+	}
+	sort.Strings(allVariants)
+	if strings.Join(allVariants, ",") != "840255,840257,840258,840259,840260" {
+		t.Fatalf("grouped variants missing or duplicated: %v (groups=%+v)", allVariants, groupVariants)
+	}
+	status, secondGrouped := groupedPage(2, 1)
+	secondItems, _ := secondGrouped["items"].([]any)
+	if status != http.StatusOK || secondGrouped["grouped"] != true || secondGrouped["total"] != float64(2) || len(secondItems) != 1 || secondGrouped["hasMore"] != false {
+		t.Fatalf("unexpected paginated grouped response: status=%d payload=%+v", status, secondGrouped)
+	}
+	status, firstGroupedPage := groupedPage(1, 1)
+	firstItems, _ := firstGroupedPage["items"].([]any)
+	if status != http.StatusOK || firstGroupedPage["grouped"] != true || firstGroupedPage["total"] != float64(2) || len(firstItems) != 1 || firstGroupedPage["hasMore"] != true {
+		t.Fatalf("unexpected first grouped page: status=%d payload=%+v", status, firstGroupedPage)
 	}
 
 	requestGuide := func(channelID string) liveGuide {
@@ -194,7 +254,7 @@ func TestExternalEPGSyncAndGuideIntegration(t *testing.T) {
 		}
 		return payload
 	}
-	batchReq := sessionRequest(http.MethodGet, "/api/v1/sources/"+sourceID+"/live/guides?ids=840257,840255,840072", userID, nil)
+	batchReq := sessionRequest(http.MethodGet, "/api/v1/sources/"+sourceID+"/live/guides?ids=840257,840255,840259,840072", userID, nil)
 	batchReq.SetPathValue("id", sourceID)
 	batchW := httptest.NewRecorder()
 	a.getLiveGuidesBatch(batchW, batchReq)
@@ -205,7 +265,7 @@ func TestExternalEPGSyncAndGuideIntegration(t *testing.T) {
 	if err := json.Unmarshal(batchW.Body.Bytes(), &batch); err != nil {
 		t.Fatal(err)
 	}
-	if len(batch.Guides) != 3 || batch.Guides["840257"].Current == nil || batch.Guides["840255"].Current == nil || batch.Guides["840072"].Current == nil || batch.Guides["840072"].Current.Title != "Proveedor Mega" {
+	if len(batch.Guides) != 4 || batch.Guides["840257"].Current == nil || batch.Guides["840255"].Current == nil || batch.Guides["840259"].Current == nil || batch.Guides["840072"].Current == nil || batch.Guides["840072"].Current.Title != "Proveedor Mega" {
 		t.Fatalf("unexpected batch guides: %+v", batch)
 	}
 	if providerCalls.Load() != 1 {
@@ -215,6 +275,11 @@ func TestExternalEPGSyncAndGuideIntegration(t *testing.T) {
 	la1 := requestGuide("840257")
 	if la1.Status != "ready" || la1.Current == nil || la1.Current.Title != "Ahora La 1" || la1.Next == nil || la1.Next.Title != "Siguiente La 1" || len(la1.Programs) != 2 {
 		t.Fatalf("unexpected La 1 guide: %+v", la1)
+	}
+	for _, program := range la1.Programs {
+		if program.Title == "Futuro La 1" {
+			t.Fatalf("guide exposed programme beyond the 24h future window: %+v", la1)
+		}
 	}
 	accion := requestGuide("840255")
 	if accion.Status != "ready" || accion.Current == nil || accion.Current.Title != "Ahora Accion" {

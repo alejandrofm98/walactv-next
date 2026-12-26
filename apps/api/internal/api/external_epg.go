@@ -34,6 +34,7 @@ const (
 	externalEPGRetryInterval        = 15 * time.Minute
 	externalEPGCheckInterval        = 15 * time.Minute
 	externalEPGGuidePastWindow      = 24 * time.Hour
+	externalEPGGuideFutureWindow    = 24 * time.Hour
 	externalEPGGuideRowLimit        = 512
 	externalEPGTitleRuneLimit       = 240
 	externalEPGDescriptionRuneLimit = 600
@@ -159,13 +160,24 @@ func canonicalEPGChannelID(value string) string {
 // the stored XMLTV programmes.
 var externalEPGRawAliases = map[string]string{
 	"CanalAndalucia.es":      "CanalSurAndalucia.es",
+	"CastillalaManchaTV.es":  "CMM.es",
 	"CazaPesca.es":           "CazayPesca.es",
+	"ClanTVE.es":             "Clan.es",
+	"clantve.es":             "Clan.es",
+	"canalhollywood.es":      "Hollywood.es",
+	"NationalGeographic.es":  "NatGeo.es",
 	"cazapesca.es":           "CazayPesca.es",
+	"DAZNF14K.es":            "DAZNF1.es",
+	"MovistarAccion.es":      "M+Accion.es",
+	"MovistarCine.es":        "M+Estrenos.es",
+	"MovistarCineEspanol.es": "MPlusCineEspanol.es",
 	"MovistarClasicos.es":    "M+Clasicos.es",
 	"movistarclasicos.es":    "M+Clasicos.es",
+	"MovistarComedia.es":     "M+Comedia.es",
 	"MovistarDeportes1.es":   "M+Deportes1.es",
 	"MovistarDeportes2.es":   "M+Deportes2.es",
 	"MovistarDeportes3.es":   "M+Deportes3.es",
+	"MovistarDrama.es":       "M+Drama.es",
 	"MovistarSeries1.es":     "M+Hits.es",
 	"movistarseries.es":      "M+Series.es",
 	"NavarraTV.es":           "NavarraTelevision.es",
@@ -175,15 +187,19 @@ var externalEPGRawAliases = map[string]string{
 	"crimeinvestigation.es":  "Crimen+Investigacion.es",
 	"dkissalt.es":            "DKISS.es",
 	"mezzolivehd.es":         "MezzoLive.es",
-	"mlaliga1.es":            "M+LaLigaTV.es",
+	"mlaliga1.es":            "mlaliga.es",
+	"MPlusLaligaTV2.es":      "mlaliga2.es",
+	"MPlusLaligaTV4.es":      "mlaliga4.es",
+	"mlaligauhd.es":          "mlaliga.es",
 	"mlaligahypermotion.es":  "laligatvhypermotion.es",
 	"mlaligahypermotion2.es": "laligatvhypermotion2.es",
 	"mlaligahypermotion3.es": "laligatvhypermotion3.es",
 	"mligadecampeones1.es":   "M+LigadeCampeones.es",
 	"moviestardrama.es":      "M+Drama.es",
-	"movistardcine.es":       "movistarcineñ.es",
+	"movistardcine.es":       "MPlusCineEspanol.es",
+	"movistardeportes.es":    "mdeportes1.es",
 	"movistarestrenos.es":    "M+Estrenos.es",
-	"movistarestrenos2.es":   "M+Estrenos2.es",
+	"movistarestrenos2.es":   "M+Estrenos.es",
 	"movistargolf2.es":       "M+Golf2.es",
 	"mplusellasv.es":         "MovistarEllasVamos.es",
 	"mplusorginales.es":      "M+Originales.es",
@@ -220,83 +236,208 @@ func externalEPGLookupKey(epgID string) string {
 var externalEPGTitlePrefixes = map[string]struct{}{
 	"es": {}, "av": {}, "tv": {}, "go": {}, "m+": {}, "mplus": {},
 	"tf": {}, "prime": {}, "player": {}, "atres": {}, "4k": {}, "8k": {},
+	"vo": {},
 }
 
+const externalEPGTitlePrefixSQL = `^(es|av|tv|go|m\+|mplus|tf|prime|player|atres|4k|8k|vo):`
+
 var externalEPGTitleKeys = map[string]string{
-	"24h":                   "24horases",
-	"24h tve":               "24horases",
-	"7rm":                   "7tvregionmurciaes",
-	"antena 3":              "antena3es",
-	"aragon tv":             "aragontves",
-	"aragon tv int":         "aragontvintes",
-	"aragontv":              "aragontves",
-	"atreseries":            "atreserieses",
-	"a3series":              "atreserieses",
-	"axn":                   "axnes",
-	"axn movies":            "axnmovieses",
-	"bemad":                 "bemades",
-	"boing":                 "boinges",
-	"calle 13":              "calle13es",
-	"canal cocina":          "canalcocinaes",
-	"canal decasa":          "canaldecasaes",
-	"canal extremadura":     "canalextremaduraes",
-	"canal historia":        "canalhistoriaes",
-	"canal hollywood":       "canalhollywoodes",
-	"canal sur":             "canalsurandaluciaes",
-	"canal sur 2":           "canalsur2es",
-	"canal sur andalucia":   "canalsurandaluciaes",
-	"canal sur andalucia 2": "canalsur2es",
-	"clan":                  "clanes",
-	"clan tve":              "clantvees",
-	"clantve":               "clantvees",
-	"cmm":                   "cmmes",
-	"cmmtv":                 "cmmes",
-	"cosmo":                 "cosmoes",
-	"cuatro":                "cuatroes",
-	"decasa":                "canaldecasaes",
-	"divinity":              "divinityes",
-	"dkiss":                 "dkisses",
-	"dmax":                  "dmaxes",
-	"energy":                "energyes",
-	"escapa tv":             "escapatveses",
-	"esport3":               "esport3es",
-	"etb 1":                 "etb1es",
-	"etb 2":                 "etb2es",
-	"extremadura sat":       "canalextremadurasates",
-	"fdf":                   "fdfes",
-	"gol play":              "golplayes",
-	"historia":              "historiaes",
-	"ib3":                   "ib3es",
-	"la 1":                  "la1es",
-	"la 2":                  "la2es",
-	"la otra":               "laotraes",
-	"la septima":            "laseptimaes",
-	"la sexta":              "lasextaes",
-	"mega":                  "megaes",
-	"moto adv":              "motoadves",
-	"navarra tv":            "navarratelevisiones",
-	"negocios tv":           "negociostves",
-	"nova":                  "novaes",
-	"real madrid tv":        "realmadridtves",
-	"somos":                 "somoses",
-	"sundance tv":           "sundancetves",
-	"surf channel":          "surfchanneles",
-	"tdp":                   "tdpes",
-	"tele madrid":           "telemadrides",
-	"teledeporte":           "teledeportees",
-	"telecinco":             "telecincoes",
-	"telemadrid":            "telemadrides",
-	"trece":                 "13tves",
-	"trece tv":              "13tves",
-	"tv canaria":            "tvcanariaes",
-	"tv galicia":            "tvgtvgaliciaes",
-	"tv3":                   "tv3cates",
-	"tv3 cataluna":          "tv3cates",
-	"tvg":                   "tvgtvgaliciaes",
-	"u beat":                "ubeates",
-	"ubeat":                 "ubeates",
-	"xtrm":                  "xtrmes",
-	"apunt":                 "apuntes",
+	"24h":                      "24horases",
+	"24h tve":                  "24horases",
+	"7rm":                      "7tvregionmurciaes",
+	"antena 3":                 "antena3es",
+	"aragon tv":                "aragontves",
+	"aragon tv int":            "aragontvintes",
+	"aragontv":                 "aragontves",
+	"atreseries":               "atreserieses",
+	"a3series":                 "atreserieses",
+	"axn":                      "axnes",
+	"axn movies":               "axnmovieses",
+	"bemad":                    "bemades",
+	"boing":                    "boinges",
+	"calle 13":                 "calle13es",
+	"canal cocina":             "canalcocinaes",
+	"canal decasa":             "canaldecasaes",
+	"canal extremadura":        "canalextremaduraes",
+	"canal historia":           "canalhistoriaes",
+	"canal hollywood":          "hollywoodes",
+	"hollywood":                "hollywoodes",
+	"canal sur":                "canalsurandaluciaes",
+	"canal sur 2":              "canalsur2es",
+	"canal sur andalucia":      "canalsurandaluciaes",
+	"canal sur andalucia 2":    "canalsur2es",
+	"clan":                     "clanes",
+	"clan tv":                  "clanes",
+	"clan tve":                 "clanes",
+	"clantve":                  "clanes",
+	"cmm":                      "cmmes",
+	"cmmtv":                    "cmmes",
+	"cosmo":                    "cosmoes",
+	"cuatro":                   "cuatroes",
+	"decasa":                   "canaldecasaes",
+	"divinity":                 "divinityes",
+	"dkiss":                    "dkisses",
+	"dmax":                     "dmaxes",
+	"energy":                   "energyes",
+	"escapa tv":                "escapatveses",
+	"esport3":                  "esport3es",
+	"etb 1":                    "etb1es",
+	"etb 2":                    "etb2es",
+	"extremadura sat":          "canalextremadurasates",
+	"dazn f1":                  "daznf1es",
+	"dazn la liga":             "daznlaligaes",
+	"dazn la liga 1":           "daznlaligaes",
+	"dazn laliga":              "daznlaligaes",
+	"dazn la liga 2":           "daznlaliga2es",
+	"dazn laliga 2":            "daznlaliga2es",
+	"fdf":                      "fdfes",
+	"gol":                      "golplayes",
+	"gol play":                 "golplayes",
+	"gol tv":                   "golplayes",
+	"castilla la mancha tv":    "cmmes",
+	"historia":                 "historiaes",
+	"ib3":                      "ib3es",
+	"la 1":                     "la1es",
+	"la 2":                     "la2es",
+	"la otra":                  "laotraes",
+	"la septima":               "laseptimaes",
+	"la sexta":                 "lasextaes",
+	"m accion":                 "macciones",
+	"movistar accion":          "macciones",
+	"m cine":                   "mcineespanoles",
+	"m cine espanol":           "mcineespanoles",
+	"m cine n":                 "mcineespanoles",
+	"movistar cine":            "mcineespanoles",
+	"movistar cine espanol":    "mcineespanoles",
+	"m clasicos":               "mclasicoses",
+	"m classicos":              "mclasicoses",
+	"movistar clasicos":        "mclasicoses",
+	"m comedia":                "mcomediaes",
+	"movistar comedia":         "mcomediaes",
+	"m deportes":               "mdeportes1es",
+	"m deportes 1":             "mdeportes1es",
+	"m deportes 2":             "mdeportes2es",
+	"m deportes 3":             "mdeportes3es",
+	"m deportes 4":             "mdeportes4es",
+	"m deportes 5":             "mdeportes5es",
+	"m deportes 6":             "mdeportes6es",
+	"m deportes 7":             "mdeportes7es",
+	"movistar deportes":        "mdeportes1es",
+	"movistar deportes 1":      "mdeportes1es",
+	"movistar deportes 2":      "mdeportes2es",
+	"movistar deportes 3":      "mdeportes3es",
+	"movistar deportes 4":      "mdeportes4es",
+	"movistar deportes 5":      "mdeportes5es",
+	"movistar deportes 6":      "mdeportes6es",
+	"movistar deportes 7":      "mdeportes7es",
+	"m drama":                  "mdramaes",
+	"movistar drama":           "mdramaes",
+	"m estrenos":               "mestrenoses",
+	"movistar estrenos":        "mestrenoses",
+	"m golf":                   "movistargolfes",
+	"m golf 2":                 "mgolf2es",
+	"movistar golf":            "movistargolfes",
+	"m hits":                   "mhitses",
+	"movistar hits":            "mhitses",
+	"m laliga":                 "mlaligaes",
+	"m laliga 1":               "mlaligaes",
+	"m laliga 2":               "mlaliga2es",
+	"m laliga 3":               "mlaliga3es",
+	"m laliga 4":               "mlaliga4es",
+	"m laliga tv":              "mlaligaes",
+	"m laliga tv 2":            "mlaliga2es",
+	"m laliga tv 3":            "mlaliga3es",
+	"m laliga tv 4":            "mlaliga4es",
+	"movistar laliga":          "mlaligaes",
+	"movistar laliga 1":        "mlaligaes",
+	"movistar laliga 2":        "mlaliga2es",
+	"movistar laliga 3":        "mlaliga3es",
+	"movistar laliga 4":        "mlaliga4es",
+	"m lcampeones":             "mligadecampeoneses",
+	"m liga campeones":         "mligadecampeoneses",
+	"m liga campeones1":        "mligadecampeoneses",
+	"m liga de campeones":      "mligadecampeoneses",
+	"m laliga de campeones 1":  "mligadecampeoneses",
+	"m laliga de campeones 2":  "mligadecampeones2es",
+	"m laliga de campeones 3":  "mligadecampeones3es",
+	"m laliga de campeones 4":  "mligadecampeones4es",
+	"m laliga de campeones 5":  "mligadecampeones5es",
+	"m laliga de campeones 6":  "mligadecampeones6es",
+	"m laliga de campeones 7":  "mligadecampeones7es",
+	"m laliga de campeones 8":  "mligadecampeones8es",
+	"m laliga de campeones 9":  "mligadecampeones9es",
+	"m laliga de campeones 10": "mligadecampeones10es",
+	"m laliga de campeones 11": "mligadecampeones11es",
+	"m laliga de campeones 12": "mligadecampeones12es",
+	"m laliga de campeones 13": "mligadecampeones13es",
+	"m liga de campeones 2":    "mligadecampeones2es",
+	"m liga de campeones 3":    "mligadecampeones3es",
+	"m liga de campeones 4":    "mligadecampeones4es",
+	"m liga de campeones 5":    "mligadecampeones5es",
+	"m liga de campeones 6":    "mligadecampeones6es",
+	"m liga de campeones 7":    "mligadecampeones7es",
+	"m liga de campeones 8":    "mligadecampeones8es",
+	"m liga de campeones 9":    "mligadecampeones9es",
+	"m liga de campeones 10":   "mligadecampeones10es",
+	"m liga de campeones 11":   "mligadecampeones11es",
+	"m liga de campeones 12":   "mligadecampeones12es",
+	"m liga de campeones 13":   "mligadecampeones13es",
+	"m liga campeones 2":       "mligadecampeones2es",
+	"m liga campeones 3":       "mligadecampeones3es",
+	"m liga campeones 4":       "mligadecampeones4es",
+	"m liga campeones 5":       "mligadecampeones5es",
+	"m liga campeones 6":       "mligadecampeones6es",
+	"m liga campeones 7":       "mligadecampeones7es",
+	"m liga campeones 8":       "mligadecampeones8es",
+	"m liga campeones 9":       "mligadecampeones9es",
+	"m liga campeones 10":      "mligadecampeones10es",
+	"m liga campeones 11":      "mligadecampeones11es",
+	"m liga campeones 12":      "mligadecampeones12es",
+	"m liga campeones 13":      "mligadecampeones13es",
+	"m liga campeones2":        "mligadecampeones2es",
+	"m liga campeones3":        "mligadecampeones3es",
+	"m liga campeones4":        "mligadecampeones4es",
+	"m liga campeones5":        "mligadecampeones5es",
+	"m liga campeones6":        "mligadecampeones6es",
+	"m liga campeones7":        "mligadecampeones7es",
+	"m liga campeones8":        "mligadecampeones8es",
+	"m liga campeones9":        "mligadecampeones9es",
+	"m liga campeones10":       "mligadecampeones10es",
+	"m liga campeones11":       "mligadecampeones11es",
+	"m liga campeones12":       "mligadecampeones12es",
+	"m liga campeones13":       "mligadecampeones13es",
+	"m lcampeones 2":           "mligadecampeones2es",
+	"m lcampeones 3":           "mligadecampeones3es",
+	"mega":                     "megaes",
+	"moto adv":                 "motoadves",
+	"national geographic":      "natgeoes",
+	"navarra tv":               "navarratelevisiones",
+	"negocios tv":              "negociostves",
+	"nova":                     "novaes",
+	"real madrid tv":           "realmadridtves",
+	"m series":                 "mserieses",
+	"movistar series":          "mserieses",
+	"somos":                    "somoses",
+	"sundance tv":              "sundancetves",
+	"surf channel":             "surfchanneles",
+	"syfy":                     "syfyes",
+	"syfy vos":                 "syfyes",
+	"tdp":                      "tdpes",
+	"tele madrid":              "telemadrides",
+	"teledeporte":              "teledeportees",
+	"telecinco":                "telecincoes",
+	"telemadrid":               "telemadrides",
+	"trece":                    "13tves",
+	"trece tv":                 "13tves",
+	"tv canaria":               "tvcanariaes",
+	"tv galicia":               "tvgtvgaliciaes",
+	"tv3":                      "tv3cates",
+	"tv3 cataluna":             "tv3cates",
+	"tvg":                      "tvgtvgaliciaes",
+	"u beat":                   "ubeates",
+	"ubeat":                    "ubeates",
+	"xtrm":                     "xtrmes",
+	"apunt":                    "apuntes",
 }
 
 var externalEPGTitleQualityTokens = map[string]struct{}{
@@ -357,6 +498,15 @@ func externalEPGTitleLookupKey(title string) string {
 		return ""
 	}
 	return key
+}
+
+// externalEPGChannelKey prefers the closed Spanish title map over provider
+// epg_channel_id values, which are inconsistent across duplicate qualities.
+func externalEPGChannelKey(title, epgID string) string {
+	if key := externalEPGTitleLookupKey(title); key != "" {
+		return key
+	}
+	return externalEPGLookupKey(epgID)
 }
 
 func parseXMLTVTimestamp(raw string) (time.Time, bool) {
@@ -801,65 +951,96 @@ func (a *API) syncStaleExternalEPGFeeds(ctx context.Context) {
 	}
 }
 
+func (a *API) externalEPGHasPrograms(ctx context.Context, tx pgx.Tx, feedKeys []string, now time.Time) (bool, error) {
+	if len(feedKeys) == 0 {
+		return false, nil
+	}
+	var exists bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM external_epg_programs
+		WHERE feed_key = ANY($1::text[]) AND ends_at > $2 AND starts_at < $3
+	)`, feedKeys, now, now.Add(externalEPGGuideFutureWindow)).Scan(&exists)
+	return exists, err
+}
+
+func (a *API) externalEPGReadyChannelKeys(ctx context.Context, tx pgx.Tx, feedKeys, keys []string, now time.Time) (map[string]struct{}, error) {
+	ready := make(map[string]struct{}, len(keys))
+	if len(feedKeys) == 0 || len(keys) == 0 {
+		return ready, nil
+	}
+	rows, err := tx.Query(ctx, `SELECT k.channel_key
+		FROM unnest($2::text[]) AS k(channel_key)
+		WHERE EXISTS (
+			SELECT 1 FROM external_epg_programs p
+			WHERE p.feed_key = ANY($1::text[]) AND p.channel_key=k.channel_key
+				AND p.ends_at > $3 AND p.starts_at < $4
+		)`, feedKeys, keys, now, now.Add(externalEPGGuideFutureWindow))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		ready[key] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return ready, nil
+}
+
 // externalEPGGuideChannelIDs returns the active live channels that can be
 // served from the configured XMLTV feeds, so the TV guide can list channels
 // that actually have programming without asking the provider for every row.
 func (a *API) externalEPGGuideChannelIDs(ctx context.Context, tx pgx.Tx, sourceID string, generation int64, now time.Time) ([]string, bool, error) {
 	feedKeys := externalEPGFeedKeys(a.cfg.EPGURLs)
-	if len(feedKeys) == 0 {
-		return nil, false, nil
-	}
-	keyRows, err := tx.Query(ctx, `SELECT DISTINCT channel_key FROM external_epg_programs
-		WHERE feed_key = ANY($1::text[]) AND ends_at > $2`, feedKeys, now)
+	active, err := a.externalEPGHasPrograms(ctx, tx, feedKeys, now)
 	if err != nil {
 		return nil, true, err
 	}
-	readyKeys := make(map[string]struct{}, 512)
-	for keyRows.Next() {
-		var key string
-		if err := keyRows.Scan(&key); err != nil {
-			keyRows.Close()
-			return nil, true, err
-		}
-		readyKeys[key] = struct{}{}
-	}
-	if err := keyRows.Err(); err != nil {
-		keyRows.Close()
-		return nil, true, err
-	}
-	keyRows.Close()
-	if len(readyKeys) == 0 {
+	if !active {
 		return nil, false, nil
 	}
 	rows, err := tx.Query(ctx, `SELECT e.id,COALESCE(m.epg_channel_id,''),e.title
 		FROM source_catalog_entries e
 		LEFT JOIN source_live_epg_ids m ON m.source_id=e.source_id AND m.generation=e.generation AND m.channel_id=e.id
 		WHERE e.source_id=$1 AND e.generation=$2 AND e.kind='live'
-			AND (m.epg_channel_id IS NOT NULL OR e.title ~* '^(es|av|tv|go|m\+|mplus|tf|prime|player|atres|4k|8k):')`,
-		sourceID, generation)
+			AND (m.epg_channel_id IS NOT NULL OR e.title ~* $3)`,
+		sourceID, generation, externalEPGTitlePrefixSQL)
 	if err != nil {
 		return nil, true, err
 	}
 	defer rows.Close()
-	ids := make([]string, 0, 256)
+	type candidate struct{ id, key string }
+	candidates := make([]candidate, 0, 256)
+	keySet := make(map[string]struct{}, 256)
 	for rows.Next() {
 		var id, epgID, title string
 		if err := rows.Scan(&id, &epgID, &title); err != nil {
 			return nil, true, err
 		}
-		key := externalEPGTitleLookupKey(title)
-		if key == "" {
-			key = externalEPGLookupKey(epgID)
-		}
+		key := externalEPGChannelKey(title, epgID)
 		if key == "" {
 			continue
 		}
-		if _, ok := readyKeys[key]; ok {
-			ids = append(ids, id)
-		}
+		candidates = append(candidates, candidate{id: id, key: key})
+		keySet[key] = struct{}{}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, true, err
+	}
+	readyKeys, err := a.externalEPGReadyChannelKeys(ctx, tx, feedKeys, sortedStringKeys(keySet), now)
+	if err != nil {
+		return nil, true, err
+	}
+	ids := make([]string, 0, len(candidates))
+	for _, entry := range candidates {
+		if _, ok := readyKeys[entry.key]; ok {
+			ids = append(ids, entry.id)
+		}
 	}
 	return ids, true, nil
 }
@@ -879,18 +1060,15 @@ func (a *API) externalChannelGuide(ctx context.Context, src *source, channelID s
 	if err != nil || activeGeneration != generation {
 		return liveGuide{}, false
 	}
-	channelKey := externalEPGTitleLookupKey(title)
-	if channelKey == "" {
-		channelKey = externalEPGLookupKey(epgID)
-	}
+	channelKey := externalEPGChannelKey(title, epgID)
 	if channelKey == "" {
 		return liveGuide{}, false
 	}
 	rows, err := a.cfg.DB.Query(ctx, `SELECT title,starts_at,ends_at,description
 		FROM external_epg_programs
-		WHERE feed_key = ANY($1::text[]) AND channel_key=$2 AND ends_at > $3
+		WHERE feed_key = ANY($1::text[]) AND channel_key=$2 AND ends_at > $3 AND starts_at < $4
 		ORDER BY starts_at,ends_at
-		LIMIT $4`, feedKeys, channelKey, now.Add(-externalEPGGuidePastWindow), externalEPGGuideRowLimit)
+		LIMIT $5`, feedKeys, channelKey, now.Add(-externalEPGGuidePastWindow), now.Add(externalEPGGuideFutureWindow), externalEPGGuideRowLimit)
 	if err != nil {
 		return liveGuide{}, false
 	}
@@ -946,10 +1124,7 @@ func (a *API) externalGuidesBatch(ctx context.Context, src *source, targets []gu
 		if !ok || target.generation != generation {
 			continue
 		}
-		key := externalEPGTitleLookupKey(title)
-		if key == "" {
-			key = externalEPGLookupKey(epgID)
-		}
+		key := externalEPGChannelKey(title, epgID)
 		if key == "" {
 			continue
 		}
@@ -973,11 +1148,11 @@ func (a *API) externalGuidesBatch(ctx context.Context, src *source, targets []gu
 		CROSS JOIN LATERAL (
 			SELECT p.title,p.starts_at,p.ends_at,p.description
 			FROM external_epg_programs p
-			WHERE p.feed_key = ANY($1::text[]) AND p.channel_key=k.channel_key AND p.ends_at > $3
+			WHERE p.feed_key = ANY($1::text[]) AND p.channel_key=k.channel_key AND p.ends_at > $3 AND p.starts_at < $4
 			ORDER BY p.starts_at,p.ends_at
-			LIMIT $4
+			LIMIT $5
 		) p
-		ORDER BY k.channel_key,p.starts_at,p.ends_at`, feedKeys, keys, now.Add(-externalEPGGuidePastWindow), externalEPGGuideRowLimit)
+		ORDER BY k.channel_key,p.starts_at,p.ends_at`, feedKeys, keys, now.Add(-externalEPGGuidePastWindow), now.Add(externalEPGGuideFutureWindow), externalEPGGuideRowLimit)
 	if err != nil {
 		return nil
 	}

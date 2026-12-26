@@ -47,21 +47,22 @@ type SourceView struct {
 }
 
 type CatalogItem struct {
-	ID                 string   `json:"id"`
-	Title              string   `json:"title"`
-	Kind               string   `json:"kind"`
-	ContainerExtension string   `json:"containerExtension,omitempty"`
-	CategoryID         string   `json:"categoryId"`
-	CategoryName       string   `json:"categoryName,omitempty"`
-	Language           string   `json:"language"`
-	ImageURL           string   `json:"imageUrl,omitempty"`
-	FallbackImageURL   string   `json:"fallbackImageUrl,omitempty"`
-	Rating             *float64 `json:"rating,omitempty"`
-	Genres             []string `json:"genres,omitempty"`
-	SeriesID           string   `json:"-"`
-	URL                string   `json:"-"`
-	ContentKey         string   `json:"contentKey,omitempty"`
-	VariantCount       int      `json:"variantCount,omitempty"`
+	ID                 string        `json:"id"`
+	Title              string        `json:"title"`
+	Kind               string        `json:"kind"`
+	ContainerExtension string        `json:"containerExtension,omitempty"`
+	CategoryID         string        `json:"categoryId"`
+	CategoryName       string        `json:"categoryName,omitempty"`
+	Language           string        `json:"language"`
+	ImageURL           string        `json:"imageUrl,omitempty"`
+	FallbackImageURL   string        `json:"fallbackImageUrl,omitempty"`
+	Rating             *float64      `json:"rating,omitempty"`
+	Genres             []string      `json:"genres,omitempty"`
+	SeriesID           string        `json:"-"`
+	URL                string        `json:"-"`
+	ContentKey         string        `json:"contentKey,omitempty"`
+	VariantCount       int           `json:"variantCount,omitempty"`
+	Variants           []CatalogItem `json:"variants,omitempty"`
 }
 
 type Episode struct {
@@ -662,6 +663,16 @@ func (a *API) getItems(w http.ResponseWriter, r *http.Request) {
 				guideOnly = true
 			}
 		}
+		grouped := false
+		if rawGrouped := r.URL.Query().Get("grouped"); rawGrouped != "" {
+			if rawGrouped != "0" && rawGrouped != "1" || rawGrouped == "1" && !guideOnly {
+				writeError(w, 400, "INVALID_INPUT", "Filtro de catálogo no válido.")
+				return
+			}
+			if rawGrouped == "1" {
+				grouped = true
+			}
+		}
 		if r.URL.Query().Get("unified") == "1" && (kind == "movie" || kind == "series") {
 			genre, valid := unifiedGenreID(kind, r.URL.Query().Get("genre"))
 			other := r.URL.Query().Get("unidentified")
@@ -677,7 +688,19 @@ func (a *API) getItems(w http.ResponseWriter, r *http.Request) {
 				items, total, err = a.queryUnifiedCatalog(r.Context(), requestSession(r).User.ID, src.ID, kind, cat, lang, search, genre, other == "1", year, page, pageSize)
 			}
 		} else {
-			items, total, err = a.queryCatalogItems(r.Context(), src.ID, kind, cat, lang, strings.TrimSpace(r.URL.Query().Get("search")), year, page, pageSize, guideOnly)
+			search := strings.TrimSpace(r.URL.Query().Get("search"))
+			if grouped {
+				var groupedActive bool
+				items, total, groupedActive, err = a.queryCatalogLiveGuideGroups(r.Context(), src.ID, cat, lang, search, year, page, pageSize)
+				if err == nil && groupedActive {
+					hasMore = page*pageSize < total
+				} else if err == nil {
+					grouped = false
+					items, total, err = a.queryCatalogItems(r.Context(), src.ID, kind, cat, lang, search, year, page, pageSize, guideOnly)
+				}
+			} else {
+				items, total, err = a.queryCatalogItems(r.Context(), src.ID, kind, cat, lang, search, year, page, pageSize, guideOnly)
+			}
 		}
 		if err != nil {
 			writeError(w, 503, "SOURCE_STORE_UNAVAILABLE", "No se pudieron cargar los elementos del catálogo.")
@@ -690,9 +713,16 @@ func (a *API) getItems(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, item := range items {
 			a.private.authorized[src.ID][item.ContentKey] = item
+			for _, variant := range item.Variants {
+				a.private.authorized[src.ID][variant.ContentKey] = variant
+			}
 		}
 		a.private.mu.Unlock()
-		writeJSON(w, 200, map[string]any{"items": items, "total": total, "page": page, "pageSize": pageSize, "hasMore": hasMore})
+		response := map[string]any{"items": items, "total": total, "page": page, "pageSize": pageSize, "hasMore": hasMore}
+		if grouped {
+			response["grouped"] = true
+		}
+		writeJSON(w, 200, response)
 		return
 	}
 	sess := requestSession(r)

@@ -96,7 +96,7 @@ export class ApiService {
   languages(sourceId: string, type: CatalogKind): Observable<{ languages: CatalogLanguage[] }> {
     return this.http.get<{ languages: CatalogLanguage[] }>(`${BASE}/sources/${encodeURIComponent(sourceId)}/languages`, { params: { type } });
   }
-  items(sourceId: string, type: CatalogKind, categoryId: string, language: string, page: number, search: string, unified = false, genre = '', unidentified = false, year = 0, guideOnly = false): Observable<CatalogPage> {
+  items(sourceId: string, type: CatalogKind, categoryId: string, language: string, page: number, search: string, unified = false, genre = '', unidentified = false, year = 0, guideOnly = false, guideGrouped = false): Observable<CatalogPage> {
     let params = new HttpParams().set('type', type).set('page', page).set('pageSize', 40);
     if (categoryId) params = params.set('categoryId', categoryId);
     if (language) params = params.set('language', language);
@@ -106,6 +106,7 @@ export class ApiService {
     if (unidentified) params = params.set('unidentified', '1');
     if (year > 0) params = params.set('year', String(year));
     if (guideOnly) params = params.set('guide', '1');
+    if (guideGrouped) params = params.set('grouped', '1');
     return this.http.get<CatalogPage>(`${BASE}/sources/${encodeURIComponent(sourceId)}/items`, { params });
   }
   discovery(sourceId: string, type: 'movie'|'series', genre: string, categoryId: string, language: string, search: string, cursor = ''): Observable<DiscoveryPage> {

@@ -139,6 +139,7 @@ export class LibraryComponent implements OnInit {
   private initialRootPending = false;
   readonly liveGuides = signal<Record<string, LiveGuide>>({});
   readonly liveGuidesLoading = signal(false);
+  readonly liveGuideGrouped = signal(false);
   readonly liveGuideCooldownUntil = signal(0);
   readonly liveClock = signal(Date.now());
   readonly homeLanguagePickerOpen = signal(false);
@@ -2032,7 +2033,9 @@ export class LibraryComponent implements OnInit {
   prefetchVisibleLiveGuides(items: CatalogItem[]): void {
     if (this.section() !== 'live' || this.liveView() !== 'all' || !this.runtimeSupports('live-guide-batch')) return;
     if (this.liveLayout() !== 'guide' && this.search().trim()) return;
-    this.queueLiveGuides(items.filter(item => item.kind === 'live').slice(0, 8).map(item => item.id), true);
+    const live = items.filter(item => item.kind === 'live');
+    const selected = this.liveGuideGrouped() ? live : live.slice(0, 8);
+    this.queueLiveGuides(selected.map(item => item.id), true);
   }
 
   prefetchLiveGuide(item: CatalogItem): void {
@@ -2063,7 +2066,7 @@ export class LibraryComponent implements OnInit {
     const source = this.source();
     if (!source || this.section() !== 'live' || !this.runtimeSupports('live-guide-batch')) { this.liveGuidePending.clear(); return; }
     if (this.liveGuidesLoading()) {
-      this.liveGuideTimer = setTimeout(() => { this.liveGuideTimer = undefined; this.flushLiveGuides(); }, 450);
+      this.liveGuideTimer = setTimeout(() => { this.liveGuideTimer = undefined; this.flushLiveGuides(); }, this.liveGuideGrouped() ? 0 : 450);
       return;
     }
     const keys = [...this.liveGuidePending];
@@ -2071,8 +2074,9 @@ export class LibraryComponent implements OnInit {
     const ids: string[] = [];
     const sending: string[] = [];
     const prefix = source.id + ':';
+    const batchLimit = this.liveGuideGrouped() ? 24 : 8;
     for (const key of keys) {
-      if (sending.length >= 8) { this.liveGuidePending.add(key); continue; }
+      if (sending.length >= batchLimit) { this.liveGuidePending.add(key); continue; }
       if (this.liveGuideInFlight.has(key) || !key.startsWith(prefix)) continue;
       const id = key.slice(prefix.length);
       if (!/^[0-9]{1,32}$/.test(id)) continue;
@@ -2101,7 +2105,7 @@ export class LibraryComponent implements OnInit {
         }
         this.liveGuides.set(next);
         if (this.liveGuidePending.size) {
-          this.liveGuideTimer = setTimeout(() => { this.liveGuideTimer = undefined; this.flushLiveGuides(); }, 300);
+          this.liveGuideTimer = setTimeout(() => { this.liveGuideTimer = undefined; this.flushLiveGuides(); }, this.liveGuideGrouped() ? 0 : 300);
         }
       },
       error: () => {
@@ -2124,6 +2128,7 @@ export class LibraryComponent implements OnInit {
     if (this.liveGuideTimer) { clearTimeout(this.liveGuideTimer); this.liveGuideTimer = undefined; }
     const untried: string[] = [];
     const retries: string[] = [];
+    const batchLimit = this.liveGuideGrouped() ? 24 : 8;
     for (const item of this.visibleCatalogItems()) {
       if (item.kind !== 'live' || this.liveGuideFor(item)) continue;
       const key = this.liveGuideKey(source.id, item.id);
@@ -2131,9 +2136,9 @@ export class LibraryComponent implements OnInit {
       const failedAt = this.liveGuideFailedAt.get(key);
       if (failedAt !== undefined && now - failedAt < 60_000) continue;
       if (failedAt === undefined) untried.push(key); else retries.push(key);
-      if (untried.length >= 8) break;
+      if (untried.length >= batchLimit) break;
     }
-    const chosen = [...untried, ...retries].slice(0, 8);
+    const chosen = [...untried, ...retries].slice(0, batchLimit);
     if (!chosen.length) return;
     for (const key of chosen) this.liveGuidePending.add(key);
     this.flushLiveGuides();
@@ -2335,8 +2340,11 @@ export class LibraryComponent implements OnInit {
     this.busy.set(true); this.error.set('');
     this.itemsRequest?.unsubscribe();
     const guideOnly = section === 'live' && this.liveLayout() === 'guide' && this.liveView() === 'all' && this.runtimeSupports('external-epg');
-    this.itemsRequest = this.api.items(source.id, section as CatalogKind, this.categoryId(), this.languageId(), this.page(), this.search(), vod, vod ? this.viewState.discoveryGenre() : '', vod && this.otherContent(), 0, guideOnly).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+    const guideGrouped = guideOnly && this.runtimeSupports('live-guide-groups');
+    this.liveGuideGrouped.set(false);
+    this.itemsRequest = this.api.items(source.id, section as CatalogKind, this.categoryId(), this.languageId(), this.page(), this.search(), vod, vod ? this.viewState.discoveryGenre() : '', vod && this.otherContent(), 0, guideOnly, guideGrouped).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: result => {
+        this.liveGuideGrouped.set(result.grouped === true);
         this.items.set(result.items); this.total.set(result.total); this.otherHasMore.set(result.hasMore === true); this.page.set(result.page); this.busy.set(false);
         this.catalogRecoveryAvailable.set(false);
         if (section === 'live') this.prefetchVisibleLiveGuides(result.items);
@@ -2344,12 +2352,13 @@ export class LibraryComponent implements OnInit {
         this.restorePendingCatalogScroll();
         const resolvedSource = this.source();
         if (resolvedSource) {
-          void Promise.all(result.items.map(async item => [item.kind + ':' + item.id, await this.contentRoutes.item(resolvedSource, item)] as const)).then(entries => {
+          const contentItems = result.items.flatMap(item => item.variants?.length ? item.variants : [item]);
+          void Promise.all(contentItems.map(async item => [item.kind + ':' + item.id, await this.contentRoutes.item(resolvedSource, item)] as const)).then(entries => {
             if (this.source()?.id === resolvedSource.id) this.contentUrls.update(urls => ({ ...urls, ...Object.fromEntries(entries) }));
           }).catch(() => undefined);
         }
       },
-      error: err => { this.pendingCatalogScrollY = null; this.items.set([]); this.total.set(0); this.error.set(this.safeMessage(err, 'No se pudo cargar el catálogo.')); this.busy.set(false); },
+      error: err => { this.pendingCatalogScrollY = null; this.items.set([]); this.total.set(0); this.liveGuideGrouped.set(false); this.error.set(this.safeMessage(err, 'No se pudo cargar el catálogo.')); this.busy.set(false); },
     });
   }
 

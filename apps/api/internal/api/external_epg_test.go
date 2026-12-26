@@ -33,7 +33,22 @@ func TestEPGChannelKeyCanonicalizationAndAliases(t *testing.T) {
 	for _, tc := range []struct{ from, to string }{
 		{"mlaligahypermotion.es", "laligatvhypermotion.es"},
 		{"MovistarDeportes1.es", "M+Deportes1.es"},
+		{"MovistarAccion.es", "M+Accion.es"},
+		{"MovistarDrama.es", "M+Drama.es"},
+		{"MovistarComedia.es", "M+Comedia.es"},
+		{"MovistarCineEspanol.es", "M+CineEspanol.es"},
+		{"movistardcine.es", "M+CineEspanol.es"},
+		{"MovistarCine.es", "M+Estrenos.es"},
 		{"movistarestrenos.es", "M+Estrenos.es"},
+		{"movistarestrenos2.es", "M+Estrenos.es"},
+		{"mlaliga1.es", "mlaliga.es"},
+		{"MPlusLaligaTV2.es", "mlaliga2.es"},
+		{"DAZNF14K.es", "DAZNF1.es"},
+		{"movistardeportes.es", "mdeportes1.es"},
+		{"CastillalaManchaTV.es", "CMM.es"},
+		{"ClanTVE.es", "Clan.es"},
+		{"canalhollywood.es", "Hollywood.es"},
+		{"NationalGeographic.es", "NatGeo.es"},
 		{"CanalAndalucia.es", "CanalSurAndalucia.es"},
 		{"mplusorginales.es", "M+Originales.es"},
 	} {
@@ -80,7 +95,10 @@ func TestEPGTitleFallbackMapsOnlySpanishProviders(t *testing.T) {
 	for _, tc := range []struct{ title, want string }{
 		{"ES: 24H TVE ᴴᴰ", "24horases"},
 		{"AV: CLAN ᴿᴬᵂ", "clanes"},
-		{"M+: CLAN TVE ᴿᴬᵂ", "clantvees"},
+		{"M+: CLAN TVE ᴿᴬᵂ", "clanes"},
+		{"VO: CLAN TV ᴴᴰ", "clanes"},
+		{"PRIME: CANAL HOLLYWOOD ᴿᴬᵂ", "hollywoodes"},
+		{"TV: NATIONAL GEOGRAPHIC ᴿᴬᵂ", "natgeoes"},
 		{"ES: GOL PLAY HD", "golplayes"},
 		{"ES: LA 1 ᵁᴴᴰ ³⁸⁴⁰ᴾ", "la1es"},
 		{"ES: CANAL SUR ANDALUCIA 2 ᴴᴰ", "canalsur2es"},
@@ -90,6 +108,23 @@ func TestEPGTitleFallbackMapsOnlySpanishProviders(t *testing.T) {
 		{"TV: TRECE TV RAW", "13tves"},
 		{"ES: LA SÉPTIMA HD", "laseptimaes"},
 		{"ES: U-BEAT UHD", "ubeates"},
+		{"GO: M+ ACCIÓN ᴿᴬᵂ", "macciones"},
+		{"ES: MOVISTAR ACCION ᴴᴰ", "macciones"},
+		{"VO: M+ DEPORTES ᴴᴰ", "mdeportes1es"},
+		{"M+: M.DRAMA ᴿᴬᵂ", "mdramaes"},
+		{"TV: M+ DRAMA ᴿᴬᵂ", "mdramaes"},
+		{"ES: MOVISTAR CINE ESPAÑOL ᴴᴰ", "mcineespanoles"},
+		{"M+: M.CINE Ñ ᴿᴬᵂ", "mcineespanoles"},
+		{"ES: MOVISTAR ESTRENOS SD", "mestrenoses"},
+		{"VO: M.ESTRENOS ᴴᴰ", "mestrenoses"},
+		{"TV: M+ LALIGA TV 2 ᴿᴬᵂ", "mlaliga2es"},
+		{"GO: DAZN LA LIGA 1 ᴿᴬᵂ", "daznlaligaes"},
+		{"TV: DAZN F1 ᴿᴬᵂ", "daznf1es"},
+		{"GO: M+ LALIGA DE CAMPEONES 3 ᴿᴬᵂ", "mligadecampeones3es"},
+		{"VO: GOL TV ᴴᴰ", "golplayes"},
+		{"VO: SYFY ᴴᴰ", "syfyes"},
+		{"GO: SYFY ᴿᴬᵂ", "syfyes"},
+		{"TV: CASTILLA LA MANCHA TV ᴿᴬᵂ", "cmmes"},
 		{"CH: RSI La 1 HD", ""},
 		{"US: ANTENA 3 INTERNACIONAL", ""},
 		{"ES: ANTENA 3 INTERNACIONAL", ""},
@@ -99,6 +134,19 @@ func TestEPGTitleFallbackMapsOnlySpanishProviders(t *testing.T) {
 	} {
 		if got := externalEPGTitleLookupKey(tc.title); got != tc.want {
 			t.Errorf("externalEPGTitleLookupKey(%q)=%q, want %q", tc.title, got, tc.want)
+		}
+	}
+	for _, tc := range []struct{ title, epgID, want string }{
+		{"GO: M+ ACCIÓN ᴿᴬᵂ", "movistaraccion.es", "macciones"},
+		{"TV: M+ ACCIÓN ᴿᴬᵂ", "MPlusAccion.es", "macciones"},
+		{"GO: SYFY ᴿᴬᵂ", "24horas.es", "syfyes"},
+		{"ES: MOVISTAR ESTRENOS SD", "MovistarCineEspanol.es", "mestrenoses"},
+		{"TV: DAZN F1 ᴿᴬᵂ", "daznf14k.es", "daznf1es"},
+		{"ES: CANAL DESCONOCIDO HD", "canaldesconocido.es", "canaldesconocidoes"},
+		{"ES: CANAL DESCONOCIDO HD", "", ""},
+	} {
+		if got := externalEPGChannelKey(tc.title, tc.epgID); got != tc.want {
+			t.Errorf("externalEPGChannelKey(%q, %q)=%q, want %q", tc.title, tc.epgID, got, tc.want)
 		}
 	}
 }

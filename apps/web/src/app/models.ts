@@ -80,7 +80,7 @@ export interface PlaybackPreferences {
 }
 export interface Source { id: string; label: string; kind: 'xtream' | 'm3u'; accountKey: string; maxConnections: number; expiresAt: string; saved?: boolean; }
 export interface Category { id: string; name: string; count?: number; }
-export interface CatalogItem { id: string; title: string; kind: CatalogKind; containerExtension?: string; contentKey?: string; categoryId: string; categoryName?: string; language: string; imageUrl?: string; fallbackImageUrl?: string; rating?: number; genres?: string[]; variantCount?: number; }
+export interface CatalogItem { id: string; title: string; kind: CatalogKind; containerExtension?: string; contentKey?: string; categoryId: string; categoryName?: string; language: string; imageUrl?: string; fallbackImageUrl?: string; rating?: number; genres?: string[]; variantCount?: number; variants?: CatalogItem[]; }
 export interface LiveGuideProgram { title: string; startsAt: string; endsAt: string; description?: string; }
 export interface LiveGuide { status: 'ready' | 'empty' | 'unsupported' | 'unavailable'; current?: LiveGuideProgram; next?: LiveGuideProgram; programs?: LiveGuideProgram[]; }
 export interface LiveChannelNavigation { current: CatalogItem; previous?: CatalogItem; next?: CatalogItem; number: number; total: number; }
@@ -88,7 +88,7 @@ export interface SportsEventChannel { source: string; name: string; provider?: C
 export interface SportsEvent { id: string; date: string; time: string; sport: string; competition?: string; competitionStage?: string; teams: string; channels: SportsEventChannel[]; }
 export interface SportsEventDay { date: string; events: SportsEvent[]; }
 export interface SportsEventsResponse { source: string; fetchedAt: string; expiresAt: string; stale?: boolean; days: SportsEventDay[]; }
-export interface CatalogPage { items: CatalogItem[]; total: number; page: number; pageSize: number; hasMore?: boolean; }
+export interface CatalogPage { items: CatalogItem[]; total: number; page: number; pageSize: number; hasMore?: boolean; grouped?: boolean; }
 export interface DiscoveryItem extends CatalogItem { externalId: string; }
 export interface DiscoveryPage { items: DiscoveryItem[]; cursor?: string; nextCursor?: string; hasMore: boolean; partial: boolean; status: 'ready' | 'unavailable' | 'restart_required'; coverage: 'imdb-only'; }
 export interface ItemVersionsPage { items: CatalogItem[]; nextCursor?: string; hasMore: boolean; partial: boolean; status: 'ready' | 'restart_required'; }

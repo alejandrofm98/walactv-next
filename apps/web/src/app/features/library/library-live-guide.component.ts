@@ -204,18 +204,18 @@ export class LibraryLiveGuideComponent {
   });
 
   readonly groups = computed<GuideGroup[]>(() => {
+    const serverGrouped = this.host.liveGuideGrouped();
     const groups = new Map<string, GuideGroup>();
     for (const item of this.visibleLive()) {
       const programs = this.programsFor(item);
       if (!programs.length) continue;
-      const signature = this.programsSignature(programs);
+      const signature = serverGrouped ? `item:${item.id}` : this.programsSignature(programs);
       if (!signature) continue;
-      const quality = this.host.qualityLabel(item);
-      const variant: GuideVariant = { item, quality, rank: qualityRank(quality) };
+      const members = serverGrouped && item.variants?.length ? item.variants : [item];
       let group = groups.get(signature);
       if (!group) {
         group = {
-          key: hashString(signature),
+          key: serverGrouped ? `item-${item.id}` : hashString(signature),
           title: this.cleanGroupTitle(item.title),
           category: this.host.categoryName(item.categoryId),
           variants: [],
@@ -223,7 +223,11 @@ export class LibraryLiveGuideComponent {
         };
         groups.set(signature, group);
       }
-      group.variants.push(variant);
+      for (const member of members) {
+        if (group.variants.some(variant => variant.item.id === member.id)) continue;
+        const quality = this.host.qualityLabel(member);
+        group.variants.push({ item: member, quality, rank: qualityRank(quality) });
+      }
     }
     const result: GuideGroup[] = [];
     for (const group of groups.values()) {
@@ -354,7 +358,7 @@ export class LibraryLiveGuideComponent {
   private cleanGroupTitle(rawTitle: string): string {
     let title = this.host.displayTitle(rawTitle, 'live');
     title = title.replace(/[\p{Lm}\p{No}]/gu, ' ');
-    title = title.replace(/^\s*(?:ES|AV|TV|GO|M\+|MPlus|TF|PRIME|PLAYER|ATRES|4K|8K)\s*:\s*/i, '');
+    title = title.replace(/^\s*(?:ES|AV|TV|GO|VO|M\+|MPlus|TF|PRIME|PLAYER|ATRES|4K|8K)\s*:\s*/i, '');
     title = title.replace(/\b(?:8K|4K|UHD|FHD|HD|SD|RAW|3840P|2160P|1080P|720P)\b/gi, ' ');
     title = title.replace(/\s+/g, ' ').trim();
     return title || this.host.displayTitle(rawTitle, 'live');
@@ -642,6 +646,6 @@ export class LibraryLiveGuideComponent {
 
   variantOptionTitle(item: CatalogItem): string {
     const title = this.host.displayTitle(item.title, 'live');
-    return title.replace(/^\s*(?:ES|AV|TV|GO|M\+|MPlus|TF|PRIME|PLAYER|ATRES|4K|8K)\s*:\s*/i, '').trim() || title;
+    return title.replace(/^\s*(?:ES|AV|TV|GO|VO|M\+|MPlus|TF|PRIME|PLAYER|ATRES|4K|8K)\s*:\s*/i, '').trim() || title;
   }
 }
