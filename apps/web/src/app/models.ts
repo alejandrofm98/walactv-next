@@ -99,10 +99,13 @@ export interface EpisodeListResponse { episodes: Episode[]; states?: Record<stri
 export interface Playback { id: string; url: string; format: 'hls' | 'file'; title: string; contentKey: string; identityKeys?: string[]; expiresAt: string; }
 export interface PlaybackSegment { startSeconds: number; endSeconds: number; }
 export interface EpisodeSegments { status: 'ready' | 'empty' | 'unavailable'; intro?: PlaybackSegment; recap?: PlaybackSegment; outro?: PlaybackSegment; postCredits?: PlaybackSegment; }
-export interface VodTrack { id: string; type: 'audio' | 'subtitle'; language?: string; label: string; codec?: string; selectable: boolean; unavailable?: string; }
+export interface VodTrack { id: string; type: 'audio' | 'subtitle'; language?: string; label: string; codec?: string; selectable: boolean; unavailable?: string; forced?: boolean; default?: boolean; }
 export interface VodTrackVideoInfo { codec?: string; width?: number; height?: number; frameRate?: number; }
 export interface VodTracks { status: 'complete' | 'partial' | 'unavailable'; revision?: string; tracks: VodTrack[]; video?: VodTrackVideoInfo; reason?: string; }
 export interface TranscodePlayback { playbackId: string; generation: string; manifestUrl: string; offsetSeconds: number; durationSeconds: number; audioTrackId?: string; subtitleTrackId?: string; }
+export interface ExternalSubtitleCandidate { id: string; label: string; language: string; downloadCount?: number; forced?: boolean; hearingImpaired?: boolean; }
+export interface ExternalSubtitleSearch { status: 'ready' | 'empty'; results: ExternalSubtitleCandidate[]; }
+export interface ExternalSubtitleDownload { id: string; label: string; language: string; cueCount: number; vtt: string; }
 export interface PlaybackFailureDiagnostic {
   cause: string;
   upstreamStatus?: number;

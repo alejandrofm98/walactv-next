@@ -155,6 +155,12 @@ export class ApiService {
   playbackTracks(id: string): Observable<VodTracks> {
     return this.http.post<VodTracks>(`${BASE}/playbacks/${encodeURIComponent(id)}/tracks`, {}, { headers: this.writeHeaders });
   }
+  searchExternalSubtitles(id: string, languages: string[]): Observable<import('../models').ExternalSubtitleSearch> {
+    return this.http.post<import('../models').ExternalSubtitleSearch>(`${BASE}/playbacks/${encodeURIComponent(id)}/subtitles/search`, { languages }, { headers: this.writeHeaders });
+  }
+  downloadExternalSubtitle(id: string, candidateId: string): Observable<import('../models').ExternalSubtitleDownload> {
+    return this.http.post<import('../models').ExternalSubtitleDownload>(`${BASE}/playbacks/${encodeURIComponent(id)}/subtitles/download`, { candidateId }, { headers: this.writeHeaders });
+  }
   transcodePlayback(id: string, offsetSeconds: number, selection?: { trackRevision?: string; audioTrackId?: string; subtitleTrackId?: string; durationSeconds?: number }): Observable<TranscodePlayback> {
     return this.http.post<TranscodePlayback>(`${BASE}/playbacks/${encodeURIComponent(id)}/transcode`, { offsetSeconds, ...selection }, { headers: this.writeHeaders });
   }

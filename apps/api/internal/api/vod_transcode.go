@@ -685,12 +685,13 @@ func buildVODFFmpegArgsWithTracks(inputURL, outputDir, ext string, offset float6
 	} else {
 		args = append(args, "-map", "0:a:0?")
 	}
-	args = append(args, "-dn", "-vf", "scale='min(1280,iw)':'min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-crf", "23", "-maxrate", "2500k", "-bufsize", "5000k", "-threads:v", "2", "-c:a", "aac", "-ac", "2", "-b:a", "128k", "-threads:a", "1", "-force_key_frames", "expr:gte(t,n_forced*4)", "-f", "hls", "-hls_time", "4", "-hls_list_size", "12", "-hls_flags", "delete_segments+independent_segments+temp_file", "-hls_segment_filename", filepath.Join(outputDir, "segment_%06d.ts"), "-progress", "pipe:1", filepath.Join(outputDir, "index.m3u8"))
+	// -copyts is global in FFmpeg, so reset the HLS A/V timestamps explicitly.
+	// This keeps the HLS output zero-based after seeking while the separate
+	// WebVTT output (below) retains absolute source timestamps.
+	args = append(args, "-dn", "-vf", "scale='min(1280,iw)':'min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,setpts=PTS-STARTPTS", "-af", "asetpts=PTS-STARTPTS", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-crf", "23", "-maxrate", "2500k", "-bufsize", "5000k", "-threads:v", "2", "-c:a", "aac", "-ac", "2", "-b:a", "128k", "-threads:a", "1", "-force_key_frames", "expr:gte(t,n_forced*4)", "-f", "hls", "-hls_time", "4", "-hls_list_size", "12", "-hls_flags", "delete_segments+independent_segments+temp_file", "-hls_segment_filename", filepath.Join(outputDir, "segment_%06d.ts"), "-progress", "pipe:1", filepath.Join(outputDir, "index.m3u8"))
 	if subtitleStream >= 0 {
-		// Input seeking rewrites the subtitle timeline relative to the first
-		// packet when -copyts is absent. Keep original absolute timestamps for
-		// the subtitle output only, so cues stay aligned after seeking; the HLS
-		// output above keeps its zero-based timeline.
+		// Keep original absolute timestamps for the subtitle output so cues stay
+		// aligned after seeking. The HLS output above resets its own timestamps.
 		args = append(args, "-copyts", "-map", fmt.Sprintf("0:%d?", subtitleStream), "-c:s", "webvtt", "-flush_packets", "1", "-f", "webvtt", "pipe:3")
 	}
 	return args

@@ -94,6 +94,12 @@ type playback struct {
 	Kind                 string
 	ContentKey           string
 	TraktIdentity        *traktMediaIdentity
+	MediaIdentity        *traktMediaIdentity
+	Season               int
+	Episode              int
+	SubtitleCandidates   map[string]externalSubtitleCandidate
+	SubtitleLanguages    string
+	SubtitleCandidatesAt time.Time
 	Format               string
 	RootAsset            string
 	Assets               map[string]string

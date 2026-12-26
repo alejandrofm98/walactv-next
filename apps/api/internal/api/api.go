@@ -37,6 +37,10 @@ type Config struct {
 	TraktEncryptionKey       []byte
 	VODTranscodingEnabled    bool
 	VODTempDir               string // Internal override used by isolated tests; production defaults to the API-owned tmpfs.
+	OpenSubtitlesAPIKey      string
+	OpenSubtitlesUsername    string
+	OpenSubtitlesPassword    string
+	OpenSubtitlesBaseURL     string // Internal override used by isolated tests; production uses the public OpenSubtitles API.
 	DisableBackgroundWorkers bool   // Internal override for tests that exercise handlers without scheduler side effects.
 }
 
@@ -47,6 +51,7 @@ type API struct {
 	loginAttempts    loginAttemptLimiter
 	metadata         *metadataService
 	segments         *introDBService
+	subtitles        *openSubtitlesService
 	discovery        *cinemetaService
 	versions         *iptvVersionsService
 	identityMu       sync.Mutex
@@ -88,6 +93,7 @@ var apiContractCapabilities = []string{
 	"device-sessions",
 	"episode-segments",
 	"external-epg",
+	"external-subtitles",
 	"home-personalization",
 	"home-watched-filter",
 	"library-bulk-actions",
@@ -152,6 +158,7 @@ func New(cfg Config) *API {
 	}
 	a.metadata = newMetadataService(cfg)
 	a.segments = newIntroDBService(cfg)
+	a.subtitles = newOpenSubtitlesService(cfg)
 	a.events = newEventsService(cfg)
 	a.traktClient = cfg.HTTPClient
 	a.traktHealth = newTraktHealthCache()
@@ -398,6 +405,8 @@ func (a *API) routes() {
 	a.mux.Handle("DELETE /api/v1/playbacks/{id}/transcode", a.auth(a.csrf(http.HandlerFunc(a.cancelVODTranscode))))
 	a.mux.Handle("GET /api/v1/playbacks/{id}/transcode/{generation}/{asset}", a.auth(http.HandlerFunc(a.serveVODAsset)))
 	a.mux.Handle("GET /api/v1/playbacks/{id}/transcode/{generation}/subtitles.vtt", a.auth(http.HandlerFunc(a.serveVODSubtitles)))
+	a.mux.Handle("POST /api/v1/playbacks/{id}/subtitles/search", a.auth(a.csrf(http.HandlerFunc(a.searchExternalSubtitles))))
+	a.mux.Handle("POST /api/v1/playbacks/{id}/subtitles/download", a.auth(a.csrf(http.HandlerFunc(a.downloadExternalSubtitle))))
 	a.mux.Handle("GET /api/v1/media/{playback}/{asset}", a.auth(http.HandlerFunc(a.proxyMedia)))
 	a.mux.Handle("HEAD /api/v1/media/{playback}/{asset}", a.auth(http.HandlerFunc(a.proxyMedia)))
 }

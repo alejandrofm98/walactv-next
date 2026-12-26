@@ -233,6 +233,9 @@ func serve(pool *pgxpool.Pool) error {
 		TraktClientID:         strings.TrimSpace(os.Getenv("TRAKT_CLIENT_ID")),
 		TraktEncryptionKey:    traktEncryptionKey,
 		VODTranscodingEnabled: strings.EqualFold(strings.TrimSpace(os.Getenv("VOD_TRANSCODING_ENABLED")), "true"),
+		OpenSubtitlesAPIKey:   strings.TrimSpace(os.Getenv("OPENSUBTITLES_API_KEY")),
+		OpenSubtitlesUsername: strings.TrimSpace(os.Getenv("OPENSUBTITLES_USERNAME")),
+		OpenSubtitlesPassword: os.Getenv("OPENSUBTITLES_PASSWORD"),
 	})
 	addr := os.Getenv("API_ADDR")
 	if addr == "" {

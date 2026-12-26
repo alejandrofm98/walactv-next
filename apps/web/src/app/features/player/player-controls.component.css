@@ -181,6 +181,14 @@
 .version-options button:disabled { opacity: 0.55; cursor: wait; }
 .track-options button svg { width: 16px; height: 16px; }
 .track-options small { color: var(--color-text-soft); font-size: 0.75rem; line-height: 1.4; }
+.external-subtitle-section { display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid var(--color-line); }
+.subtitle-results { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.subtitle-result { justify-content: space-between; align-items: center; gap: 10px; width: 100%; }
+.subtitle-result-copy { display: grid; gap: 2px; min-width: 0; text-align: left; }
+.subtitle-result-copy b { color: var(--color-text); font-size: 0.8125rem; font-weight: 650; }
+.subtitle-result-copy small { overflow-wrap: anywhere; }
+.subtitle-result.is-current { border-color: color-mix(in oklab, var(--color-accent) 55%, var(--color-line)); background: color-mix(in oklab, var(--color-accent) 12%, var(--color-raised)); }
+.subtitle-result.is-current .subtitle-result-copy b { color: var(--color-accent); }
 
 .version-options { gap: 10px; width: min(400px, calc(100% - 16px)); }
 .version-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }

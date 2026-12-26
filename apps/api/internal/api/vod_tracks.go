@@ -35,6 +35,8 @@ type vodTrack struct {
 	Codec       string `json:"codec,omitempty"`
 	Selectable  bool   `json:"selectable"`
 	Unavailable string `json:"unavailable,omitempty"`
+	Forced      bool   `json:"forced,omitempty"`
+	Default     bool   `json:"default,omitempty"`
 	streamIndex int
 }
 
@@ -183,6 +185,11 @@ type ffprobeResult struct {
 		AvgFrameRate string            `json:"avg_frame_rate"`
 		RFrameRate   string            `json:"r_frame_rate"`
 		Tags         map[string]string `json:"tags"`
+		Disposition  struct {
+			Default     int `json:"default"`
+			Forced      int `json:"forced"`
+			AttachedPic int `json:"attached_pic"`
+		} `json:"disposition"`
 	} `json:"streams"`
 	Format struct {
 		Duration string `json:"duration"`
@@ -397,9 +404,17 @@ func (a *API) serveVODSubtitles(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "NOT_FOUND", "Subtítulos no encontrados")
 		return
 	}
+	if len(cues) > 512 {
+		writeError(w, http.StatusRequestEntityTooLarge, "CUES_LIMIT", "La ventana de subtítulos supera el límite permitido")
+		return
+	}
 	var output strings.Builder
 	output.WriteString("WEBVTT\n\n")
 	for i, cue := range cues {
+		if output.Len() > 2<<20 {
+			writeError(w, http.StatusRequestEntityTooLarge, "CUES_LIMIT", "La ventana de subtítulos supera el límite permitido")
+			return
+		}
 		fmt.Fprintf(&output, "%d\n%s --> %s\n%s\n\n", i+1, formatVODTimestamp(cue.Start), formatVODTimestamp(cue.End), escapeVODVTT(cue.Text))
 	}
 	if output.Len() > 2<<20 {
@@ -521,7 +536,7 @@ func (a *API) runVODProbe(parent context.Context, p *playback, marker *vodJob) (
 	}()
 	ctx, cancel := context.WithTimeout(parent, vodProbeTimeout)
 	defer cancel()
-	args := []string{"-v", "error", "-protocol_whitelist", "http,tcp", "-probesize", strconv.FormatInt(vodProbeMaxBytes, 10), "-analyzeduration", "10000000", "-f", probeDemuxer(p.RootExtension()), "-show_entries", "stream=index,codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate:stream_tags=language,title:format=duration", "-of", "json", inputURL}
+	args := []string{"-v", "error", "-protocol_whitelist", "http,tcp", "-probesize", strconv.FormatInt(vodProbeMaxBytes, 10), "-analyzeduration", "10000000", "-f", probeDemuxer(p.RootExtension()), "-show_entries", "stream=index,codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate:stream_tags=language,title:stream_disposition=default,forced,attached_pic:format=duration", "-of", "json", inputURL}
 	cmd := exec.CommandContext(ctx, "ffprobe", args...)
 	cmd.WaitDelay = 3 * time.Second
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/tmp", "LANG=C"}
@@ -557,6 +572,9 @@ func (a *API) runVODProbe(parent context.Context, p *playback, marker *vodJob) (
 	var video *vodVideoInfo
 	for _, stream := range result.Streams {
 		if stream.CodecType == "video" {
+			if stream.Disposition.AttachedPic != 0 {
+				continue
+			}
 			if video == nil && (safeCodec(stream.CodecName) != "" || stream.Width > 0 && stream.Height > 0) {
 				rate := probeFrameRate(stream.AvgFrameRate)
 				if rate <= 0 {
@@ -596,7 +614,7 @@ func (a *API) runVODProbe(parent context.Context, p *playback, marker *vodJob) (
 		if label == "" {
 			label = fmt.Sprintf("Pista %d", len(tracks)+1)
 		}
-		tracks = append(tracks, vodTrack{ID: id, Type: kind, Language: language, Label: label, Codec: safeCodec(stream.CodecName), Selectable: selectable, Unavailable: reason, streamIndex: stream.Index})
+		tracks = append(tracks, vodTrack{ID: id, Type: kind, Language: language, Label: label, Codec: safeCodec(stream.CodecName), Selectable: selectable, Unavailable: reason, Forced: stream.Disposition.Forced != 0, Default: stream.Disposition.Default != 0, streamIndex: stream.Index})
 	}
 	validatorMu.Lock()
 	version, conflict := assetVersion, validatorConflict

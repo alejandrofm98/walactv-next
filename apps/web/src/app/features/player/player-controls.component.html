@@ -24,9 +24,29 @@
                 <div class="track-options" (click)="$event.stopPropagation()">
                   <strong class="track-options-title">Audio y subtítulos</strong>
                   @if (host.visibleAudioChoices().length > 1) { <label><span>Audio</span><select aria-label="Pista de audio" [value]="host.selectedAudio()" (change)="host.chooseAudio($event)">@for (track of host.visibleAudioChoices(); track track.key) { <option [value]="track.key" [disabled]="track.disabled">{{ track.label }}</option> }</select></label> }
-                  @if (host.visibleSubtitleChoices().length > 0) { <label><span>Subtítulos</span><select aria-label="Pista de subtítulos" [value]="host.selectedSubtitle()" (change)="host.chooseSubtitle($event)"><option value="off">Desactivados</option>@for (track of host.visibleSubtitleChoices(); track track.key) { <option [value]="track.key" [disabled]="track.disabled">{{ track.label }}</option> }</select></label> }
+                  @if (host.hasSubtitleOptions()) { <label><span>Subtítulos</span><select aria-label="Pista de subtítulos" [value]="host.selectedSubtitle()" (change)="host.chooseSubtitle($event)"><option value="off">Desactivados</option>@if (host.externalSubtitle(); as external) { <option [value]="host.externalSubtitleKey()">{{ host.externalSubtitleOptionLabel() }}</option> }@for (track of host.visibleSubtitleChoices(); track track.key) { <option [value]="track.key" [disabled]="track.disabled">{{ track.label }}</option> }</select></label> }
                   @if (host.isFilePlayback() && !host.transcoding()) { <button type="button" class="track-scan" (click)="host.inspectTracks()" [disabled]="host.tracksBusy()"><svg class="player-icon" aria-hidden="true"><use href="/icons.svg#scan"/></svg>{{ host.tracksBusy() ? 'Buscando pistas…' : host.hasTrackChoices() ? 'Volver a buscar pistas' : 'Buscar pistas del archivo' }}</button> }
                   @if (host.tracksMessage()) { <small role="status">{{ host.tracksMessage() }}</small> }
+                  <div class="external-subtitle-section">
+                    <button type="button" class="track-scan" (click)="host.searchExternalSubtitles()" [disabled]="host.externalSearchBusy() || host.externalDownloadBusy()"><svg class="player-icon" aria-hidden="true"><use href="/icons.svg#subtitles"/></svg>{{ host.externalSearchBusy() ? 'Buscando en OpenSubtitles…' : 'Buscar subtítulos en OpenSubtitles' }}</button>
+                    @if (host.externalSearchMessage()) { <small role="status">{{ host.externalSearchMessage() }}</small> }
+                    @if (host.externalSubtitleResults().length) {
+                      <ul class="subtitle-results" aria-label="Resultados de OpenSubtitles">
+                        @for (candidate of host.externalSubtitleResults(); track candidate.id) {
+                          <li>
+                            <button type="button" class="subtitle-result" [class.is-current]="host.isExternalSubtitleSelected(candidate.id)" [disabled]="host.externalDownloadBusy()" (click)="host.selectExternalSubtitle(candidate)">
+                              <span class="subtitle-result-copy">
+                                <b>{{ host.externalCandidateLanguage(candidate) }}@if (candidate.forced) { · Forzados }</b>
+                                <small>{{ candidate.label }}</small>
+                                <small>{{ candidate.downloadCount || 0 }} descargas@if (candidate.hearingImpaired) { · SDH }</small>
+                              </span>
+                              @if (host.isExternalSubtitleSelected(candidate.id)) { <span class="version-state">Activo</span> }
+                            </button>
+                          </li>
+                        }
+                      </ul>
+                    }
+                  </div>
                 </div>
               </details> }
               @if (host.hasPlaybackVersions()) { <details class="version-picker" (toggle)="host.onVersionMenuToggle($event)">
