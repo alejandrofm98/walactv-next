@@ -153,16 +153,16 @@ func (a *API) saveAutomaticSeriesEpisodes(ctx context.Context, c automaticSeries
 		return err
 	}
 	var generation int64
-	var title string
+	var title, accountKey string
 	var year *int
 	var tmdb *int64
 	var imdb *string
-	err = tx.QueryRow(ctx, `SELECT q.generation,q.title,q.release_year,q.tmdb_id,q.imdb_id
+	err = tx.QueryRow(ctx, `SELECT q.generation,q.title,q.release_year,q.tmdb_id,q.imdb_id,s.account_key
 FROM source_automatic_identity_queue q JOIN sources s ON s.id=q.source_id AND s.user_id=$1
 JOIN source_catalog_state cs ON cs.source_id=q.source_id AND cs.active_generation=q.generation
 JOIN tmdb_item_resolutions r ON r.user_id=s.user_id AND r.source_id=q.source_id AND r.kind=q.kind AND r.item_id=q.item_id
 WHERE q.source_id=$2 AND q.kind='series' AND q.item_id=$3 AND q.state='complete' AND q.episode_scan_token=$4 AND q.episode_scan_expires_at>now()
-AND r.status='resolved' AND r.external_ids_checked=true AND r.canonical_id=$5 AND r.fingerprint=$6 AND r.expires_at>now() FOR UPDATE OF q`, c.userID, c.sourceID, c.seriesID, c.token, c.canonicalID, c.parentFingerprint).Scan(&generation, &title, &year, &tmdb, &imdb)
+AND r.status='resolved' AND r.external_ids_checked=true AND r.canonical_id=$5 AND r.fingerprint=$6 AND r.expires_at>now() FOR UPDATE OF q`, c.userID, c.sourceID, c.seriesID, c.token, c.canonicalID, c.parentFingerprint).Scan(&generation, &title, &year, &tmdb, &imdb, &accountKey)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errIdentityConsentInactive
 	}
@@ -181,8 +181,12 @@ AND r.status='resolved' AND r.external_ids_checked=true AND r.canonical_id=$5 AN
 		ids = append(ids, ep.ID)
 		fingerprint := episodeIdentityFingerprint(ep.Title, c.parentFingerprint, ep.ID, generation, ep.Season, ep.Episode)
 		stable := episodeIdentityFingerprint(ep.Title, c.parentFingerprint, ep.ID, 0, ep.Season, ep.Episode)
-		batch.Queue(`INSERT INTO tmdb_episode_resolutions(user_id,source_id,series_item_id,episode_item_id,fingerprint,parent_fingerprint,generation,tmdb_series_id,season_number,episode_number,state,automatic_content_fingerprint)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'unresolved',$11)
+		contentKey := ep.ContentKey
+		if contentKey == "" && accountKey != "" && len(a.cfg.IdentityKey) > 0 {
+			contentKey = stableContentKey(a.cfg.IdentityKey, accountKey, "episode", ep.ID)
+		}
+		batch.Queue(`INSERT INTO tmdb_episode_resolutions(user_id,source_id,series_item_id,episode_item_id,fingerprint,parent_fingerprint,generation,tmdb_series_id,season_number,episode_number,state,automatic_content_fingerprint,content_key)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'unresolved',$11,$12)
 ON CONFLICT(user_id,source_id,series_item_id,episode_item_id) DO UPDATE SET
 state=CASE WHEN tmdb_episode_resolutions.automatic_content_fingerprint=EXCLUDED.automatic_content_fingerprint AND tmdb_episode_resolutions.tmdb_series_id=EXCLUDED.tmdb_series_id AND tmdb_episode_resolutions.state='resolved' THEN 'resolved' ELSE 'unresolved' END,
 imdb_id=CASE WHEN tmdb_episode_resolutions.automatic_content_fingerprint=EXCLUDED.automatic_content_fingerprint AND tmdb_episode_resolutions.tmdb_series_id=EXCLUDED.tmdb_series_id THEN tmdb_episode_resolutions.imdb_id ELSE NULL END,
@@ -190,7 +194,7 @@ tmdb_episode_id=CASE WHEN tmdb_episode_resolutions.automatic_content_fingerprint
 automatic_next_attempt_at=CASE WHEN tmdb_episode_resolutions.automatic_content_fingerprint=EXCLUDED.automatic_content_fingerprint AND tmdb_episode_resolutions.tmdb_series_id=EXCLUDED.tmdb_series_id THEN tmdb_episode_resolutions.automatic_next_attempt_at ELSE now() END,
 automatic_lease_token=CASE WHEN tmdb_episode_resolutions.automatic_content_fingerprint=EXCLUDED.automatic_content_fingerprint AND tmdb_episode_resolutions.generation=EXCLUDED.generation THEN tmdb_episode_resolutions.automatic_lease_token ELSE NULL END,
 automatic_lease_expires_at=CASE WHEN tmdb_episode_resolutions.automatic_content_fingerprint=EXCLUDED.automatic_content_fingerprint AND tmdb_episode_resolutions.generation=EXCLUDED.generation THEN tmdb_episode_resolutions.automatic_lease_expires_at ELSE NULL END,
-fingerprint=EXCLUDED.fingerprint,parent_fingerprint=EXCLUDED.parent_fingerprint,generation=EXCLUDED.generation,tmdb_series_id=EXCLUDED.tmdb_series_id,season_number=EXCLUDED.season_number,episode_number=EXCLUDED.episode_number,automatic_content_fingerprint=EXCLUDED.automatic_content_fingerprint,updated_at=now()`, c.userID, c.sourceID, c.seriesID, ep.ID, fingerprint, c.parentFingerprint, generation, c.canonicalID, ep.Season, ep.Episode, stable)
+fingerprint=EXCLUDED.fingerprint,parent_fingerprint=EXCLUDED.parent_fingerprint,generation=EXCLUDED.generation,tmdb_series_id=EXCLUDED.tmdb_series_id,season_number=EXCLUDED.season_number,episode_number=EXCLUDED.episode_number,automatic_content_fingerprint=EXCLUDED.automatic_content_fingerprint,content_key=EXCLUDED.content_key,updated_at=now()`, c.userID, c.sourceID, c.seriesID, ep.ID, fingerprint, c.parentFingerprint, generation, c.canonicalID, ep.Season, ep.Episode, stable, contentKey)
 	}
 	if len(ids) == 0 {
 		return errCatalog

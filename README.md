@@ -33,14 +33,15 @@ Para Dokploy usa `compose.dokploy.yml`, que conecta la aplicación a la red exte
 
 ## Arquitectura y límites de esta versión
 
-- `apps/api`: API Go, sesiones y biblioteca en PostgreSQL, catálogos Xtream y M3U/M3U8 y proxy de vídeo autenticado.
-- `apps/web`: Angular standalone con rutas independientes y HLS descargado al reproducir.
+- `apps/api`: API Go, sesiones y biblioteca en PostgreSQL, catálogos Xtream y M3U/M3U8, cartelera de eventos deportivos con mapeo a canales del proveedor y proxy de vídeo autenticado.
+- `apps/web`: Angular standalone con rutas independientes (Inicio, Directo, Eventos, Películas, Series y Mi lista) y HLS descargado al reproducir.
 - El formulario web permite conectar una cuenta Xtream (`get.php` y `player_api.php`) o una lista M3U/M3U8 con cabecera `#EXTM3U` y entradas `#EXTINF`. En M3U la clasificación de directo, películas y series es best-effort por grupo, extensión y patrones de temporada/episodio; una lista M3U sin patrón de episodio no inventa series ni ofrece EPG XMLTV.
 - La fuente privada (servidor Xtream o URL M3U/M3U8, credenciales y URLs de medios) se guarda cifrada en PostgreSQL y se recupera automáticamente al iniciar sesión o reiniciar. Cerrar sesión conserva la fuente; «Eliminar fuente guardada» la borra junto con su catálogo. Favoritos y progreso se conservan. La migración aditiva `020` añade el almacenamiento de URLs M3U cifradas y episodios de serie.
 - `IPTV_ALLOWED_HOSTS` puede quedar vacío para permitir cualquier proveedor Xtream con direcciones públicas; una lista separada por comas restringe los hosts de alta y control. Alta y control admiten HTTP:80 y HTTPS:443 por defecto; `IPTV_PROVIDER_PORTS` puede habilitar puertos TCP adicionales 1024–65535 (CSV) para paneles Xtream personalizados en control y medios. Durante una reproducción autorizada, el proxy sigue redirecciones y referencias HLS hacia destinos públicos sin inscribir cada servidor; valida cada conexión y bloquea redes privadas y puertos no permitidos. El proveedor puede dirigir medios a cualquier destino público permitido por estas reglas.
 - HLS, MP4 y MKV se entregan en su formato original. La compatibilidad depende también del códec y del navegador. La imagen de la API incluye FFmpeg para la conversión VOD opcional (hasta 720p y extracción de subtítulos de texto), desactivada por defecto con `VOD_TRANSCODING_ENABLED=false`.
 - Ace Stream abre la aplicación instalada en Windows/Linux o Android desde una pulsación. El navegador puede pedir confirmación; iPhone/iPad no ejecutan ese motor local.
-- Una réplica de API: los leases y streams activos siguen en memoria. Redis/coordinación compartida serían necesarios antes de escalarlos. No se incluye Torrentio ni migración de usuarios anteriores.
+- La sección **Eventos** (`/eventos`) consulta la cartelera pública de Fútbol en la TV desde la API Go y mapea sus canales principales a los canales `live` de la fuente activa mediante el mapeo histórico embebido de `walactv-scrapper`; los canales no disponibles se marcan sin ocultar el evento.
+- Una réplica de API: los leases, streams y caché de eventos activos siguen en memoria. Redis/coordinación compartida serían necesarios antes de escalarlos. No se incluye Torrentio ni migración de usuarios anteriores.
 
 Consulta [las comprobaciones locales](docs/local-verification.md) para distinguir lo probado de los pendientes de producción.
 

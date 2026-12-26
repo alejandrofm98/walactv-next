@@ -1,105 +1,354 @@
-<section class="content-page favorites-page">
-  <header class="page-heading favorites-heading">
-    <h1>Mi lista</h1>
-    <span class="page-count">{{ host.favorites().length + host.seriesFollows().length }} {{ host.favorites().length + host.seriesFollows().length === 1 ? 'elemento' : 'elementos' }}</span>
-  </header>
+<section class="content-page favorites-page library-page">
+  @if (!host.favoritesError() && !host.seriesFollowsError() && !host.listsError()) {
+    <header class="page-heading library-heading">
+      <div>
+        <p class="library-eyebrow">Tu archivo</p>
+        <h1>@if (activeList()) { {{ activeList()!.title }} } @else if (activeTab() === 'history') { Historial } @else if (activeTab() === 'lists') { Listas } @else { Mi lista }</h1>
+        <p class="library-sub">
+          @if (activeList()) { Lista privada · {{ activeList()!.items.length }} {{ activeList()!.items.length === 1 ? 'título' : 'títulos' }} }
+          @else if (activeTab() === 'history') { Lo que has visto, por dónde vas y qué puedes retomar. }
+          @else if (activeTab() === 'lists') { Colecciones con nombre para ordenar lo que te apetece. }
+          @else { Lo que guardaste para después. }
+        </p>
+      </div>
+      <div class="page-heading-tools">
+        @if (activeTab() === 'lists' && !activeList()) {
+          <button type="button" class="lime-button library-new-button" (click)="openCreateList()"><svg aria-hidden="true"><use href="/icons.svg#plus"/></svg> Nueva lista</button>
+        }
+        @if (!activeList()) {
+          <span class="page-count">{{ host.favorites().length + host.seriesFollows().length + host.lists().length }}</span>
+        }
+      </div>
+    </header>
+  }
 
   @if (host.favoritesError()) {
     <div class="inline-error" role="alert">{{ host.favoritesError() }} <button type="button" (click)="host.loadFavorites()" [disabled]="host.favoritesLoading()">{{ host.favoritesLoading() ? 'Cargando…' : 'Reintentar' }}</button></div>
   }
   @if (host.seriesFollowsError()) {
-    <div class="inline-error" role="alert">{{ host.seriesFollowsError() }} <button type="button" (click)="host.loadSeriesFollows(true)" [disabled]="host.seriesFollowsLoading()">{{ host.seriesFollowsLoading() ? 'Cargando…' : 'Reintentar series' }}</button></div>
+    <div class="inline-error" role="alert">{{ host.seriesFollowsError() }} <button type="button" (click)="host.loadSeriesFollows(true)" [disabled]="host.seriesFollowsLoading()">{{ host.seriesFollowsLoading() ? 'Comprobando…' : 'Reintentar series' }}</button></div>
   }
-  @if (host.favoriteActionError()) {
-    <div class="inline-error" role="alert">{{ host.favoriteActionError() }}</div>
+  @if (host.listsError()) {
+    <div class="inline-error" role="alert">{{ host.listsError() }} <button type="button" (click)="host.loadLists(true)" [disabled]="host.listsLoading()">{{ host.listsLoading() ? 'Cargando…' : 'Reintentar listas' }}</button></div>
+  }
+  @if (host.favoriteActionError()) { <div class="inline-error" role="alert">{{ host.favoriteActionError() }}</div> }
+  @if (host.listActionError() && !newListOpen() && !addTitlesListId()) { <div class="inline-error" role="alert">{{ host.listActionError() }}</div> }
+  @if (host.listActionNotice() && !newListOpen() && !addTitlesListId()) { <p class="library-save-status" role="status">{{ host.listActionNotice() }}</p> }
+
+  @if (!activeList()) {
+    <nav class="library-tabs" role="tablist" aria-label="Biblioteca">
+      <button type="button" role="tab" class="library-tab" [class.is-active]="activeTab() === 'favorites'" [attr.aria-selected]="activeTab() === 'favorites'" (click)="setTab('favorites')">Mi lista <span>{{ favoriteEntries().length }}</span></button>
+      <button type="button" role="tab" class="library-tab" [class.is-active]="activeTab() === 'history'" [attr.aria-selected]="activeTab() === 'history'" (click)="setTab('history')">Historial <span>{{ historyVisibleCount() }}</span></button>
+      <button type="button" role="tab" class="library-tab" [class.is-active]="activeTab() === 'lists'" [attr.aria-selected]="activeTab() === 'lists'" (click)="setTab('lists')">Listas <span>{{ host.lists().length }}</span></button>
+    </nav>
+  } @else {
+    <button type="button" class="library-back" (click)="closeList()"><svg aria-hidden="true"><use href="/icons.svg#arrow-left"/></svg> Volver a Listas</button>
   }
 
-  @if ((host.favoritesLoading() && !host.favorites().length) || (host.seriesFollowsLoading() && !host.seriesFollows().length)) {
-    <div class="source-recovery" role="status"><span class="loader"></span><strong>Cargando Mi lista…</strong></div>
-  }
+  @if (activeList(); as list) {
+    <div class="list-detail">
+      <section class="list-detail-hero" aria-label="Lista {{ list.title }}">
+        <div class="list-cover list-cover--large" aria-hidden="true">
+          <span class="list-cover-main">
+            @if (firstCover(list); as item) { <img [src]="itemImage(item)" alt="" loading="lazy" decoding="async" (error)="host.hideBrokenImage($event)"><svg><use href="/icons.svg#series"/></svg> }
+          </span>
+          <span class="list-cover-side">
+            <span class="list-cover-cell">
+              @if (secondCover(list); as item) { <img [src]="itemImage(item)" alt="" loading="lazy" decoding="async" (error)="host.hideBrokenImage($event)"> }
+            </span>
+            <span class="list-cover-cell">
+              @if (thirdCover(list); as item) { <img [src]="itemImage(item)" alt="" loading="lazy" decoding="async" (error)="host.hideBrokenImage($event)"> }
+            </span>
+          </span>
+          <span class="list-cover-count">{{ list.items.length }} {{ list.items.length === 1 ? 'título' : 'títulos' }}</span>
+        </div>
+        <div class="list-detail-copy">
+          <p class="library-eyebrow">Lista privada</p>
+          <h2>{{ list.title }}</h2>
+          @if (list.note) { <p class="list-detail-note">{{ list.note }}</p> }
+          <p class="list-detail-meta"><span>{{ list.items.length }} títulos</span><span>Solo tú</span></p>
+          <div class="list-detail-actions">
+            <button type="button" class="outline-button" (click)="openAddTitles(list)"><svg aria-hidden="true"><use href="/icons.svg#plus"/></svg> Añadir títulos</button>
+            <button type="button" class="outline-button" (click)="openEditList(list)"><svg aria-hidden="true"><use href="/icons.svg#settings"/></svg> Editar lista</button>
+            @if (deleteConfirmId() === list.id) {
+              <button type="button" class="delete-button" (click)="confirmDeleteList(list)" [disabled]="host.listBusy()">{{ host.listBusy() ? 'Eliminando…' : 'Confirmar eliminación' }}</button>
+              <button type="button" class="text-action" (click)="cancelDeleteList()">Cancelar</button>
+            } @else {
+              <button type="button" class="text-action list-delete" (click)="askDeleteList(list)">Eliminar lista</button>
+            }
+          </div>
+        </div>
+      </section>
 
-  @if (host.favorites().length) {
-    <div class="media-grid favorites-grid">
-      @for (favorite of host.favorites(); track favorite.id; let i = $index) {
-        <article class="media-card favorite-card">
-          <div class="poster saved-poster saved-tone-{{ i % 5 }}" [class.is-live]="favorite.kind === 'live'">
-            <span class="poster-tag">{{ host.kindName(favorite.kind) }}</span>
-            @if (host.favoriteImage(favorite)) {
-              <img class="poster-art" [src]="host.favoriteImage(favorite)" [alt]="'Imagen de ' + host.displayTitle(favorite.title, favorite.kind)" loading="lazy" decoding="async" (error)="host.showPosterFallback($event, host.favoriteFallbackImage(favorite))">
-            } @else {
-              <span class="poster-art-fallback" aria-hidden="true"><svg><use [attr.href]="favorite.kind === 'episode' ? '/icons.svg#series' : favorite.kind === 'live' ? '/icons.svg#live' : '/icons.svg#movie'"></use></svg></span>
-            }
-            @if (favorite.kind === 'live') { <span class="poster-title">{{ host.displayTitle(favorite.title, favorite.kind) }}</span> }
-            <button class="favorite active saved-favorite" aria-label="Quitar de mi lista" [disabled]="host.favoriteBusy(favorite.contentKey)" [attr.aria-busy]="host.favoriteBusy(favorite.contentKey) ? 'true' : null" (click)="host.removeFavorite(favorite)"><svg aria-hidden="true"><use href="/icons.svg#heart-fill"/></svg></button>
-          </div>
-          <div class="media-meta">
-            <strong [title]="host.displayTitle(favorite.title, favorite.kind)">{{ host.displayTitle(favorite.title, favorite.kind) }}</strong>
-          </div>
-          <div class="favorite-actions">
-            @if (host.favoriteHasDestination(favorite)) {
-              <button type="button" class="outline-button" (click)="host.openFavorite(favorite)" [disabled]="host.favoriteOpening() === favorite.id">{{ host.favoriteOpening() === favorite.id ? 'Abriendo…' : 'Abrir contenido' }}</button>
-            } @else {
-              <button type="button" class="outline-button" (click)="host.searchFavorite(favorite)">Buscar en catálogo</button>
-            }
-          </div>
-        </article>
+      @if (list.items.length) {
+        <div class="library-grid list-items-grid">
+          @for (item of list.items; track item.id) {
+            <article class="list-item-card">
+              <button type="button" class="list-item-open" (click)="host.openListEntry(item)" [attr.aria-label]="'Abrir ' + item.title">
+                <span class="list-item-art">
+                  @if (itemImage(item)) { <img [src]="itemImage(item)" [alt]="'Imagen de ' + item.title" loading="lazy" decoding="async" (error)="host.hideBrokenImage($event)"> }
+                  <span class="list-item-fallback" aria-hidden="true"><svg><use href="/icons.svg#series"/></svg></span>
+                </span>
+                <strong>{{ item.title }}</strong>
+                <small>{{ itemKind(item) }}</small>
+              </button>
+              <button type="button" class="list-item-remove" [attr.aria-label]="'Quitar ' + item.title + ' de ' + list.title" [disabled]="host.listBusy()" (click)="removeListItem(list, item)"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button>
+            </article>
+          }
+        </div>
+      } @else {
+        <div class="empty-state library-empty">
+          <strong>Esta lista está vacía</strong>
+          <small>Añade títulos desde la ficha de cualquier película o serie o desde tus favoritos.</small>
+          <button type="button" class="lime-button" (click)="openAddTitles(list)"><svg aria-hidden="true"><use href="/icons.svg#plus"/></svg> Añadir títulos</button>
+        </div>
       }
     </div>
-  }
+  } @else if (activeTab() === 'favorites') {
+    <div class="library-toolbar">
+      <div class="library-chips" role="group" aria-label="Filtrar Mi lista">
+        @for (filter of favFilters; track filter.id) {
+          <button type="button" class="lib-chip" [class.is-active]="favFilter() === filter.id" [attr.aria-pressed]="favFilter() === filter.id" (click)="setFavFilter(filter.id)">{{ filter.label }}</button>
+        }
+      </div>
+      <div class="library-toolbar-row">
+        <label class="library-search">
+          <span class="visually-hidden">Buscar en Mi lista</span>
+          <svg aria-hidden="true"><use href="/icons.svg#search"/></svg>
+          <input type="search" placeholder="Buscar en Mi lista…" [ngModel]="favQuery()" (ngModelChange)="setFavQuery($event)" autocomplete="off" spellcheck="false">
+        </label>
+        <div class="library-toolbar-right">
+          <span class="library-count">{{ filteredFavorites().length + filteredFollows().length }} elementos</span>
+          <select class="library-select" aria-label="Ordenar Mi lista" [value]="favSort()" (change)="setFavSort($event)">
+            <option value="added">Añadido recientemente</option>
+            <option value="az">A - Z</option>
+            <option value="za">Z - A</option>
+          </select>
+        </div>
+      </div>
+    </div>
 
-  @if (host.seriesFollows().length) {
-    <section class="followed-series-section" aria-labelledby="followed-series-title">
-      <header class="followed-series-heading"><h2 id="followed-series-title">Series que sigues</h2></header>
-      <div class="followed-series-list">
-        @for (follow of host.seriesFollows(); track follow.id) {
-          <article class="followed-series-card">
-            <span class="followed-series-art" aria-hidden="true">
-              @if (follow.posterUrl || follow.backdropUrl || follow.imageUrl) {
-                <img [src]="follow.posterUrl || follow.backdropUrl || follow.imageUrl" alt="" loading="lazy" decoding="async" (error)="host.hideBrokenImage($event)">
-              }
-              <svg><use href="/icons.svg#series"/></svg>
-            </span>
-            <div class="followed-series-copy">
-              <h3>{{ follow.title }}</h3>
-              <p>{{ follow.sourceLabel }} · {{ host.seriesFollowAvailabilityLabel(follow) }}</p>
-              @if (host.seriesContinuationFor(follow.id); as continuation) {
-                @if (continuation.status === 'ready' && continuation.episode) {
-                  <p class="followed-series-continuation">T{{ continuation.episode.season }} · E{{ continuation.episode.episode }} — {{ continuation.episode.title }}</p>
-                } @else {
-                  <p class="followed-series-continuation" [class.is-warning]="continuation.status !== 'finished'">{{ host.seriesContinuationLabel(continuation) }}</p>
-                }
-              }
-              @if (host.seriesContinuationError(follow.id); as message) { <p class="library-state-error" role="alert">{{ message }}</p> }
-              @if (host.seriesFollowActionError(follow); as message) { <p class="library-state-error" role="alert">{{ message }}</p> }
-            </div>
-            <div class="followed-series-actions">
-              @if (follow.availability === 'available') {
-                <button type="button" class="outline-button" (click)="host.openFollowedSeries(follow)" [disabled]="host.followOpening(follow) || host.seriesFollowBusy(follow) || !host.sourceForFollow(follow)">{{ host.followOpening(follow) ? 'Abriendo…' : 'Abrir ficha' }}</button>
-                @if (host.seriesContinuationFor(follow.id)?.status === 'ready') {
-                  <button type="button" class="lime-button" (click)="host.continueFollowedSeries(follow)" [disabled]="host.followOpening(follow) || host.seriesFollowBusy(follow) || !host.sourceForFollow(follow)">{{ host.followOpening(follow) ? 'Abriendo…' : 'Continuar' }}</button>
-                } @else {
-                  <button type="button" class="outline-button" (click)="host.loadSeriesContinuation(follow, true)" [disabled]="host.seriesContinuationLoading(follow.id)">{{ host.seriesContinuationLoading(follow.id) ? 'Buscando…' : host.seriesContinuationFor(follow.id) ? 'Reintentar continuación' : 'Buscar continuación' }}</button>
-                }
+    @if ((host.favoritesLoading() && !host.favorites().length) || (host.seriesFollowsLoading() && !host.seriesFollows().length)) {
+      <div class="source-recovery" role="status"><span class="loader"></span><strong>Cargando Mi lista…</strong></div>
+    } @else if (filteredFavorites().length) {
+      <div class="library-grid">
+        @for (entry of filteredFavorites(); track entry.favorite.id) {
+          <article class="library-card">
+            <div class="library-poster" [class.is-live]="entry.favorite.kind === 'live'">
+              <span class="library-kind">{{ host.kindName(entry.favorite.kind) }}</span>
+              @if (host.favoriteImage(entry.favorite)) {
+                <img [src]="host.favoriteImage(entry.favorite)" [alt]="'Imagen de ' + host.displayTitle(entry.favorite.title, entry.favorite.kind)" loading="lazy" decoding="async" (error)="host.showPosterFallback($event, host.favoriteFallbackImage(entry.favorite))">
               } @else {
-                <button type="button" class="outline-button" (click)="host.searchFollowedSeries(follow)" [disabled]="!host.sourceForFollow(follow)">Buscar en catálogo</button>
-                <button type="button" class="outline-button" (click)="host.loadSeriesFollows(true)" [disabled]="host.seriesFollowsLoading()">{{ host.seriesFollowsLoading() ? 'Comprobando…' : 'Reintentar disponibilidad' }}</button>
+                <span class="library-poster-fallback" aria-hidden="true"><svg><use [attr.href]="entry.favorite.kind === 'episode' ? '/icons.svg#series' : entry.favorite.kind === 'live' ? '/icons.svg#live' : '/icons.svg#movie'"/></svg></span>
               }
-              <button type="button" class="followed-series-remove" (click)="host.unfollowSeries(follow)" [disabled]="!host.runtimeSupports('series-follows') || host.seriesFollowBusy(follow)">{{ host.seriesFollowBusy(follow) ? 'Guardando…' : 'Dejar de seguir' }}</button>
+              @if (entry.favorite.kind === 'live') { <span class="library-poster-title">{{ host.displayTitle(entry.favorite.title, entry.favorite.kind) }}</span> }
+              @if (entry.status !== 'unwatched') { <span class="library-status" [class.is-watched]="entry.status === 'watched'">{{ favoriteStatusText(entry) }}</span> }
+              <button type="button" class="library-heart" [attr.aria-label]="'Quitar ' + host.displayTitle(entry.favorite.title, entry.favorite.kind) + ' de Mi lista'" [disabled]="host.favoriteBusy(entry.favorite.contentKey)" (click)="host.removeFavorite(entry.favorite)"><svg aria-hidden="true"><use href="/icons.svg#heart-fill"/></svg></button>
+            </div>
+            <strong class="library-card-title" [title]="host.displayTitle(entry.favorite.title, entry.favorite.kind)">{{ host.displayTitle(entry.favorite.title, entry.favorite.kind) }}</strong>
+            <span class="library-card-meta">{{ entry.favorite.kind === 'live' ? 'Canal en directo' : entry.favorite.kind === 'episode' ? 'Episodio' : 'Película' }}</span>
+            <div class="library-card-actions">
+              @if (host.favoriteHasDestination(entry.favorite)) {
+                <button type="button" class="outline-button" (click)="host.openFavorite(entry.favorite)" [disabled]="host.favoriteOpening() === entry.favorite.id">{{ host.favoriteOpening() === entry.favorite.id ? 'Abriendo…' : 'Abrir contenido' }}</button>
+              } @else {
+                <button type="button" class="outline-button" (click)="host.searchFavorite(entry.favorite)">Buscar en catálogo</button>
+              }
             </div>
           </article>
         }
       </div>
-    </section>
+    } @else if (!host.favoritesLoading()) {
+      <div class="empty-state library-empty">
+        <strong>{{ host.favorites().length ? 'Nada con ese filtro' : 'Tu lista está vacía' }}</strong>
+        <small>{{ host.favorites().length ? 'Prueba con otro tipo de contenido o limpia los filtros.' : 'Guarda películas, episodios o canales para encontrarlos aquí.' }}</small>
+        @if (host.favorites().length) {
+          <button type="button" class="outline-button" (click)="clearFavFilters()">Limpiar filtros</button>
+        } @else {
+          <div class="empty-actions">
+            <button type="button" class="lime-button" (click)="host.selectSection('live')">Ver canales</button>
+            <button type="button" class="outline-button" (click)="host.selectSection('movie')">Explorar películas</button>
+          </div>
+        }
+      </div>
+    }
+
+    @if (filteredFollows().length) {
+      <section class="followed-series-section" aria-labelledby="followed-series-title">
+        <header class="followed-series-heading"><h2 id="followed-series-title">Series que sigues</h2></header>
+        <div class="followed-series-list">
+          @for (follow of filteredFollows(); track follow.id) {
+            <article class="followed-series-card">
+              <span class="followed-series-art" aria-hidden="true">
+                @if (follow.posterUrl || follow.backdropUrl || follow.imageUrl) { <img [src]="follow.posterUrl || follow.backdropUrl || follow.imageUrl" alt="" loading="lazy" decoding="async" (error)="host.hideBrokenImage($event)"> }
+                <svg><use href="/icons.svg#series"/></svg>
+              </span>
+              <div class="followed-series-copy">
+                <h3>{{ follow.title }}</h3>
+                <p>{{ follow.sourceLabel }} · {{ host.seriesFollowAvailabilityLabel(follow) }}</p>
+                @if (host.seriesContinuationFor(follow.id); as continuation) {
+                  @if (continuation.status === 'ready' && continuation.episode) {
+                    <p class="followed-series-continuation">T{{ continuation.episode.season }} · E{{ continuation.episode.episode }} — {{ continuation.episode.title }}</p>
+                  } @else {
+                    <p class="followed-series-continuation" [class.is-warning]="continuation.status !== 'finished'">{{ host.seriesContinuationLabel(continuation) }}</p>
+                  }
+                }
+                @if (host.seriesContinuationError(follow.id); as message) { <p class="library-state-error" role="alert">{{ message }}</p> }
+                @if (host.seriesFollowActionError(follow); as message) { <p class="library-state-error" role="alert">{{ message }}</p> }
+              </div>
+              <div class="followed-series-actions">
+                @if (follow.availability === 'available') {
+                  <button type="button" class="outline-button" (click)="host.openFollowedSeries(follow)" [disabled]="host.followOpening(follow) || host.seriesFollowBusy(follow) || !host.sourceForFollow(follow)">{{ host.followOpening(follow) ? 'Abriendo…' : 'Abrir ficha' }}</button>
+                  @if (host.seriesContinuationFor(follow.id)?.status === 'ready') {
+                    <button type="button" class="lime-button" (click)="host.continueFollowedSeries(follow)" [disabled]="host.followOpening(follow) || host.seriesFollowBusy(follow) || !host.sourceForFollow(follow)">{{ host.followOpening(follow) ? 'Abriendo…' : 'Continuar' }}</button>
+                  } @else {
+                    <button type="button" class="outline-button" (click)="host.loadSeriesContinuation(follow, true)" [disabled]="host.seriesContinuationLoading(follow.id)">{{ host.seriesContinuationLoading(follow.id) ? 'Buscando…' : host.seriesContinuationFor(follow.id) ? 'Reintentar continuación' : 'Buscar continuación' }}</button>
+                  }
+                } @else {
+                  <button type="button" class="outline-button" (click)="host.searchFollowedSeries(follow)" [disabled]="!host.sourceForFollow(follow)">Buscar en catálogo</button>
+                  <button type="button" class="outline-button" (click)="host.loadSeriesFollows(true)" [disabled]="host.seriesFollowsLoading()">{{ host.seriesFollowsLoading() ? 'Comprobando…' : 'Reintentar disponibilidad' }}</button>
+                }
+                <button type="button" class="followed-series-remove" (click)="host.unfollowSeries(follow)" [disabled]="!host.runtimeSupports('series-follows') || host.seriesFollowBusy(follow)">{{ host.seriesFollowBusy(follow) ? 'Guardando…' : 'Dejar de seguir' }}</button>
+              </div>
+            </article>
+          }
+        </div>
+      </section>
+    }
+  } @else if (activeTab() === 'history') {
+    <div class="library-toolbar">
+      <div class="library-chips" role="group" aria-label="Filtrar historial">
+        @for (filter of histFilters; track filter.id) {
+          <button type="button" class="lib-chip" [class.is-active]="histFilter() === filter.id" [attr.aria-pressed]="histFilter() === filter.id" (click)="setHistFilter(filter.id)">{{ filter.label }}</button>
+        }
+      </div>
+      <div class="library-toolbar-row">
+        <label class="library-search">
+          <span class="visually-hidden">Buscar en el historial</span>
+          <svg aria-hidden="true"><use href="/icons.svg#search"/></svg>
+          <input type="search" placeholder="Buscar en el historial…" [ngModel]="histQuery()" (ngModelChange)="setHistQuery($event)" autocomplete="off" spellcheck="false">
+        </label>
+        <div class="library-toolbar-right"><span class="library-count">{{ historyEntries().length }} {{ historyEntries().length === 1 ? 'entrada' : 'entradas' }}</span></div>
+      </div>
+    </div>
+    @if (historyEntries().length) {
+      <div class="history-list">
+        @for (entry of historyEntries(); track entry.progress.progressId || entry.progress.contentKey) {
+          <article class="history-row">
+            <span class="history-thumb" aria-hidden="true">
+              @if (entry.progress.posterUrl || entry.progress.backdropUrl || entry.progress.imageUrl) {
+                <img [src]="entry.progress.posterUrl || entry.progress.backdropUrl || entry.progress.imageUrl" alt="" loading="lazy" decoding="async" (error)="host.hideBrokenImage($event)">
+              }
+              <svg><use [attr.href]="entry.progress.kind === 'episode' ? '/icons.svg#series' : '/icons.svg#movie'"/></svg>
+            </span>
+            <div class="history-copy">
+              <h3>{{ historyTitle(entry.progress) }}</h3>
+              <p>{{ entry.progress.title }}</p>
+              <div class="history-meta">
+                <span class="history-state" [class.is-progress]="entry.status === 'inprogress'"><i aria-hidden="true"></i>{{ entry.status === 'watched' ? 'Visto' : 'En curso · ' + entry.percent + '%' }}</span>
+                <span>{{ historyTypeLabel(entry.progress) }}</span>
+                @if (historyDate(entry.progress); as date) { <span>{{ date }}</span> }
+              </div>
+              @if (entry.status === 'inprogress') { <span class="history-meter"><i [style.width.%]="entry.percent"></i></span> }
+              @if (historyError(entry.progress); as message) { <p class="library-state-error" role="alert">{{ message }}</p> }
+            </div>
+            <div class="history-actions">
+              @if (historyCanOpenDetails(entry.progress)) {
+                <button type="button" class="lime-button history-primary" (click)="continueHistory(entry.progress)" [disabled]="host.progressOpening() === host.progressKey(entry.progress)">{{ host.progressOpening() === host.progressKey(entry.progress) ? 'Abriendo…' : entry.status === 'watched' ? 'Ver ficha' : 'Continuar' }}</button>
+                <button type="button" class="history-icon" [attr.aria-label]="'Ver ficha de ' + historyTitle(entry.progress)" title="Ver ficha" (click)="openHistoryDetails(entry.progress)" [disabled]="host.progressOpening() === host.progressKey(entry.progress)"><svg aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg></button>
+              }
+              <button type="button" class="history-icon" [attr.aria-label]="'Quitar ' + historyTitle(entry.progress) + ' del historial'" title="Quitar del historial" [disabled]="historyBusy(entry.progress)" (click)="hideHistory($event, entry.progress)"><svg aria-hidden="true"><use href="/icons.svg#trash"/></svg></button>
+            </div>
+          </article>
+        }
+      </div>
+    } @else if (host.progressLoading()) {
+      <div class="source-recovery" role="status"><span class="loader"></span><strong>Cargando historial…</strong></div>
+    } @else {
+      <div class="empty-state library-empty">
+        <strong>Sin entradas</strong>
+        <small>Cuando veas algo aparecerá aquí para que puedas retomarlo o repetirlo.</small>
+      </div>
+    }
+  } @else if (activeTab() === 'lists') {
+    @if (host.listsLoading() && !host.lists().length) {
+      <div class="source-recovery" role="status"><span class="loader"></span><strong>Cargando listas…</strong></div>
+    } @else {
+      <div class="lists-grid">
+        @for (list of host.lists(); track list.id) {
+          <button type="button" class="list-card" (click)="openList(list)">
+            <span class="list-cover" aria-hidden="true">
+              <span class="list-cover-main">
+                @if (firstCover(list); as item) { <img [src]="itemImage(item)" alt="" loading="lazy" decoding="async" (error)="host.hideBrokenImage($event)"><svg><use href="/icons.svg#series"/></svg> }
+              </span>
+              <span class="list-cover-side">
+                <span class="list-cover-cell">
+                  @if (secondCover(list); as item) { <img [src]="itemImage(item)" alt="" loading="lazy" decoding="async" (error)="host.hideBrokenImage($event)"> }
+                </span>
+                <span class="list-cover-cell">
+                  @if (thirdCover(list); as item) { <img [src]="itemImage(item)" alt="" loading="lazy" decoding="async" (error)="host.hideBrokenImage($event)"> }
+                </span>
+              </span>
+              <span class="list-cover-count">{{ list.items.length }} {{ list.items.length === 1 ? 'título' : 'títulos' }}</span>
+            </span>
+            <span class="list-card-title">{{ list.title }}</span>
+            <span class="list-card-note">{{ list.note || 'Lista personal' }}</span>
+            <span class="list-card-meta">{{ list.items.length }} {{ list.items.length === 1 ? 'título' : 'títulos' }}</span>
+          </button>
+        }
+        <button type="button" class="list-new-card" (click)="openCreateList()"><svg aria-hidden="true"><use href="/icons.svg#plus"/></svg><span>Crear una lista</span></button>
+      </div>
+    }
   }
 
-  @if (!host.favorites().length && !host.seriesFollows().length && !host.favoritesLoading() && !host.seriesFollowsLoading() && !host.favoritesError() && !host.seriesFollowsError()) {
-    <div class="empty-state favorites-empty">
-      <span class="empty-icon" aria-hidden="true"><svg><use href="/icons.svg#heart"/></svg></span>
-      <strong>Tu lista está vacía</strong>
-      <div class="empty-actions">
-        <button class="lime-button" (click)="host.selectSection('live')">Ver canales <svg aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg></button>
-        <button class="outline-button" (click)="host.selectSection('movie')">Explorar películas</button>
-      </div>
+  @if (newListOpen()) {
+    <div class="modal-backdrop library-dialog-backdrop" (click)="closeListDialog()">
+      <section class="library-dialog" role="dialog" aria-modal="true" aria-labelledby="library-list-dialog-title" (click)="$event.stopPropagation()">
+        <header class="library-dialog-head">
+          <div><p class="library-eyebrow">{{ editingListId() ? 'Tus listas' : 'Colecciona a tu manera' }}</p><h2 id="library-list-dialog-title">{{ editingListId() ? 'Editar lista' : 'Nueva lista' }}</h2></div>
+          <button type="button" class="library-dialog-close" aria-label="Cerrar" (click)="closeListDialog()"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button>
+        </header>
+        <p class="library-dialog-lead">{{ editingListId() ? 'Cambia el nombre o la nota. Los títulos se conservan.' : 'Ponle un nombre fácil de recordar. Podrás añadir títulos desde cualquier ficha.' }}</p>
+        <div class="library-form">
+          <label for="list-title-input">Nombre</label>
+          <input id="list-title-input" type="text" maxlength="80" placeholder="Sábado de terror" [ngModel]="listTitleDraft()" (ngModelChange)="setListTitle($event)" autocomplete="off">
+          <label for="list-note-input">Nota (opcional)</label>
+          <input id="list-note-input" type="text" maxlength="160" placeholder="Para cuando la casa duerme" [ngModel]="listNoteDraft()" (ngModelChange)="setListNote($event)" autocomplete="off">
+        </div>
+        @if (formError() || host.listActionError()) { <p class="inline-error" role="alert">{{ formError() || host.listActionError() }}</p> }
+        <footer class="library-dialog-foot">
+          <button type="button" class="outline-button" (click)="closeListDialog()">Cancelar</button>
+          <button type="button" class="lime-button" [disabled]="host.listBusy()" (click)="submitList()">{{ host.listBusy() ? 'Guardando…' : editingListId() ? 'Guardar cambios' : 'Crear lista' }}</button>
+        </footer>
+      </section>
+    </div>
+  }
+
+  @if (addTitlesList(); as list) {
+    <div class="modal-backdrop library-dialog-backdrop" (click)="closeAddTitles()">
+      <section class="library-dialog library-dialog--tall" role="dialog" aria-modal="true" aria-labelledby="library-add-titles-title" (click)="$event.stopPropagation()">
+        <header class="library-dialog-head">
+          <div><p class="library-eyebrow">{{ list.title }}</p><h2 id="library-add-titles-title">Añadir títulos</h2></div>
+          <button type="button" class="library-dialog-close" aria-label="Cerrar" (click)="closeAddTitles()"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button>
+        </header>
+        <p class="library-dialog-lead">Toca los títulos que quieras sumar o quitar. Se guardan al instante en la lista.</p>
+        @if (host.listActionError()) { <p class="inline-error" role="alert">{{ host.listActionError() }}</p> }
+        @if (listCandidates().length) {
+          <div class="candidate-list">
+            @for (candidate of listCandidates(); track candidate.contentKey) {
+              <button type="button" class="candidate-row" [class.is-on]="listHasCandidate(candidate)" [attr.aria-pressed]="listHasCandidate(candidate)" [disabled]="host.listBusy()" (click)="toggleCandidate(candidate)">
+                <span class="candidate-check" aria-hidden="true"><svg><use href="/icons.svg#check"/></svg></span>
+                <span class="candidate-copy"><strong>{{ candidate.title }}</strong><small>{{ candidate.meta }}</small></span>
+                <span class="candidate-art" aria-hidden="true">
+                  @if (candidate.image) { <img [src]="candidate.image" alt="" loading="lazy" decoding="async" (error)="host.hideBrokenImage($event)"> }
+                </span>
+              </button>
+            }
+          </div>
+        } @else {
+          <p class="library-dialog-empty">No hay más títulos de tu biblioteca por añadir. Abre una ficha para añadir cualquier otro título.</p>
+        }
+        <footer class="library-dialog-foot"><button type="button" class="lime-button" (click)="closeAddTitles()">Listo</button></footer>
+      </section>
     </div>
   }
 </section>

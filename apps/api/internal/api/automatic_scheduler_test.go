@@ -77,7 +77,7 @@ func TestAutomaticSchedulerSyncsSavedSourceWithoutSession(t *testing.T) {
 	if _, err := conn.Exec(ctx, "SET search_path TO "+schema); err != nil {
 		t.Fatal(err)
 	}
-	files := []string{"001_init.sql", "002_persist_private_sources.sql", "003_persistent_discovery_catalog.sql", "004_on_demand_spanish_metadata.sql", "005_tmdb_identity_enrichment.sql", "006_tmdb_search_dedup.sql", "007_tmdb_identity_lookup_indexes.sql", "008_automatic_provider_queue.sql", "009_automatic_identity_fairness.sql", "010_vod_metadata_queue.sql", "020_m3u_playlist_sources.sql", "021_metadata_identity_cache.sql", "022_external_epg.sql", "023_introdb_segment_cache.sql", "024_tmdb_image_sizes.sql", "025_external_epg_descriptions.sql"}
+	files := []string{"001_init.sql", "002_persist_private_sources.sql", "003_persistent_discovery_catalog.sql", "004_on_demand_spanish_metadata.sql", "005_tmdb_identity_enrichment.sql", "006_tmdb_search_dedup.sql", "007_tmdb_identity_lookup_indexes.sql", "008_automatic_provider_queue.sql", "009_automatic_identity_fairness.sql", "010_vod_metadata_queue.sql", "020_m3u_playlist_sources.sql", "021_metadata_identity_cache.sql", "022_external_epg.sql", "023_introdb_segment_cache.sql", "024_tmdb_image_sizes.sql", "025_external_epg_descriptions.sql", "026_progress_lookup_indexes.sql", "027_episode_content_key.sql"}
 	for _, name := range files {
 		migration, err := os.ReadFile("../../migrations/" + name)
 		if err != nil {

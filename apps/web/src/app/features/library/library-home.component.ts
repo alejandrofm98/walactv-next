@@ -1,14 +1,17 @@
-import { Component, DestroyRef, ElementRef, HostListener, Injector, Input, afterNextRender, inject, signal } from '@angular/core';
+import { Component, DestroyRef, ElementRef, HostListener, Injector, Input, afterNextRender, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import type { LibraryItemAction, Progress } from '../../models';
+import type { CatalogItem, HomeRowPreference, LibraryItemAction, Progress } from '../../models';
 import type { LibraryComponent } from './library.component';
+
+interface EditRow { id: string; title: string; visible: boolean; locked: boolean; }
+interface MoodChoice { id: string; label: string; note: string; genres: string[]; }
 
 type ProgressMenuMode = 'pointer' | 'sheet';
 type ProgressMenuAnchor = { x: number; y: number } | { top: number; right: number; bottom: number; left: number };
 const MENU_VIEWPORT_MARGIN = 12;
 const MENU_ESTIMATED_WIDTH = 304;
-const MENU_ESTIMATED_HEIGHT = 340;
+const MENU_ESTIMATED_HEIGHT = 396;
 
 @Component({
   selector: 'wtv-library-home',
@@ -24,16 +27,128 @@ export class LibraryHomeComponent {
   readonly menuMode = signal<ProgressMenuMode | null>(null);
   readonly menuPosition = signal({ x: MENU_VIEWPORT_MARGIN, y: MENU_VIEWPORT_MARGIN });
   readonly actionErrorKey = signal('');
+  readonly editOpen = signal(false);
+  readonly editDraft = signal<EditRow[]>([]);
+  readonly feedbackItem = signal<CatalogItem | null>(null);
+  readonly moodOpen = signal(false);
+  readonly moodChoice = signal('familia');
+  readonly moods: MoodChoice[] = [
+    { id: 'ligero', label: 'Algo ligero', note: 'Comedia o romance para desconectar', genres: ['comedia', 'romance', 'comedy'] },
+    { id: 'intenso', label: 'Algo intenso', note: 'Drama o thriller que te deje pensando', genres: ['drama', 'thriller', 'suspense', 'ciencia ficción', 'science fiction', 'crimen'] },
+    { id: 'familia', label: 'En familia', note: 'Para ver acompañado, sin sustos', genres: ['familia', 'family', 'animación', 'aventura', 'adventure'] },
+    { id: 'poco', label: 'Tengo poco tiempo', note: 'Un episodio o una película que empieza pronto', genres: [] },
+    { id: 'nostalgia', label: 'Con nostalgia', note: 'Clásicos y títulos que dejaste pasar', genres: ['drama', 'música', 'history', 'historia', 'western'] },
+  ];
+
+  readonly displayedRows = computed(() => {
+    const prefs = this.host.homeRowPrefs();
+    const order = new Map(prefs.map((row, index) => [row.id, index]));
+    const visibility = new Map(prefs.map(row => [row.id, row.visible]));
+    return this.host.homeRecommendations()
+      .filter(row => visibility.get(row.id) !== false)
+      .map(row => ({ ...row, items: row.items.filter(item => !item.contentKey || !this.host.isContentDismissed(item.contentKey)) }))
+      .filter(row => row.items.length > 0)
+      .sort((a, b) => (order.get(a.id) ?? 1000) - (order.get(b.id) ?? 1000));
+  });
+  readonly moodResults = computed<CatalogItem[]>(() => {
+    const choice = this.moods.find(mood => mood.id === this.moodChoice()) || this.moods[2];
+    const items = new Map<string, CatalogItem>();
+    for (const row of this.host.homeRecommendations()) {
+      for (const item of row.items) {
+        if (!item.contentKey || this.host.isContentDismissed(item.contentKey)) continue;
+        const key = item.kind + ':' + item.id;
+        if (!items.has(key)) items.set(key, item);
+      }
+    }
+    const all = [...items.values()];
+    if (!choice.genres.length) return all.slice(0, 8);
+    const matched = all.filter(item => {
+      const genres = (item.genres || []).map(genre => String(genre).toLowerCase());
+      const title = (item.title || '').toLowerCase();
+      return genres.some(genre => choice.genres.some(wanted => genre.includes(wanted))) || choice.genres.some(wanted => title.includes(wanted));
+    });
+    return (matched.length ? matched : all).slice(0, 8);
+  });
 
   private readonly hostElement: ElementRef<HTMLElement> = inject(ElementRef);
   private readonly injector = inject(Injector);
   private readonly destroyRef = inject(DestroyRef);
   private menuTrigger: HTMLElement | null = null;
   private menuAnchor: ProgressMenuAnchor | null = null;
+  private menuResizeObserver?: ResizeObserver;
   private previousBodyOverflow: string | null = null;
 
   constructor() {
-    this.destroyRef.onDestroy(() => this.unlockBodyScroll());
+    this.destroyRef.onDestroy(() => { this.menuResizeObserver?.disconnect(); this.unlockBodyScroll(); });
+  }
+
+  setContentFeedbackAction(item: CatalogItem, action: 'like' | 'seen' | 'dismiss'): void {
+    if (!item.contentKey) return;
+    const current = this.host.feedbackFor(item.contentKey);
+    if (action === 'like') void this.host.setContentFeedback(item.contentKey, { liked: !current.liked });
+    if (action === 'seen') void this.host.setContentFeedback(item.contentKey, { seen: true });
+    if (action === 'dismiss') void this.host.setContentFeedback(item.contentKey, { dismissed: true });
+    this.feedbackItem.set(null);
+  }
+  openFeedback(event: Event, item: CatalogItem): void {
+    event.preventDefault();
+    event.stopPropagation();
+    this.feedbackItem.set(item);
+  }
+  closeFeedback(): void { this.feedbackItem.set(null); }
+  itemFeedback(item: CatalogItem) { return this.host.feedbackFor(item.contentKey); }
+  isItemDismissed(item: CatalogItem): boolean { return !!item.contentKey && this.host.isContentDismissed(item.contentKey); }
+
+  openCustomize(): void {
+    const rows = this.host.homeRecommendations();
+    const titles = new Map(rows.map(row => [row.id, row.title]));
+    const current = this.host.homeRowPrefs();
+    const visibility = new Map(current.map(row => [row.id, row.visible]));
+    const order = new Map(current.map((row, index) => [row.id, index]));
+    const ordered = [...rows].sort((a, b) => (order.get(a.id) ?? 1000) - (order.get(b.id) ?? 1000));
+    const draft: EditRow[] = [{ id: 'continue', title: 'Seguir viendo', visible: true, locked: true }];
+    for (const row of ordered) draft.push({ id: row.id, title: titles.get(row.id) || row.id, visible: visibility.get(row.id) !== false, locked: false });
+    for (const pref of current) if (pref.id !== 'continue' && !draft.some(row => row.id === pref.id)) draft.push({ id: pref.id, title: pref.id, visible: pref.visible, locked: false });
+    this.editDraft.set(draft);
+    this.editOpen.set(true);
+  }
+  closeCustomize(): void { this.editOpen.set(false); }
+  toggleEditRow(id: string): void {
+    this.editDraft.update(rows => rows.map(row => row.id === id && !row.locked ? { ...row, visible: !row.visible } : row));
+  }
+  moveEditRow(id: string, delta: number): void {
+    this.editDraft.update(rows => {
+      const index = rows.findIndex(row => row.id === id);
+      const target = index + delta;
+      if (index <= 0 || target <= 0 || target >= rows.length || rows[index].locked) return rows;
+      const copy = rows.slice();
+      [copy[index], copy[target]] = [copy[target], copy[index]];
+      return copy;
+    });
+  }
+  async saveCustomize(): Promise<void> {
+    const rows: HomeRowPreference[] = this.editDraft().map(row => ({ id: row.id, visible: row.visible }));
+    const saved = await this.host.saveHomeRows(rows);
+    if (saved) this.editOpen.set(false);
+  }
+  resetCustomize(): void {
+    const rows = this.host.homeRecommendations();
+    const draft: EditRow[] = [{ id: 'continue', title: 'Seguir viendo', visible: true, locked: true }];
+    for (const row of rows) draft.push({ id: row.id, title: row.title, visible: true, locked: false });
+    this.editDraft.set(draft);
+  }
+
+  openMood(): void { this.moodChoice.set('familia'); this.moodOpen.set(true); }
+  closeMood(): void { this.moodOpen.set(false); }
+  chooseMood(id: string): void { this.moodChoice.set(id); }
+  moodLabel(id: string): string { return this.moods.find(mood => mood.id === id)?.label || ''; }
+  moodNote(id: string): string { return this.moods.find(mood => mood.id === id)?.note || ''; }
+
+  @HostListener('document:keydown.escape')
+  onAuxiliaryEscape(): void {
+    if (this.feedbackItem()) this.feedbackItem.set(null);
+    else if (this.moodOpen()) this.moodOpen.set(false);
+    else if (this.editOpen()) this.editOpen.set(false);
   }
 
   openContextMenu(event: MouseEvent, entry: Progress): void {
@@ -77,9 +192,18 @@ export class LibraryHomeComponent {
     void this.host.resume(entry);
   }
 
+  triggerDetails(event: MouseEvent, entry: Progress): void {
+    event.preventDefault();
+    event.stopPropagation();
+    this.closeMenu(false);
+    void this.host.openProgressDetails(entry);
+  }
+
   closeMenu(restoreFocus = false): void {
     const trigger = this.menuTrigger;
     const wasOpen = !!this.menuEntry();
+    this.menuResizeObserver?.disconnect();
+    this.menuResizeObserver = undefined;
     this.menuEntry.set(null);
     this.menuMode.set(null);
     this.menuAnchor = null;
@@ -187,12 +311,26 @@ export class LibraryHomeComponent {
     try {
       afterNextRender(() => {
         if (!this.menuEntry()) return;
-        if (this.menuMode() === 'pointer' && this.menuAnchor) this.positionPointerMenu();
+        if (this.menuMode() === 'pointer' && this.menuAnchor) {
+          this.positionPointerMenu();
+          this.observeMenuResize();
+        }
         this.focusMenu();
       }, { injector: this.injector });
     } catch {
       this.focusMenu();
     }
+  }
+
+  private observeMenuResize(): void {
+    this.menuResizeObserver?.disconnect();
+    const menu = this.menuElement();
+    if (!menu || typeof ResizeObserver === 'undefined') return;
+    this.menuResizeObserver = new ResizeObserver(() => {
+      if (!this.menuEntry() || this.menuMode() !== 'pointer' || !this.menuAnchor) return;
+      this.positionPointerMenu();
+    });
+    this.menuResizeObserver.observe(menu);
   }
 
   private positionPointerMenu(): void {

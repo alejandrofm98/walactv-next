@@ -107,6 +107,44 @@ func (a *API) listFavorites(w http.ResponseWriter, r *http.Request) {
 
 // resolveEpisodeDestinations resolves many episode content keys in one query
 // using the per-episode index rows maintained alongside cached episode lists.
+func (a *API) collectEpisodeDestinations(rows pgx.Rows, missingSet map[string]struct{}, out map[string]map[string]any) error {
+	defer rows.Close()
+	for rows.Next() {
+		var sourceID, seriesID, episodeID, accountKey, parentTitle, parentFingerprint, contentKey string
+		var season, episode int
+		var parentYear, canonicalYear *int
+		var parentTMDB *int64
+		var parentIMDB *string
+		if rows.Scan(&sourceID, &seriesID, &episodeID, &season, &episode, &accountKey,
+			&parentTitle, &parentYear, &parentTMDB, &parentIMDB, &parentFingerprint, &canonicalYear, &contentKey) != nil {
+			continue
+		}
+		if !numericID(seriesID) || !numericID(episodeID) || accountKey == "" {
+			continue
+		}
+		if metadataFingerprint(parentTitle, parentYear, parentTMDB, parentIMDB) != parentFingerprint {
+			continue
+		}
+		if parentYear != nil && canonicalYear != nil && *parentYear != *canonicalYear {
+			continue
+		}
+		key := contentKey
+		if key == "" {
+			if len(a.cfg.IdentityKey) == 0 {
+				continue
+			}
+			key = stableContentKey(a.cfg.IdentityKey, accountKey, "episode", episodeID)
+		}
+		if _, wanted := missingSet[key]; !wanted {
+			continue
+		}
+		if _, exists := out[key]; !exists {
+			out[key] = map[string]any{"sourceId": sourceID, "itemId": episodeID, "seriesId": seriesID, "season": season, "episode": episode}
+		}
+	}
+	return rows.Err()
+}
+
 func (a *API) resolveEpisodeDestinations(ctx context.Context, userID string, contentKeys []string) (map[string]map[string]any, error) {
 	out := make(map[string]map[string]any, len(contentKeys))
 	if len(contentKeys) == 0 {
@@ -181,13 +219,15 @@ func (a *API) resolveEpisodeDestinations(ctx context.Context, userID string, con
 		missingSet[key] = struct{}{}
 		missing = append(missing, key)
 	}
-	if len(missing) > 0 && len(a.cfg.IdentityKey) > 0 {
-		// Episodes already queued by the automatic scanner can resolve their
-		// exact destination from the stable content key even before the source
-		// episode list is cached.
+	if len(missing) > 0 {
+		// Episode resolution rows store their stable content key. Most lookups
+		// resolve with one indexed query; the legacy key-unaware fallback below
+		// only scans rows that still lack the stored key during background
+		// backfill (or in tests/fixtures inserted before the column existed).
 		rows, err := a.cfg.DB.Query(ctx, `SELECT er.source_id,er.series_item_id,er.episode_item_id,er.season_number,er.episode_number,s.account_key,
-				parent.title,parent.release_year,parent.tmdb_id,parent.imdb_id,er.parent_fingerprint,r.canonical_year
-			FROM tmdb_episode_resolutions er
+				parent.title,parent.release_year,parent.tmdb_id,parent.imdb_id,er.parent_fingerprint,r.canonical_year,er.content_key
+			FROM unnest($2::text[]) AS wanted(content_key)
+			JOIN tmdb_episode_resolutions er ON er.user_id=$1 AND er.content_key=wanted.content_key
 			JOIN sources s ON s.id=er.source_id AND s.user_id=$1
 			JOIN source_catalog_state cs ON cs.source_id=er.source_id AND cs.active_generation>0
 			JOIN source_catalog_entries parent ON parent.source_id=er.source_id AND parent.generation=cs.active_generation AND parent.kind='series' AND parent.id=er.series_item_id
@@ -195,38 +235,85 @@ func (a *API) resolveEpisodeDestinations(ctx context.Context, userID string, con
 			JOIN source_automatic_identity_queue q ON q.source_id=er.source_id AND q.kind='series' AND q.item_id=er.series_item_id AND q.generation=cs.active_generation AND q.state='complete'
 			WHERE er.state<>'paused'
 				AND `+activeEpisodeResolutionCondition("er", "er.source_id", "er.series_item_id", "er.episode_item_id", "cs.active_generation")+`
+			ORDER BY er.source_id,er.series_item_id,er.season_number,er.episode_number,er.episode_item_id`, userID, missing)
+		if err != nil {
+			return nil, err
+		}
+		if err := a.collectEpisodeDestinations(rows, missingSet, out); err != nil {
+			return nil, err
+		}
+	}
+	remaining := make([]string, 0)
+	remainingSet := make(map[string]struct{})
+	for _, key := range missing {
+		if _, resolved := out[key]; resolved {
+			continue
+		}
+		remaining = append(remaining, key)
+		remainingSet[key] = struct{}{}
+	}
+	if len(remaining) > 0 && len(a.cfg.IdentityKey) > 0 {
+		// Episodes queued before storing content_key can still resolve their
+		// exact destination from the stable content key. Computing the small
+		// HMAC over only the unkeyed rows avoids scanning every resolved episode
+		// on each progress request; matching candidates are validated against
+		// the active parent and queue below.
+		type episodeCandidate struct{ sourceID, seriesID, episodeID string }
+		candidates := make([]episodeCandidate, 0)
+		rows, err := a.cfg.DB.Query(ctx, `SELECT er.source_id,er.series_item_id,er.episode_item_id,s.account_key
+			FROM tmdb_episode_resolutions er
+			JOIN sources s ON s.id=er.source_id AND s.user_id=$1
+			WHERE er.user_id=$1 AND er.state<>'paused' AND er.content_key=''
 			ORDER BY er.source_id,er.series_item_id,er.season_number,er.episode_number,er.episode_item_id`, userID)
 		if err != nil {
 			return nil, err
 		}
 		for rows.Next() {
-			var sourceID, seriesID, episodeID, accountKey, parentTitle, parentFingerprint string
-			var season, episode int
-			var parentYear, canonicalYear *int
-			var parentTMDB *int64
-			var parentIMDB *string
-			if rows.Scan(&sourceID, &seriesID, &episodeID, &season, &episode, &accountKey,
-				&parentTitle, &parentYear, &parentTMDB, &parentIMDB, &parentFingerprint, &canonicalYear) != nil {
-				continue
+			var sourceID, seriesID, episodeID, accountKey string
+			if err := rows.Scan(&sourceID, &seriesID, &episodeID, &accountKey); err != nil {
+				rows.Close()
+				return nil, err
 			}
 			if !numericID(seriesID) || !numericID(episodeID) || accountKey == "" {
 				continue
 			}
-			if metadataFingerprint(parentTitle, parentYear, parentTMDB, parentIMDB) != parentFingerprint {
-				continue
-			}
-			if parentYear != nil && canonicalYear != nil && *parentYear != *canonicalYear {
-				continue
-			}
 			key := stableContentKey(a.cfg.IdentityKey, accountKey, "episode", episodeID)
-			if _, wanted := missingSet[key]; !wanted {
+			if _, wanted := remainingSet[key]; !wanted {
 				continue
 			}
-			if _, exists := out[key]; !exists {
-				out[key] = map[string]any{"sourceId": sourceID, "itemId": episodeID, "seriesId": seriesID, "season": season, "episode": episode}
-			}
+			candidates = append(candidates, episodeCandidate{sourceID: sourceID, seriesID: seriesID, episodeID: episodeID})
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
 		}
 		rows.Close()
+		if len(candidates) > 0 {
+			sourceIDs := make([]string, len(candidates))
+			seriesIDs := make([]string, len(candidates))
+			episodeIDs := make([]string, len(candidates))
+			for index, candidate := range candidates {
+				sourceIDs[index], seriesIDs[index], episodeIDs[index] = candidate.sourceID, candidate.seriesID, candidate.episodeID
+			}
+			rows, err := a.cfg.DB.Query(ctx, `SELECT er.source_id,er.series_item_id,er.episode_item_id,er.season_number,er.episode_number,s.account_key,
+					parent.title,parent.release_year,parent.tmdb_id,parent.imdb_id,er.parent_fingerprint,r.canonical_year,er.content_key
+				FROM unnest($2::text[],$3::text[],$4::text[]) AS cand(source_id,series_item_id,episode_item_id)
+				JOIN tmdb_episode_resolutions er ON er.user_id=$1 AND er.source_id=cand.source_id AND er.series_item_id=cand.series_item_id AND er.episode_item_id=cand.episode_item_id
+				JOIN sources s ON s.id=er.source_id AND s.user_id=$1
+				JOIN source_catalog_state cs ON cs.source_id=er.source_id AND cs.active_generation>0
+				JOIN source_catalog_entries parent ON parent.source_id=er.source_id AND parent.generation=cs.active_generation AND parent.kind='series' AND parent.id=er.series_item_id
+				JOIN tmdb_item_resolutions r ON r.user_id=$1 AND r.source_id=er.source_id AND r.kind='series' AND r.item_id=er.series_item_id AND r.fingerprint=er.parent_fingerprint AND r.status='resolved' AND r.external_ids_checked=true AND r.canonical_id=er.tmdb_series_id AND r.expires_at>now()
+				JOIN source_automatic_identity_queue q ON q.source_id=er.source_id AND q.kind='series' AND q.item_id=er.series_item_id AND q.generation=cs.active_generation AND q.state='complete'
+				WHERE er.state<>'paused'
+					AND `+activeEpisodeResolutionCondition("er", "er.source_id", "er.series_item_id", "er.episode_item_id", "cs.active_generation")+`
+				ORDER BY er.source_id,er.series_item_id,er.season_number,er.episode_number,er.episode_item_id`, userID, sourceIDs, seriesIDs, episodeIDs)
+			if err != nil {
+				return nil, err
+			}
+			if err := a.collectEpisodeDestinations(rows, remainingSet, out); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return out, nil
 }

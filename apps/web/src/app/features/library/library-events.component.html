@@ -1,0 +1,262 @@
+<section class="content-page events-page" [attr.aria-busy]="loading() || refreshing()">
+  <header class="events-head">
+    <div>
+      <h1>Eventos</h1>
+      <p>Elige un evento y prepara la señal en el sintonizador.</p>
+    </div>
+    <div class="events-head-side">
+      @if (updatedLabel(); as updated) { <span class="events-updated">Actualizado · {{ updated }}</span> }
+      <button type="button" class="events-refresh" (click)="refresh()" [disabled]="loading() || refreshing() || !host.runtimeSupports('sports-events')">
+        <svg aria-hidden="true"><use href="/icons.svg#refresh"/></svg>
+        <span>{{ refreshing() ? 'Actualizando…' : 'Actualizar' }}</span>
+      </button>
+    </div>
+  </header>
+
+  @if (!host.runtimeVersionChecked() || (loading() && !data())) {
+    <div class="events-loading" role="status">
+      <span class="events-spinner" aria-hidden="true"></span>
+      <strong>Cargando eventos…</strong>
+    </div>
+    <div class="events-skeleton-grid" aria-hidden="true">
+      @for (_ of [1,2,3,4,5,6]; track $index) { <div class="events-skeleton-card"><span></span><i></i><i></i></div> }
+    </div>
+  } @else if (!host.runtimeSupports('sports-events')) {
+    <div class="events-state events-state-error" role="alert">
+      <span class="events-state-icon" aria-hidden="true"><svg><use href="/icons.svg#alert"/></svg></span>
+      <strong>Eventos no disponibles en esta versión</strong>
+      <small>La API necesita actualizarse para consultar la cartelera y mapear sus canales.</small>
+    </div>
+  } @else if (error() && !data()) {
+    <div class="events-state events-state-error" role="alert">
+      <span class="events-state-icon" aria-hidden="true"><svg><use href="/icons.svg#alert"/></svg></span>
+      <strong>No se pudieron cargar los eventos</strong>
+      <small>{{ error() }}</small>
+      <div class="events-state-actions">
+        <button type="button" class="events-primary" (click)="refresh()">Reintentar</button>
+      </div>
+    </div>
+  } @else if (data(); as payload) {
+    @if (error()) {
+      <div class="events-inline-error" role="alert">
+        <span>{{ error() }}</span>
+        <button type="button" (click)="refresh()" [disabled]="loading() || refreshing()">Reintentar</button>
+      </div>
+    }
+    @if (payload.stale) {
+      <div class="events-stale-note" role="status">
+        <svg aria-hidden="true"><use href="/icons.svg#info"/></svg>
+        <span>No se pudo actualizar la cartelera; se muestran los últimos datos. @if (updatedLabel(); as updated) { <span>Última actualización: {{ updated }}.</span> }</span>
+      </div>
+    }
+
+    @if (days().length) {
+      <section class="events-controlbar" aria-label="Filtros de la cartelera">
+        <nav class="events-days" role="tablist" aria-label="Días con eventos">
+          @for (day of days(); track day.date; let index = $index) {
+            <button type="button" class="events-day" role="tab" [class.is-active]="selectedDate() === day.date" [attr.aria-selected]="selectedDate() === day.date" (click)="selectDay(day.date)" [attr.title]="dayFullLabel(day.date)">
+              <i>{{ (index + 1).toString().padStart(2, '0') }}</i>
+              <span>{{ dayRelativeLabel(day.date) }} · {{ dayDateLabel(day.date) }}</span>
+            </button>
+          }
+        </nav>
+        <div class="events-filters">
+          <div class="events-sports" role="group" aria-label="Deportes">
+            <button type="button" class="events-sport" [class.is-active]="selectedSport() === ''" [attr.aria-pressed]="selectedSport() === ''" (click)="selectSport('')">Todos</button>
+            @for (sport of sportFilters(); track sport.name) {
+              <button type="button" class="events-sport" [class.is-active]="selectedSport() === sport.name" [attr.aria-pressed]="selectedSport() === sport.name" (click)="selectSport(sport.name)">{{ sport.name }}</button>
+            }
+          </div>
+          <label class="events-search">
+            <span class="visually-hidden">Buscar eventos</span>
+            <svg aria-hidden="true"><use href="/icons.svg#search"/></svg>
+            <input type="search" maxlength="150" placeholder="Buscar…" [ngModel]="searchDraft()" (ngModelChange)="onSearch($event)" aria-label="Buscar equipos, competiciones o canales">
+          </label>
+          <button type="button" class="events-only" [class.is-active]="onlyAvailable()" [attr.aria-pressed]="onlyAvailable()" (click)="toggleOnlyAvailable()">
+            <svg aria-hidden="true"><use href="/icons.svg#check"/></svg>Solo disponibles
+          </button>
+        </div>
+      </section>
+
+      @if (selectedDay(); as day) {
+        <div class="events-layout">
+          <section class="events-list-wrap" aria-label="Eventos">
+            <div class="events-list-head">
+              <span aria-live="polite"><strong>{{ visibleEvents().length }} {{ visibleEvents().length === 1 ? 'evento' : 'eventos' }}</strong> · {{ dayFullLabel(day.date) }}</span>
+              <span>@if (visibleEvents().length) { Pulsa un evento para sintonizarlo }</span>
+            </div>
+
+            @if (visibleEvents().length) {
+              <div class="events-list">
+                @for (event of visibleEvents(); track event.id) {
+                  <article class="events-row" [class.is-selected]="isSelectedEvent(event.id)" [attr.data-event-id]="event.id">
+                    <button type="button" class="events-row-button" (click)="selectEvent(event.id)" [attr.aria-pressed]="isSelectedEvent(event.id)">
+                      <span class="events-row-time">
+                        <strong>{{ event.time }}</strong>
+                        <small>{{ event.sport }}</small>
+                      </span>
+                      <span class="events-row-copy">
+                        <span class="events-row-kicker">
+                          <b>{{ event.competition }}</b>
+                          @if (event.competitionStage) { <i></i><span>{{ event.competitionStage }}</span> }
+                        </span>
+                        <span class="events-row-title">{{ event.teams }}</span>
+                        <span class="events-row-channels">
+                          @for (channel of availableChannels(event); track channel.name) {
+                            @let count = channelVariants(channel).length;
+                            <span class="events-chip">
+                              <span class="events-chip-mark" aria-hidden="true">{{ channelMark(channel) }}</span>
+                              <span>{{ channel.name }}</span>
+                              @if (count > 1) { <span class="events-chip-count">{{ count }}</span> }
+                            </span>
+                          }
+                          @if (unavailableChannelCount(event); as unavailableCount) {
+                            <span class="events-chip is-unavailable">+{{ unavailableCount }} no disponible{{ unavailableCount === 1 ? '' : 's' }}</span>
+                          }
+                        </span>
+                        @if (eventReminderOn(event)) {
+                          <span class="events-row-reminder"><svg aria-hidden="true"><use href="/icons.svg#bell"/></svg> Recordatorio activado</span>
+                        }
+                      </span>
+                      <span class="events-row-chevron" aria-hidden="true"><svg><use href="/icons.svg#arrow-right"/></svg></span>
+                    </button>
+                  </article>
+                }
+              </div>
+            } @else {
+              <div class="events-state events-state-empty">
+                <span class="events-state-icon" aria-hidden="true"><svg><use href="/icons.svg#calendar"/></svg></span>
+                <strong>{{ hasActiveFilters() ? 'Sin coincidencias' : 'Sin eventos para este día' }}</strong>
+                <small>{{ hasActiveFilters() ? 'Prueba con otro término, deporte o muestra todos los canales.' : 'La cartelera de este día no tiene eventos con canales mapeados.' }}</small>
+                @if (hasActiveFilters()) {
+                  <div class="events-state-actions">
+                    <button type="button" class="events-primary" (click)="clearFilters()">Limpiar filtros</button>
+                  </div>
+                }
+              </div>
+            }
+          </section>
+
+          <div class="tuner-backdrop" [class.is-open]="tunerOpen()" (click)="closeTuner()" aria-hidden="true"></div>
+          <aside class="tuner" [class.is-open]="tunerOpen()" aria-label="Sintonizador de canal">
+            <div class="tuner-top">
+              <span class="tuner-label">Sintonizador</span>
+              <button type="button" class="tuner-close" (click)="closeTuner()" aria-label="Cerrar sintonizador"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button>
+            </div>
+
+            @if (selectedEvent(); as event) {
+              <div class="tuner-title">
+                <div class="tuner-kicker"><span>{{ event.time }}</span><span>·</span><span>{{ event.sport }}</span><span>·</span><span>{{ event.competition }}</span></div>
+                <h2>{{ event.teams }}</h2>
+                <p>{{ dayRelativeLabel(event.date) }}, {{ dayDateLabel(event.date) }}@if (event.competitionStage) { · {{ event.competitionStage }} }</p>
+                <div class="tuner-reminder-actions">
+                  <button type="button" class="tuner-reminder-btn" [class.is-on]="eventReminderOn(event)" [attr.aria-pressed]="eventReminderOn(event)" [disabled]="host.notificationBusy() === 'event:' + event.id" (click)="toggleEventReminder($event, event)">
+                    <svg aria-hidden="true"><use href="/icons.svg#bell"/></svg>{{ eventsReminderLabel(event) }}
+                  </button>
+                  <button type="button" class="tuner-ics-btn" (click)="downloadEventCalendar($event, event)">
+                    <svg aria-hidden="true"><use href="/icons.svg#calendar"/></svg>Añadir al calendario (.ics)
+                  </button>
+                </div>
+              </div>
+
+              @if (selectedChannel(); as channel) {
+                @if (selectedVariant(); as variant) {
+                  <div class="tuner-dial">
+                    <div class="tuner-dial-label">
+                      <b>Señal elegida</b>
+                      <span>{{ channel.name }} · {{ qualityLabel(variant) || 'Señal' }}</span>
+                    </div>
+                    <div class="tuner-dial-track" aria-hidden="true">
+                      @for (stop of dialStops; track stop; let index = $index) {
+                        <span class="tuner-dial-stop" [class.is-active]="qualityScaleRank(variant) === index + 1" [style.left.%]="index * 33.333">{{ stop }}</span>
+                      }
+                    </div>
+                    <div class="tuner-dial-selected">Fuente: <span>{{ variantLabel(variant, channelVariants(channel)) }}</span> · {{ variantSourceInfo(variant) }}</div>
+                  </div>
+                }
+
+                <div class="tuner-section">
+                  <p class="tuner-section-label">Canales del evento</p>
+                  <div class="tuner-channels" role="tablist" aria-label="Canales del evento">
+                    @for (item of event.channels; track item.name) {
+                      @let count = channelVariants(item).length;
+                      @if (count > 0) {
+                        <button type="button" class="tuner-channel" [class.is-active]="channel.name === item.name" role="tab" [attr.aria-selected]="channel.name === item.name" (click)="selectChannel(item.name)">
+                          <span class="tuner-channel-mark" aria-hidden="true">{{ channelMark(item) }}</span>
+                          <strong>{{ item.name }}</strong>
+                          <em>{{ count }} {{ count === 1 ? 'señal' : 'señales' }}</em>
+                        </button>
+                      } @else {
+                        <button type="button" class="tuner-channel" disabled>
+                          <span class="tuner-channel-mark" aria-hidden="true">{{ channelMark(item) }}</span>
+                          <strong>{{ item.name }}</strong>
+                          <em>No disponible</em>
+                        </button>
+                      }
+                    }
+                  </div>
+                </div>
+
+                <div class="tuner-section">
+                  <p class="tuner-section-label">Calidad y señal de {{ channel.name }}</p>
+                  <div class="tuner-variants" role="radiogroup" [attr.aria-label]="'Opciones de ' + channel.name">
+                    @for (variant of channelVariants(channel); track variant.id) {
+                      <button type="button" class="tuner-variant" [class.is-selected]="variant.id === selectedVariant()?.id" role="radio" [attr.aria-checked]="variant.id === selectedVariant()?.id" (click)="selectVariant(variant.id)">
+                        <span class="tuner-quality">{{ qualityLabel(variant) || 'Señal' }}</span>
+                        <span class="tuner-variant-copy">
+                          <strong>{{ variantLabel(variant, channelVariants(channel)) }}</strong>
+                          <small>{{ variantSourceInfo(variant) }}</small>
+                        </span>
+                        <span class="tuner-variant-check" aria-hidden="true"><svg><use href="/icons.svg#check"/></svg></span>
+                      </button>
+                    }
+                  </div>
+                </div>
+
+                @if (selectedVariant(); as variant) {
+                  <div class="tuner-playbar">
+                    <div class="tuner-play-summary">
+                      <span>Listo para ver</span>
+                      <strong>{{ channel.name }} · {{ qualityLabel(variant) || 'Señal' }}</strong>
+                    </div>
+                    <a class="tuner-watch"
+                       [routerLink]="channelUrl(variant)"
+                       [state]="host.contentNavigationState('live:' + variant.id)"
+                       (click)="openChannel($event, variant)"
+                       [attr.aria-label]="'Ver ' + channel.name + ' en directo' + (qualityLabel(variant) ? ', calidad ' + qualityLabel(variant) : '')">
+                      <svg aria-hidden="true"><use href="/icons.svg#play"/></svg>Ver en directo
+                    </a>
+                  </div>
+                }
+              } @else {
+                <div class="tuner-dial">
+                  <div class="tuner-dial-label"><b>Sin señal disponible</b></div>
+                  <div class="tuner-dial-selected">Ningún canal de este evento está en tu proveedor.</div>
+                </div>
+                <div class="tuner-playbar">
+                  <div class="tuner-play-summary"><span>No disponible</span><strong>Prueba otro evento</strong></div>
+                </div>
+              }
+            } @else {
+              <div class="tuner-title">
+                <h2>Sin eventos</h2>
+                <p>Prueba otro día o limpia los filtros.</p>
+              </div>
+            }
+          </aside>
+        </div>
+      }
+    } @else {
+      <div class="events-state events-state-empty">
+        <span class="events-state-icon" aria-hidden="true"><svg><use href="/icons.svg#calendar"/></svg></span>
+        <strong>Sin eventos disponibles</strong>
+        <small>La fuente no devolvió próximos eventos con canales mapeados.</small>
+      </div>
+    }
+  }
+
+  <footer class="events-credit">
+    <span>Eventos de <a href="https://www.futbolenlatv.es/deporte" target="_blank" rel="noopener noreferrer">Fútbol en la TV</a>.</span>
+    <span>Los canales disponibles se comprueban con tu proveedor.</span>
+  </footer>
+</section>

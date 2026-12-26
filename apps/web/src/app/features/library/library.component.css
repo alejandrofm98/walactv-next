@@ -467,7 +467,7 @@
     bottom: 0;
     left: 0;
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 2px;
     padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px));
     border-top: 1px solid oklch(100% 0 0 / 0.075);
@@ -516,6 +516,7 @@
 
 @media (max-width: 360px) {
   .topbar { padding-inline: 12px; }
+  .mobile-tabbar button { font-size: 0.625rem; }
 }
 
 /* ==========================================================================
@@ -830,3 +831,7 @@
 /* Indicador activo dentro del área visible del rail */
 .nav-link.active::before { left: 0; top: 11px; bottom: 11px; width: 3px; border-radius: 3px; }
 @media (max-width: 1024px) and (min-width: 761px) { .nav-link.active::before { left: 0; } }
+
+/* Campana de avisos en la barra superior */
+.notifications-trigger { position: relative; }
+.notifications-badge { position: absolute; top: 4px; right: 2px; min-width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; padding: 0 4px; border-radius: 999px; background: var(--color-accent); color: var(--color-accent-ink); font-family: var(--font-mono); font-size: 0.5rem; font-weight: 700; line-height: 1; box-shadow: 0 0 0 2px var(--color-canvas); }

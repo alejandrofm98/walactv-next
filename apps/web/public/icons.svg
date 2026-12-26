@@ -32,6 +32,7 @@
   <symbol id="more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.7" fill="currentColor" stroke="none"/></symbol>
   <symbol id="check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 6.5"/></symbol>
   <symbol id="eye" viewBox="0 0 24 24"><path d="M3 12s3.5-6.5 9-6.5S21 12 21 12s-3.5 6.5-9 6.5S3 12 3 12Z"/><circle cx="12" cy="12" r="2.6"/></symbol>
+  <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><circle cx="12" cy="7.6" r=".9" fill="currentColor" stroke="none"/></symbol>
   <symbol id="eye-off" viewBox="0 0 24 24"><path d="M3 12s3.5-6.5 9-6.5S21 12 21 12s-3.5 6.5-9 6.5S3 12 3 12Z"/><circle cx="12" cy="12" r="2.6"/><path d="m4 4 16 16"/></symbol>
   <symbol id="alert" viewBox="0 0 24 24"><path d="M12 4.25 21 19.5H3z"/><path d="M12 9.5v4.6"/><circle cx="12" cy="16.7" r=".75" fill="currentColor" stroke="none"/></symbol>
   <symbol id="star" viewBox="0 0 24 24"><path d="m12 3.6 2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z"/></symbol>
@@ -45,4 +46,12 @@
   <symbol id="multiview" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7.2" height="7.2" rx="1.5"/><rect x="13.3" y="3.5" width="7.2" height="7.2" rx="1.5"/><rect x="3.5" y="13.3" width="7.2" height="7.2" rx="1.5"/><path d="M17 13.6v6.4m-3.2-3.2h6.4"/></symbol>
   <symbol id="pip" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.6"/><rect x="11.8" y="11.2" width="6.8" height="4.8" rx="1.2" fill="currentColor" stroke="none"/></symbol>
   <symbol id="sort" viewBox="0 0 24 24"><path d="M8 4v16m0 0-3-3m3 3 3-3M16 20V4m0 0-3 3m3-3 3 3"/></symbol>
+  <symbol id="sliders" viewBox="0 0 24 24"><path d="M4 6h8m4 0h4M4 12h3m4 0h9M4 18h10m4 0h2"/><circle cx="14" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="16" cy="18" r="2"/></symbol>
+  <symbol id="mood" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.3 14.5c1.2 1.5 2.4 2.2 3.7 2.2s2.5-.7 3.7-2.2"/><circle cx="9" cy="9.8" r=".9" fill="currentColor" stroke="none"/><circle cx="15" cy="9.8" r=".9" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="bell" viewBox="0 0 24 24"><path d="M6 9.5a6 6 0 0 1 12 0c0 3.7 1.4 5.3 1.4 5.3H4.6S6 13.2 6 9.5Z"/><path d="M10 21h4"/></symbol>
+  <symbol id="download" viewBox="0 0 24 24"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19.5h14"/></symbol>
+  <symbol id="speed" viewBox="0 0 24 24"><circle cx="12" cy="12.5" r="8.2"/><path d="m12 12.5 4-4M9 4.5h6"/></symbol>
+  <symbol id="thumb-up" viewBox="0 0 24 24"><path d="M7.5 10.5 11 4.2c.3-.6.8-.9 1.4-.9 1.2 0 2.1 1 2.1 2.2v3.2h4.2c1.3 0 2.2 1.2 2 2.4l-1.1 6.3c-.2 1.1-1.1 1.9-2.2 1.9H7.5m0-8.8v8.8H4.2V10.5h3.3Z"/></symbol>
+  <symbol id="thumb-down" viewBox="0 0 24 24"><path d="M7.5 13.5 11 19.8c.3.6.8.9 1.4.9 1.2 0 2.1-1 2.1-2.2v-3.2h4.2c1.3 0 2.2-1.2 2-2.4l-1.1-6.3c-.2-1.1-1.1-1.9-2.2-1.9H7.5m0 8.8V7.2H4.2v6.3h3.3Z"/></symbol>
+  <symbol id="chevron-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
 </svg>

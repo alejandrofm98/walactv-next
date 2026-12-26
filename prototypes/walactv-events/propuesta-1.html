@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WalacTV · Eventos · Propuesta 1 · Cartelera editorial</title>
+  <meta name="description" content="Mockup interactivo de la pantalla de Eventos: cartelera editorial con selector de calidad y señal por canal.">
+  <link rel="icon" href="assets/favicon.svg">
+  <link rel="stylesheet" href="assets/base.css">
+  <link rel="stylesheet" href="assets/p1.css">
+</head>
+<body data-proposal="1">
+  <header class="proto-bar" aria-label="Navegación de mockups">
+    <a class="proto-brand" href="index.html"><img src="assets/logo.png" alt=""><span>Mockups · Eventos</span></a>
+    <span class="proto-tag">Propuesta 1 · Cartelera editorial</span>
+    <nav class="proto-links" aria-label="Propuestas">
+      <a href="index.html">Inicio</a>
+      <a href="propuesta-1.html" aria-current="page">1 · Cartelera</a>
+      <a href="propuesta-2.html">2 · Sintonizador</a>
+      <a href="propuesta-3.html">3 · Taquilla</a>
+    </nav>
+  </header>
+
+  <main class="page p1-page">
+    <header class="p1-masthead">
+      <div>
+        <h1>Eventos</h1>
+        <p class="p1-lead">Elige el partido, compara las señales de tu proveedor y entra en directo.</p>
+      </div>
+      <div class="p1-masthead-side">
+        <span class="p1-updated" id="p1Updated">Actualizado hoy · 18:42</span>
+        <button class="p1-refresh" id="p1Refresh" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4.7 9A7.5 7.5 0 0 1 18 6l2 2m-16 9v-5h5m10.3 3A7.5 7.5 0 0 1 6 18l-2-2"/></svg>Actualizar</button>
+      </div>
+    </header>
+
+    <nav class="p1-days" id="p1Days" aria-label="Días con eventos"></nav>
+
+    <div class="p1-layout">
+      <aside class="p1-agenda" aria-label="Filtros de la cartelera">
+        <div class="p1-dateblock">
+          <span class="p1-daynum" id="p1DayNum">26</span>
+          <div>
+            <p class="p1-month" id="p1Month">Diciembre 2026</p>
+            <p class="p1-weekday" id="p1Weekday">Sábado</p>
+          </div>
+        </div>
+        <div class="p1-agenda-block">
+          <p class="p1-agenda-title">Deportes</p>
+          <div class="p1-sports" id="p1Sports"></div>
+        </div>
+        <label class="p1-switch">
+          <input type="checkbox" id="p1OnlyAvailable">
+          <span class="p1-switch-ui" aria-hidden="true"></span>
+          <span><strong>Solo con señal</strong><small>Oculta eventos sin canal en tu proveedor</small></span>
+        </label>
+        <p class="p1-note"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><circle cx="12" cy="7.6" r=".9" fill="currentColor" stroke="none"/></svg><span>Cuando un canal tiene varias calidades o señales repetidas, elige cuál quieres antes de pulsar «Ver».</span></p>
+      </aside>
+
+      <section class="p1-content" aria-label="Cartelera de eventos">
+        <div class="p1-toolbar">
+          <p class="p1-count" id="p1Count" aria-live="polite"></p>
+          <label class="p1-search">
+            <span class="sr-only">Buscar eventos</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.3"/><path d="m15.5 15.5 4.2 4.2"/></svg>
+            <input type="search" id="p1Search" maxlength="150" placeholder="Equipo, competición o canal…">
+          </label>
+        </div>
+        <div class="p1-events" id="p1Events"></div>
+      </section>
+    </div>
+
+    <footer class="p1-credit">
+      <span>Datos de ejemplo inspirados en la cartelera pública de Fútbol en la TV.</span>
+      <span>Las calidades y señales duplicadas pertenecen al proveedor conectado.</span>
+    </footer>
+  </main>
+
+  <script src="assets/data.js"></script>
+  <script src="assets/events.js"></script>
+  <script>
+    (() => {
+      const { DATA, eventAvailable, channelVariantKey, variantByKey, variantLabel, uniqueSports, filterEvents, toast, simulatePlay, icon, logoMarkup } = window.EventsUI;
+      const state = { day: 0, sport: '', query: '', onlyAvailable: false, selected: new Map() };
+      const daysEl = document.getElementById('p1Days');
+      const sportsEl = document.getElementById('p1Sports');
+      const eventsEl = document.getElementById('p1Events');
+      const countEl = document.getElementById('p1Count');
+      const searchEl = document.getElementById('p1Search');
+      const onlyEl = document.getElementById('p1OnlyAvailable');
+
+      function selectedVariant(event, channel) {
+        const key = channelVariantKey(event.id, channel.id);
+        return variantByKey(channel, state.selected.get(key));
+      }
+
+      function renderDays() {
+        daysEl.innerHTML = DATA.days.map((day, index) => `
+          <button type="button" class="p1-day${index === state.day ? ' is-active' : ''}" data-day="${index}" aria-pressed="${index === state.day}">
+            <span class="p1-day-num">${day.dateShort.split(' ')[0]}</span>
+            <span class="p1-day-copy"><strong>${day.relative}</strong><small>${day.weekday} · ${day.dateShort}</small></span>
+            <span class="p1-day-count">${day.events.length} eventos</span>
+          </button>`).join('');
+      }
+
+      function renderAside() {
+        const day = DATA.days[state.day];
+        document.getElementById('p1DayNum').textContent = day.dateShort.split(' ')[0];
+        document.getElementById('p1Month').textContent = `${day.month.charAt(0).toUpperCase()}${day.month.slice(1)} ${day.year}`;
+        document.getElementById('p1Weekday').textContent = day.weekday;
+        const sports = uniqueSports(day.events);
+        const all = [{ key: '', label: 'Todos', count: day.events.length }, ...sports.map(sport => ({ key: sport, label: sport, count: day.events.filter(e => e.sport === sport).length }))];
+        sportsEl.innerHTML = all.map(item => `
+          <button type="button" class="p1-sport${state.sport === item.key ? ' is-active' : ''}" data-sport="${item.key}" aria-pressed="${state.sport === item.key}">
+            <span>${item.label}</span><small>${item.count}</small>
+          </button>`).join('');
+      }
+
+      function renderEvents() {
+        const day = DATA.days[state.day];
+        const events = filterEvents(day.events, state);
+        const available = day.events.filter(eventAvailable).length;
+        countEl.innerHTML = `<strong>${events.length} ${events.length === 1 ? 'evento' : 'eventos'}</strong> · ${available} con canal en tu proveedor`;
+        if (!events.length) {
+          eventsEl.innerHTML = '<div class="p1-empty"><strong>Sin coincidencias</strong>Prueba otro deporte o limpia la búsqueda.</div>';
+          return;
+        }
+        eventsEl.innerHTML = events.map(event => `
+          <article class="p1-event${eventAvailable(event) ? '' : ' is-muted'}">
+            <time class="p1-time" datetime="${event.time}">${event.time}</time>
+            <div class="p1-match">
+              <p class="p1-meta"><span class="p1-sport-name">${event.sport}</span><i></i><span>${event.competition}</span></p>
+              <h2>${event.teams}</h2>
+              <p class="p1-stage">${event.stage}</p>
+            </div>
+            <div class="p1-channels">
+              ${event.channels.map(channel => {
+                if (!channel.available || !channel.variants.length) {
+                  return `<div class="p1-channel is-unavailable">${logoMarkup(channel.name, 'is-tiny')}<strong>${channel.name}</strong><small>No disponible en tu proveedor</small></div>`;
+                }
+                const current = selectedVariant(event, channel);
+                const key = channelVariantKey(event.id, channel.id);
+                const options = channel.variants.map(variant => {
+                  const selected = variant.id === current.id;
+                  const occurrence = channel.variants.filter(v => v.title === variant.title).length > 1
+                    ? channel.variants.filter(v => v.title === variant.title).findIndex(v => v.id === variant.id) + 1 : 0;
+                  return `<button type="button" class="p1-variant${selected ? ' is-selected' : ''}" role="radio" aria-checked="${selected}" data-select data-event="${event.id}" data-channel="${channel.id}" data-variant="${variant.id}" title="${variantLabel(channel.variants, variant)}" aria-label="${variant.quality} ${variant.note || ''}${occurrence > 1 ? ' · opción ' + occurrence : ''}">
+                    <b>${variant.quality}${occurrence > 1 ? `<sup>${occurrence}</sup>` : ''}</b><small>${variant.note || ''}</small>
+                  </button>`;
+                }).join('');
+                return `<div class="p1-channel">
+                  <div class="p1-channel-head">${logoMarkup(channel.name)}<strong>${channel.name}</strong><button type="button" class="p1-play" data-play data-event="${event.id}" data-channel="${channel.id}">${icon('play')}Ver</button></div>
+                  <div class="p1-variants" role="radiogroup" aria-label="Calidad o señal de ${channel.name}">${options}</div>
+                  <p class="p1-selected">Señal elegida: <span>${variantLabel(channel.variants, current)}</span></p>
+                </div>`;
+              }).join('')}
+            </div>
+          </article>`).join('');
+      }
+
+      function render() { renderDays(); renderAside(); renderEvents(); }
+
+      daysEl.addEventListener('click', event => {
+        const button = event.target.closest('[data-day]');
+        if (!button) return;
+        state.day = Number(button.dataset.day);
+        const day = DATA.days[state.day];
+        if (state.sport && !day.events.some(item => item.sport === state.sport)) state.sport = '';
+        render();
+      });
+      sportsEl.addEventListener('click', event => {
+        const button = event.target.closest('[data-sport]');
+        if (!button) return;
+        state.sport = button.dataset.sport;
+        render();
+      });
+      searchEl.addEventListener('input', () => { state.query = searchEl.value; renderEvents(); });
+      onlyEl.addEventListener('change', () => { state.onlyAvailable = onlyEl.checked; renderEvents(); });
+      eventsEl.addEventListener('click', event => {
+        const selectBtn = event.target.closest('[data-select]');
+        if (selectBtn) {
+          state.selected.set(channelVariantKey(selectBtn.dataset.event, selectBtn.dataset.channel), selectBtn.dataset.variant);
+          renderEvents();
+          return;
+        }
+        const playBtn = event.target.closest('[data-play]');
+        if (!playBtn) return;
+        const day = DATA.days[state.day];
+        const item = day.events.find(candidate => candidate.id === playBtn.dataset.event);
+        const channel = item?.channels.find(candidate => candidate.id === playBtn.dataset.channel);
+        if (!channel) return;
+        simulatePlay(channel, selectedVariant(item, channel));
+      });
+      document.getElementById('p1Refresh').addEventListener('click', () => {
+        const stamp = new Date();
+        const text = `${String(stamp.getHours()).padStart(2, '0')}:${String(stamp.getMinutes()).padStart(2, '0')}`;
+        document.getElementById('p1Updated').textContent = `Actualizado hoy · ${text}`;
+        toast('Cartelera actualizada.');
+      });
+      render();
+    })();
+  </script>
+</body>
+</html>

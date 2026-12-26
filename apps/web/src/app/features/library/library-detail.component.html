@@ -74,7 +74,19 @@
               @if (host.detailVersions().length > 1) {
                 <button type="button" class="detail-btn detail-btn-ghost" (click)="scrollToVersions()"><svg aria-hidden="true"><use href="/icons.svg#layers"/></svg> {{ host.detailVersions().length }} versiones</button>
               }
+              @if (trailerUrl(); as trailer) {
+                <a class="detail-btn detail-btn-ghost" [href]="trailer" target="_blank" rel="noopener noreferrer"><svg aria-hidden="true"><use href="/icons.svg#play"/></svg> Ver tráiler</a>
+              }
+              @if (canUseLists()) {
+                <button type="button" class="detail-btn detail-btn-ghost" (click)="openAddToList()"><svg aria-hidden="true"><use href="/icons.svg#plus"/></svg> Añadir a lista</button>
+              }
             </div>
+            @if (canUseFeedback()) {
+              <div class="detail-reactions" role="group" aria-label="Valorar este título">
+                <button type="button" class="detail-reaction" [class.is-active]="feedback().liked" [attr.aria-pressed]="feedback().liked" (click)="toggleLiked()"><svg aria-hidden="true"><use href="/icons.svg#thumb-up"/></svg> Me gusta</button>
+                <button type="button" class="detail-reaction" [class.is-active]="feedback().disliked" [attr.aria-pressed]="feedback().disliked" (click)="toggleDisliked()"><svg aria-hidden="true"><use href="/icons.svg#thumb-down"/></svg> No me interesa</button>
+              </div>
+            }
             @if (host.detailFor()?.kind === 'series') {
               @if (host.seriesFollowsError(); as message) {
                 <p class="library-state-error detail-inline-error" role="alert">{{ message }} <button type="button" class="text-action" (click)="host.loadSeriesFollows(true)">Reintentar</button></p>
@@ -86,6 +98,23 @@
           </div>
         </div>
       </header>
+
+      @if (host.detailFor()?.kind === 'series' && host.metadata()?.metadata?.nextEpisode; as nextEpisode) {
+        <section class="detail-next-episode" aria-label="Próximo episodio">
+          <span class="detail-next-icon" aria-hidden="true"><svg><use href="/icons.svg#calendar"/></svg></span>
+          <div class="detail-next-copy">
+            <p class="detail-kicker">Próximo episodio</p>
+            <strong>T{{ nextEpisode.season.toString().padStart(2, '0') }} E{{ nextEpisode.episode.toString().padStart(2, '0') }}{{ nextEpisode.name ? ' · ' + nextEpisode.name : '' }}</strong>
+            @if (nextEpisode.airDate) { <small>{{ nextEpisode.airDate }} · Aún no está en tu fuente</small> }
+          </div>
+          @if (host.runtimeSupports('notifications-and-reminders')) {
+            <div class="detail-next-actions">
+              <button type="button" class="detail-reaction" [class.is-active]="seriesReminderOn()" [attr.aria-pressed]="seriesReminderOn()" [disabled]="host.notificationBusy() === 'series:' + seriesId()" (click)="toggleSeriesReminder()"><svg aria-hidden="true"><use href="/icons.svg#bell"/></svg>{{ seriesReminderOn() ? 'Recordatorio activado' : 'Recordármelo' }}</button>
+              @if (nextEpisode.airDate) { <button type="button" class="detail-reaction" (click)="downloadSeriesCalendar()"><svg aria-hidden="true"><use href="/icons.svg#calendar"/></svg>.ics</button> }
+            </div>
+          }
+        </section>
+      }
 
       <div class="detail-body">
         <main class="detail-main">
@@ -218,7 +247,7 @@
                     @for (ep of host.filteredEpisodes(); track ep.id) {
                       <article class="detail-episode" [class.is-next]="host.detailEpisodeIsPrimary(ep)" [class.is-watched]="host.detailEpisodeWatched(ep)">
                         <a class="detail-episode-main" [routerLink]="host.episodeUrl(ep)" [state]="host.detailPlaybackNavigationState()" [attr.aria-label]="host.detailEpisodeActionLabel(ep) + ', ' + host.metadataEpisodeTitle(ep)">
-                          <span class="detail-episode-still">
+                          <span class="detail-episode-still" [class.is-spoiler]="host.blurUnwatchedEpisode(ep)">
                             @if (host.metadataEpisodeStill(ep); as still) { <img [src]="still" alt="" loading="lazy" decoding="async" (error)="host.hideBrokenImage($event)"> }
                             <span class="detail-still-fallback" aria-hidden="true"><b>T{{ ep.season }}</b><small>E{{ ep.episode }}</small></span>
                             <span class="detail-still-code">{{ host.episodeCode(ep) }}</span>
@@ -334,6 +363,62 @@
           }
         </aside>
       </div>
+      @if (similarItems().length) {
+        <section class="detail-similar" aria-labelledby="detail-similar-title">
+          <header class="detail-similar-head">
+            <div><p class="detail-kicker">Sugerencias TMDB</p><h2 id="detail-similar-title">Más como esto</h2></div>
+            <small>Abre la búsqueda en tu catálogo</small>
+          </header>
+          <div class="detail-similar-grid">
+            @for (item of similarItems(); track item.tmdbId) {
+              <button type="button" class="detail-similar-item" (click)="openSimilar(item)">
+                <span class="detail-similar-art">
+                  @if (item.posterUrl) { <img [src]="item.posterUrl" alt="" loading="lazy" decoding="async"> }
+                  <svg aria-hidden="true"><use [attr.href]="item.kind === 'series' ? '/icons.svg#series' : '/icons.svg#movie'"/></svg>
+                </span>
+                <strong>{{ item.title }}</strong>
+                <small>{{ item.kind === 'series' ? 'Serie' : 'Película' }}@if (item.year) { · {{ item.year }} }</small>
+              </button>
+            }
+          </div>
+        </section>
+      }
+    </section>
+  </div>
+}
+@if (addToListOpen()) {
+  <div class="modal-backdrop detail-list-backdrop" (click)="closeAddToList()">
+    <section class="detail-list-dialog" role="dialog" aria-modal="true" aria-labelledby="detail-add-list-title" (click)="$event.stopPropagation()">
+      <header class="detail-list-head">
+        <div><p class="detail-list-eyebrow">Tu archivo</p><h2 id="detail-add-list-title">Añadir a lista</h2></div>
+        <button type="button" class="detail-list-close" aria-label="Cerrar" (click)="closeAddToList()"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button>
+      </header>
+      <p class="detail-list-lead">Elige dónde guardar «{{ detailTitle() }}».</p>
+      @if (host.listsLoading() && !host.lists().length) {
+        <p class="detail-list-status" role="status">Cargando listas…</p>
+      } @else if (host.listsError()) {
+        <p class="inline-error" role="alert">{{ host.listsError() }} <button type="button" (click)="host.loadLists(true)">Reintentar</button></p>
+      }
+      <div class="detail-list-choices">
+        @for (list of host.lists(); track list.id) {
+          <button type="button" class="detail-list-choice" [class.is-on]="detailInList(list)" [attr.role]="'checkbox'" [attr.aria-checked]="detailInList(list)" [disabled]="host.listBusy()" (click)="toggleDetailList(list)">
+            <span class="detail-choice-check" aria-hidden="true"><svg><use href="/icons.svg#check"/></svg></span>
+            <span class="detail-choice-copy"><strong>{{ list.title }}</strong><small>{{ list.items.length }} {{ list.items.length === 1 ? 'título' : 'títulos' }}{{ list.note ? ' · ' + list.note : '' }}</small></span>
+          </button>
+        }
+      </div>
+      @if (newListMode()) {
+        <div class="detail-new-list-row">
+          <label class="visually-hidden" for="detail-new-list-name">Nombre de la nueva lista</label>
+          <input id="detail-new-list-name" type="text" maxlength="80" placeholder="Nombre de la lista" [value]="newListName()" (input)="setNewListName($event)" [disabled]="listCreating()">
+          <button type="button" class="lime-button" [disabled]="listCreating() || host.listBusy()" (click)="createAndAddToList()">{{ listCreating() ? 'Creando…' : 'Crear y añadir' }}</button>
+        </div>
+      } @else {
+        <button type="button" class="detail-new-list-link" (click)="toggleNewListMode()"><svg aria-hidden="true"><use href="/icons.svg#plus"/></svg> Crear lista nueva</button>
+      }
+      @if (host.listActionError()) { <p class="inline-error" role="alert">{{ host.listActionError() }}</p> }
+      @if (host.listActionNotice()) { <p class="library-save-status" role="status">{{ host.listActionNotice() }}</p> }
+      <footer class="detail-list-foot"><button type="button" class="lime-button" (click)="closeAddToList()">Listo</button></footer>
     </section>
   </div>
 }

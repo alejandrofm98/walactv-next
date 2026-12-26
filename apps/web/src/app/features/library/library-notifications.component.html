@@ -1,0 +1,58 @@
+@if (host.notificationsOpen()) {
+  <div class="modal-backdrop notifications-backdrop" (click)="close()">
+    <section class="notifications-dialog" role="dialog" aria-modal="true" aria-labelledby="notifications-title" (click)="$event.stopPropagation()">
+      <header class="notifications-head">
+        <div>
+          <p class="notifications-eyebrow">Lo que ha llegado</p>
+          <h2 id="notifications-title">Avisos</h2>
+          <p class="notifications-sub">{{ host.unreadNotifications() ? host.unreadNotifications() + ' sin leer · ' : '' }}Series, eventos y estrenos que sigues.</p>
+        </div>
+        <button type="button" class="notifications-close" aria-label="Cerrar avisos" (click)="close()"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button>
+      </header>
+
+      <div class="notifications-toolbar">
+        <div class="notifications-filters" role="group" aria-label="Filtrar avisos">
+          @for (option of filters; track option.id) {
+            <button type="button" class="notifications-chip" [class.is-active]="filter() === option.id" [attr.aria-pressed]="filter() === option.id" (click)="setFilter(option.id)">{{ option.label }}</button>
+          }
+        </div>
+        <button type="button" class="outline-button notifications-read-all" [disabled]="host.unreadNotifications() === 0 || host.notificationBusy() === 'all'" (click)="markAll()">
+          <svg aria-hidden="true"><use href="/icons.svg#check"/></svg>
+          {{ host.notificationBusy() === 'all' ? 'Guardando…' : 'Marcar todo como leído' }}
+        </button>
+      </div>
+
+      @if (host.notificationsError()) { <div class="inline-error" role="alert">{{ host.notificationsError() }}</div> }
+      @if (host.notificationsLoading() && !host.notifications().length) {
+        <div class="source-recovery notifications-loading" role="status"><span class="loader"></span><strong>Cargando avisos…</strong></div>
+      } @else if (groups().length) {
+        <div class="notifications-groups">
+          @for (group of groups(); track group.label) {
+            <section class="notifications-group" [attr.aria-label]="group.label">
+              <h3>{{ group.label }} <span>{{ group.items.length }}</span></h3>
+              @for (item of group.items; track item.id) {
+                <article class="notifications-row" [class.is-unread]="!item.read">
+                  <span class="notifications-icon" aria-hidden="true"><svg><use [attr.href]="'/icons.svg#' + iconFor(item.type)"/></svg></span>
+                  <div class="notifications-copy">
+                    <span class="notifications-type">{{ typeLabel(item.type) }}</span>
+                    <strong>{{ item.title }}</strong>
+                    <p>{{ item.body }}</p>
+                    @if (item.actionLabel) {
+                      <button type="button" class="notifications-action" (click)="openItem(item)">{{ item.actionLabel }} <svg aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg></button>
+                    }
+                  </div>
+                  <time class="notifications-time">{{ timeLabel(item.createdAt) }}</time>
+                </article>
+              }
+            </section>
+          }
+        </div>
+      } @else {
+        <div class="notifications-empty">
+          <strong>Sin avisos por aquí</strong>
+          <p>Cuando haya novedades de lo que sigues aparecerán en este espacio.</p>
+        </div>
+      }
+    </section>
+  </div>
+}

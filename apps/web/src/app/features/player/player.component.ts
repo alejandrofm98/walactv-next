@@ -17,6 +17,12 @@ import { PlayerControlsComponent } from './player-controls.component';
 import { PlayerNextEpisodeComponent } from './player-next-episode.component';
 import { PlayerEpisodePromptsComponent } from './player-episode-prompts.component';
 import { displayMediaTitle, formatMediaCodec, inferMediaQuality, normalizeFrameRate } from '../../core/media-info';
+import { DEFAULT_PLAYBACK_PREFERENCES, PlaybackPreferencesService } from '../../core/playback-preferences.service';
+import { BingeSessionService } from '../../core/binge-session.service';
+import type { PlaybackPreferences } from '../../models';
+
+type TrackChoice = { key: string; label: string; disabled?: boolean; lang?: string; forced?: boolean };
+const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5] as const;
 
 type NativeAudioTrack = { language: string; label: string; enabled: boolean };
 type NativeAudioTrackList = { length: number; [index: number]: NativeAudioTrack; addEventListener(type: string, listener: () => void): void; removeEventListener(type: string, listener: () => void): void };
@@ -96,6 +102,8 @@ export class PlayerComponent implements OnInit, OnDestroy {
   private readonly route = inject(ActivatedRoute);
   private readonly contentRoutes = inject(ContentRoutes);
   private readonly auth = inject(AuthService);
+  private readonly playbackPreferences = inject(PlaybackPreferencesService);
+  private readonly bingeSession = inject(BingeSessionService);
   private readonly destroyRef = inject(DestroyRef);
   readonly loading = signal(true);
   readonly failed = signal(false);
@@ -125,9 +133,9 @@ export class PlayerComponent implements OnInit, OnDestroy {
     if (!outro || this.shownPosition() < outro.startSeconds) return false;
     return this.nextEpisodeStatus() === 'ready' && !!this.nextEpisode();
   });
-  readonly nextEpisodeCountdownVisible = computed(() => this.creditOfferCardVisible());
+  readonly nextEpisodeCountdownVisible = computed(() => this.autoplayWindowVisible());
   readonly nextEpisodeCountdownPaused = computed(() =>
-    this.creditOfferCardVisible() && (this.nextEpisodeBusy() || !this.isPlaying() || this.nextEpisodeHovered() || this.nextEpisodeFocused()));
+    this.autoplayWindowVisible() && (this.nextEpisodeBusy() || this.nextEpisodeHovered() || this.nextEpisodeFocused() || (this.creditOfferCardVisible() && !this.isPlaying()) || this.stillWatchingOpen()));
   readonly activeIntroSkip = computed<PlaybackSegment | null>(() => {
     if (this.playbackState.kind() !== 'episode' || this.failed() || this.loading() || this.needsTap() || this.naturalEndState()) return null;
     const intro = this.introSegment();
@@ -218,8 +226,21 @@ export class PlayerComponent implements OnInit, OnDestroy {
     return chips;
   });
   readonly controlsVisible = signal(true);
-  readonly audioChoices = signal<Array<{key: string; label: string; disabled?: boolean}>>([]);
-  readonly subtitleChoices = signal<Array<{key: string; label: string; disabled?: boolean}>>([]);
+  readonly audioChoices = signal<TrackChoice[]>([]);
+  readonly subtitleChoices = signal<TrackChoice[]>([]);
+  readonly playbackRate = signal(1);
+  readonly stillWatchingOpen = signal(false);
+  readonly visibleAudioChoices = computed(() => this.filterPreferredTrackChoices(this.audioChoices(), 'audio'));
+  readonly visibleSubtitleChoices = computed(() => this.filterPreferredTrackChoices(this.subtitleChoices(), 'subtitle'));
+  private readonly activePrefs = signal<PlaybackPreferences>({ ...DEFAULT_PLAYBACK_PREFERENCES, subtitleStyle: { ...DEFAULT_PLAYBACK_PREFERENCES.subtitleStyle } });
+  private audioPreferencesApplied = false;
+  private subtitlePreferencesApplied = false;
+  private lastEpisodeSeriesId = '';
+  private rememberedAudioLanguage = '';
+  private rememberedAudioForced = false;
+  private rememberedSubtitleLanguage = '';
+  private rememberedSubtitleForced = false;
+  private readonly autoSkippedSegments = new Set<string>();
   readonly selectedAudio = signal('');
   readonly selectedSubtitle = signal('off');
   readonly tracksBusy = signal(false);
@@ -315,6 +336,236 @@ export class PlayerComponent implements OnInit, OnDestroy {
     return displayMediaTitle(title, kind);
   }
 
+  private setupMediaSession(): void {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    try {
+      const session = navigator.mediaSession;
+      const artwork = [{ src: `${location.origin}/logo.png`, sizes: '875x458', type: 'image/png' }];
+      session.metadata = new MediaMetadata({
+        title: this.playbackState.title() || 'WalacTV',
+        artist: this.playbackState.kind() === 'live' ? 'En directo' : 'WalacTV',
+        album: 'WalacTV',
+        artwork,
+      });
+      session.setActionHandler('play', () => { void this.play(); });
+      session.setActionHandler('pause', () => { this.videoRef?.nativeElement?.pause(); });
+      session.setActionHandler('seekbackward', () => { if (this.playbackState.kind() !== 'live') this.skipSeconds(-10); });
+      session.setActionHandler('seekforward', () => { if (this.playbackState.kind() !== 'live') this.skipSeconds(10); });
+      session.setActionHandler('seekto', (details) => {
+        if (this.playbackState.kind() !== 'live' && typeof details.seekTime === 'number') this.seekTo(details.seekTime);
+      });
+      this.updateMediaSessionState();
+    } catch { /* media session is an optional enhancement */ }
+  }
+
+  private updateMediaSessionState(): void {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    try { navigator.mediaSession.playbackState = this.isPlaying() ? 'playing' : 'paused'; } catch { /* optional */ }
+  }
+
+  private clearMediaSession(): void {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    try {
+      navigator.mediaSession.metadata = null;
+      navigator.mediaSession.playbackState = 'none';
+      for (const action of ['play', 'pause', 'seekbackward', 'seekforward', 'seekto'] as const) {
+        try { navigator.mediaSession.setActionHandler(action, null); } catch { /* unsupported action */ }
+      }
+    } catch { /* optional */ }
+  }
+
+  /* ---------- preferencias de reproducción ---------- */
+  private languageKey(value?: string): string {
+    const raw = (value || '').trim().toLowerCase().replaceAll('_', '-');
+    if (!raw) return '';
+    const base = raw.split('-')[0];
+    const aliases: Record<string, string> = {
+      spa: 'es', es: 'es', castellano: 'es', español: 'es', espanol: 'es', spanish: 'es',
+      eng: 'en', en: 'en', inglés: 'en', ingles: 'en', english: 'en',
+      fra: 'fr', fre: 'fr', fr: 'fr', francés: 'fr', frances: 'fr', french: 'fr',
+      deu: 'de', ger: 'de', de: 'de', alemán: 'de', aleman: 'de', german: 'de',
+      ita: 'it', it: 'it', italiano: 'it', italian: 'it',
+      por: 'pt', pt: 'pt', portugués: 'pt', portugues: 'pt', portuguese: 'pt',
+      jpn: 'ja', ja: 'ja', japonés: 'ja', japones: 'ja', japanese: 'ja',
+      kor: 'ko', ko: 'ko', coreano: 'ko', korean: 'ko',
+      rus: 'ru', ru: 'ru', ruso: 'ru', russian: 'ru',
+    };
+    return aliases[base] || base;
+  }
+
+  private filterPreferredTrackChoices(choices: TrackChoice[], kind: 'audio' | 'subtitle'): TrackChoice[] {
+    const prefs = this.activePrefs();
+    if (!prefs.onlyPreferredTracks || !choices.length) return choices;
+    const preferred = kind === 'audio'
+      ? (prefs.audioLanguage === 'original' ? '' : prefs.audioLanguage)
+      : (prefs.subtitleLanguage === 'off' ? '' : prefs.subtitleLanguage);
+    if (!preferred) {
+      if (kind === 'subtitle' && prefs.subtitleLanguage === 'off') return [];
+      return choices;
+    }
+    const matched = choices.filter(choice => choice.lang === preferred);
+    return matched.length ? matched : choices;
+  }
+
+  private maybeApplyAudioPreference(): void {
+    if (this.audioPreferencesApplied || !this.audioChoices().length) return;
+    this.audioPreferencesApplied = true;
+    const prefs = this.activePrefs();
+    const remembered = prefs.rememberTracks ? this.rememberedAudioLanguage : '';
+    const desired = remembered || (prefs.audioLanguage === 'original' ? '' : prefs.audioLanguage);
+    if (!desired) return;
+    const choice = this.audioChoices().find(candidate => !candidate.disabled && candidate.lang === desired);
+    if (choice) this.selectAudioChoice(choice.key, true);
+  }
+
+  private maybeApplySubtitlePreference(): void {
+    if (this.subtitlePreferencesApplied) return;
+    this.subtitlePreferencesApplied = true;
+    const prefs = this.activePrefs();
+    const remembered = prefs.rememberTracks ? this.rememberedSubtitleLanguage : '';
+    const desired = remembered || prefs.subtitleLanguage;
+    if (desired === 'off' || !desired) {
+      if (desired === 'off') this.selectSubtitleChoice('off', true);
+      return;
+    }
+    const choices = this.subtitleChoices().filter(candidate => !candidate.disabled && candidate.lang === desired);
+    if (!choices.length) {
+      this.selectSubtitleChoice('off', true);
+      return;
+    }
+    const preferForced = prefs.rememberTracks && remembered ? this.rememberedSubtitleForced : prefs.forcedSubtitles;
+    const choice = (preferForced ? choices.find(candidate => candidate.forced) : choices.find(candidate => !candidate.forced)) || choices[0];
+    if (choice) this.selectSubtitleChoice(choice.key, true);
+  }
+
+  private selectAudioChoice(key: string, initial = false): void {
+    if (!key || key.startsWith('server:')) return;
+    if (key.startsWith('hls-audio:') && this.hls) {
+      const index = Number(key.slice(10));
+      if (!Number.isInteger(index)) return;
+      this.hls.audioTrack = index;
+    } else if (key.startsWith('native-audio:')) {
+      const tracks = (this.videoRef?.nativeElement as (HTMLVideoElement & {audioTracks?: NativeAudioTrackList}) | undefined)?.audioTracks;
+      const selected = Number(key.slice(13));
+      if (tracks && Number.isInteger(selected)) {
+        for (let i = 0; i < tracks.length; i++) tracks[i].enabled = i === selected;
+      }
+    }
+    this.selectedAudio.set(key);
+    if (!initial) this.syncTrackSelectValues();
+  }
+
+  private selectSubtitleChoice(key: string, initial = false): void {
+    if (!key || key.startsWith('server:')) return;
+    if (this.hls) {
+      const index = key.startsWith('hls-subtitle:') ? Number(key.slice(13)) : -1;
+      this.hls.subtitleTrack = Number.isInteger(index) ? index : -1;
+      this.hls.subtitleDisplay = key !== 'off' && Number.isInteger(index) && index >= 0;
+    } else {
+      const texts = this.videoRef?.nativeElement.textTracks;
+      if (texts) {
+        for (let i = 0; i < texts.length; i++) {
+          if (texts[i].kind === 'subtitles' || texts[i].kind === 'captions') {
+            if (texts[i].label === VOD_CUE_TRACK_LABEL) continue;
+            texts[i].mode = key === `native-subtitle:${i}` ? 'showing' : 'disabled';
+          }
+        }
+      }
+    }
+    if (key === 'off') this.clearSubtitleCues();
+    this.selectedSubtitle.set(key);
+    if (!initial) this.syncTrackSelectValues();
+  }
+
+  private rememberTrackChoice(kind: 'audio' | 'subtitle', key: string): void {
+    if (!this.activePrefs().rememberTracks) return;
+    if (kind === 'audio') {
+      const choice = this.audioChoices().find(candidate => candidate.key === key);
+      if (choice && !choice.disabled) {
+        this.rememberedAudioLanguage = choice.lang || '';
+        this.rememberedAudioForced = !!choice.forced;
+      }
+      return;
+    }
+    if (key === 'off') {
+      this.rememberedSubtitleLanguage = 'off';
+      this.rememberedSubtitleForced = false;
+      return;
+    }
+    const choice = this.subtitleChoices().find(candidate => candidate.key === key);
+    if (choice && !choice.disabled) {
+      this.rememberedSubtitleLanguage = choice.lang || '';
+      this.rememberedSubtitleForced = !!choice.forced;
+    }
+  }
+
+  playbackRateLabel(value = this.playbackRate()): string {
+    return `${String(value).replace('.', ',')}×`;
+  }
+
+  subtitleCueColor(): string {
+    const color = this.activePrefs().subtitleStyle.color;
+    return color === 'menta' ? '#7FE0B8' : color === 'amber' ? '#F4D58D' : '#F6F1E9';
+  }
+  subtitleCueBackground(): string {
+    const background = this.activePrefs().subtitleStyle.background;
+    return background === 'none' ? 'transparent' : background === 'soft' ? 'rgba(8, 8, 12, 0.38)' : 'rgba(8, 8, 12, 0.72)';
+  }
+  subtitleCueWeight(): string { return this.activePrefs().subtitleStyle.bold ? '750' : '600'; }
+  subtitleCueShadow(): string { return this.activePrefs().subtitleStyle.outline ? '0 1px 2px rgba(0,0,0,.95), 0 0 8px rgba(0,0,0,.6)' : 'none'; }
+  subtitleCueSize(): string { const size = this.activePrefs().subtitleStyle.size; return size === 'S' ? '0.85em' : size === 'L' ? '1.2em' : '1em'; }
+  subtitleCuePosition(): 'down' | 'center' | 'up' { return this.activePrefs().subtitleStyle.position; }
+  stillWatchingMessage(): string {
+    const every = Math.max(2, this.activePrefs().stillWatchingEvery || 3);
+    return `Llevas ${every} episodios seguidos de ${this.playbackState.title() || 'esta serie'}. Pulsa para continuar donde lo dejaste.`;
+  }
+
+  applyPlaybackRate(): void {
+    const video = this.videoRef?.nativeElement;
+    if (!video) return;
+    const rate = this.playbackRate();
+    if (!Number.isFinite(rate) || rate <= 0) return;
+    try { if (video.playbackRate !== rate) video.playbackRate = rate; } catch { /* some streams clamp playbackRate */ }
+  }
+
+  cyclePlaybackRate(): void {
+    const current = this.playbackRate();
+    const index = PLAYBACK_RATES.indexOf(current as (typeof PLAYBACK_RATES)[number]);
+    const next = PLAYBACK_RATES[(index + 1) % PLAYBACK_RATES.length];
+    this.playbackRate.set(next);
+    this.applyPlaybackRate();
+    this.revealControls();
+  }
+
+  /* ---------- maratón y siguiente episodio ---------- */
+  autoplayWindowVisible(): boolean {
+    const prefs = this.activePrefs();
+    if (!prefs.autoplayNext || this.playbackState.kind() !== 'episode' || this.failed() || this.loading() || this.stillWatchingOpen()) return false;
+    if (this.nextEpisodeStatus() !== 'ready' || !this.nextEpisode()) return false;
+    return prefs.nextEpisodeTrigger === 'end' ? this.naturalEndState() : this.creditOfferCardVisible();
+  }
+
+  private shouldPromptStillWatching(): boolean {
+    const prefs = this.activePrefs();
+    if (!prefs.stillWatching || this.playbackState.kind() !== 'episode') return false;
+    const seriesId = this.playbackState.seriesId() || '';
+    if (!seriesId) return false;
+    const every = Math.max(2, Math.min(10, Math.trunc(prefs.stillWatchingEvery || 3)));
+    return this.bingeSession.completedCount(seriesId) >= every;
+  }
+
+  confirmStillWatching(): void {
+    this.stillWatchingOpen.set(false);
+    this.bingeSession.resetSeries();
+    this.nextEpisodeCountdownKey = '';
+    void this.playNextEpisode();
+  }
+
+  cancelStillWatching(): void {
+    this.stillWatchingOpen.set(false);
+    void this.exit();
+  }
+
   @HostListener('document:fullscreenchange')
   onDocumentFullscreenChange(): void {
     this.syncFullscreen();
@@ -347,6 +598,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
   }
 
   ngOnInit(): void {
+    this.playbackPreferences.load();
     window.addEventListener('offline', this.onLiveOffline);
     window.addEventListener('online', this.onLiveResume);
     window.addEventListener('pageshow', this.onLiveResume);
@@ -601,6 +853,22 @@ export class PlayerComponent implements OnInit, OnDestroy {
     });
   }
   private activatePlayback(playback: Playback): void {
+    const prefs = this.playbackPreferences.preferences();
+    this.activePrefs.set({ ...prefs, subtitleStyle: { ...prefs.subtitleStyle } });
+    this.playbackRate.set(prefs.playbackSpeed);
+    const incomingSeries = this.playbackState.kind() === 'episode' ? (this.playbackState.seriesId() || '') : '';
+    if (!prefs.rememberTracks || incomingSeries !== this.lastEpisodeSeriesId || this.playbackState.kind() !== 'episode') {
+      this.rememberedAudioLanguage = '';
+      this.rememberedAudioForced = false;
+      this.rememberedSubtitleLanguage = '';
+      this.rememberedSubtitleForced = false;
+    }
+    this.lastEpisodeSeriesId = incomingSeries;
+    this.bingeSession.startSeries(incomingSeries || null);
+    this.audioPreferencesApplied = false;
+    this.subtitlePreferencesApplied = false;
+    this.autoSkippedSegments.clear();
+    this.stillWatchingOpen.set(false);
     this.stopPlaybackTimers();
     this.closeLiveChannelList();
     this.liveChannelSelectionPending.set(false);
@@ -634,6 +902,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
     this.nativeDurationValue.set(0);
     this.resetEpisodeSegments();
     this.sourcePlayback = playback;
+    this.setupMediaSession();
     if (this.playbackState.kind() === 'live') this.loadLiveChannelNavigation();
     if (this.playbackState.kind() === 'episode') {
       this.loadEpisodeSegments(playback);
@@ -893,6 +1162,11 @@ export class PlayerComponent implements OnInit, OnDestroy {
         await this.cleanupPlayback(playback);
         return;
       }
+      await this.playbackPreferences.ensureLoaded();
+      if (generation !== this.routeGeneration || this.playbackState.playback()?.id !== playback.id) {
+        await this.cleanupPlayback(playback);
+        return;
+      }
       this.activatePlayback(playback);
     } catch (error) {
       if (generation !== this.routeGeneration) return;
@@ -1021,9 +1295,9 @@ export class PlayerComponent implements OnInit, OnDestroy {
 
   playback() { return this.playbackState.playback(); }
   isFilePlayback(): boolean { return this.playback()?.format === 'file'; }
-  hasAudioChoices(): boolean { return this.audioChoices().length > 1; }
-  hasTrackChoices(): boolean { return this.audioChoices().length > 0 || this.subtitleChoices().length > 0; }
-  hasTrackControls(): boolean { return this.hasAudioChoices() || this.subtitleChoices().length > 0 || this.isFilePlayback() || !!this.tracksMessage(); }
+  hasAudioChoices(): boolean { return this.visibleAudioChoices().length > 1; }
+  hasTrackChoices(): boolean { return this.visibleAudioChoices().length > 0 || this.visibleSubtitleChoices().length > 0; }
+  hasTrackControls(): boolean { return this.hasAudioChoices() || this.visibleSubtitleChoices().length > 0 || this.isFilePlayback() || !!this.tracksMessage(); }
   hasPlaybackVersions(): boolean {
     const kind = this.playbackState.kind();
     return (kind === 'movie' || kind === 'episode' && !!this.playbackState.seriesId()) && !!this.playback();
@@ -1187,6 +1461,16 @@ export class PlayerComponent implements OnInit, OnDestroy {
       if (this.skipPromptFocused()) this.skipPromptFocused.set(false);
       return;
     }
+    const prefs = this.activePrefs();
+    const autoSkip = current.kind === 'recap' ? prefs.autoSkipRecap : prefs.autoSkipIntro;
+    const autoSkipKey = this.segmentPromptKey(current.kind, current.segment);
+    if (autoSkip && !this.transcodeBusy() && !this.failed() && !this.autoSkippedSegments.has(autoSkipKey)) {
+      this.autoSkippedSegments.add(autoSkipKey);
+      this.skipPromptSegmentKey = autoSkipKey;
+      this.skipPrompt.set(null);
+      this.skipSegment(current.segment);
+      return;
+    }
     const key = this.segmentPromptKey(current.kind, current.segment);
     if (key === this.skipPromptSegmentKey) return;
     this.skipPromptSegmentKey = key;
@@ -1236,7 +1520,9 @@ export class PlayerComponent implements OnInit, OnDestroy {
   }
   nextEpisodeCountdownLabel(): string {
     if (this.nextEpisodeBusy()) return 'Preparando…';
-    if (!this.isPlaying() || this.nextEpisodeHovered() || this.nextEpisodeFocused()) return 'En pausa';
+    if (this.stillWatchingOpen()) return 'En pausa';
+    if (this.nextEpisodeHovered() || this.nextEpisodeFocused()) return 'En pausa';
+    if (this.creditOfferCardVisible() && !this.isPlaying()) return 'En pausa';
     return `Empieza en ${Math.max(0, Math.ceil(this.nextEpisodeCountdownMs() / 1000))} s`;
   }
   nextEpisodeCountdownPercent(): number {
@@ -1274,7 +1560,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
   private syncNextEpisodeCountdownState(): void {
     const playback = this.playback();
     const next = this.nextEpisode();
-    const visible = this.creditOfferCardVisible();
+    const visible = this.autoplayWindowVisible();
     if (!visible) {
       this.nextEpisodeCountdownKey = '';
       if (this.nextEpisodeCountdownMs() !== 0) this.nextEpisodeCountdownMs.set(0);
@@ -1304,7 +1590,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
       }
     }
     this.syncNextEpisodeCountdownState();
-    if (this.creditOfferCardVisible() && this.isPlaying() && !this.nextEpisodeBusy() && !this.nextEpisodeHovered() && !this.nextEpisodeFocused()) {
+    if (this.autoplayWindowVisible() && !this.nextEpisodeCountdownPaused()) {
       const remainingMs = Math.max(0, this.nextEpisodeCountdownMs() - EPISODE_PROMPT_TICK_MS);
       this.nextEpisodeCountdownMs.set(remainingMs);
       if (remainingMs <= 0 && !this.nextEpisodeBusy() && this.nextEpisodeStatus() === 'ready' && this.nextEpisode()) {
@@ -1603,6 +1889,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
   }
   onMetadata(): void {
     this.loading.set(false);
+    this.applyPlaybackRate();
     this.updateMediaInfoFromVideo();
     const video = this.videoRef?.nativeElement;
     const nativeDuration = video && Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
@@ -1687,6 +1974,8 @@ export class PlayerComponent implements OnInit, OnDestroy {
   playing(): void {
     if (this.recoverLongPause()) return;
     this.loading.set(false); this.needsTap.set(false); this.isPlaying.set(true);
+    this.updateMediaSessionState();
+    this.applyPlaybackRate();
     this.updateMediaInfoFromVideo();
     this.startFrameRateSample();
     if (this.playbackState.kind() === 'live') {
@@ -1707,6 +1996,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
   paused(): void {
     const wasPlaying = this.isPlaying();
     this.isPlaying.set(false);
+    this.updateMediaSessionState();
     if (this.playbackState.kind() === 'live' && wasPlaying && !this.loading()) this.userPausedLive = true;
     this.stopSubtitlePolling();
     this.controlsVisible.set(true);
@@ -2067,6 +2357,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
       const state = await firstValueFrom(this.api.setLibraryItemState(playback.contentKey, 'watched'));
       viewedSaved = true;
       this.naturalEndSavedPlaybackId = playback.id;
+      if (kind === 'episode') this.bingeSession.recordCompleted(this.playbackState.seriesId());
       if (state.syncStatus === 'failed') this.traktSyncWarning.set('Marcado como visto localmente, pero Trakt no pudo sincronizarlo.');
       else this.traktSyncWarning.set('');
     } catch {
@@ -2159,6 +2450,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
       const state = await firstValueFrom(this.api.setLibraryItemState(playback.contentKey, 'watched'));
       if (!this.isCurrentNextEpisodeContext(context)) return false;
       this.naturalEndSavedPlaybackId = context.playbackId;
+      this.bingeSession.recordCompleted(this.playbackState.seriesId());
       if (state.syncStatus === 'failed') this.traktSyncWarning.set('Marcado como visto localmente, pero Trakt no pudo sincronizarlo.');
       else this.traktSyncWarning.set('');
       return true;
@@ -2174,6 +2466,11 @@ export class PlayerComponent implements OnInit, OnDestroy {
     const context = this.nextEpisodeContext;
     const candidate = this.nextEpisode();
     if (!context || !candidate || this.nextEpisodeStatus() !== 'ready' || this.nextEpisodeBusy() || !this.isCurrentNextEpisodeContext(context)) return;
+    if (this.shouldPromptStillWatching()) {
+      this.stillWatchingOpen.set(true);
+      this.nextEpisodeCountdownMs.set(0);
+      return;
+    }
     this.nextEpisodeBusy.set(true);
     try {
       const sourceResult = await firstValueFrom(this.api.sources());
@@ -2193,6 +2490,11 @@ export class PlayerComponent implements OnInit, OnDestroy {
       if (!this.isCurrentNextEpisodeContext(context)) return;
       if (this.naturalEndSavedPlaybackId !== context.playbackId) {
         if (!await this.finalizeEpisodeBeforeNext(context)) return;
+      }
+      if (this.shouldPromptStillWatching()) {
+        this.stillWatchingOpen.set(true);
+        this.nextEpisodeCountdownMs.set(0);
+        return;
       }
       const navigated = await this.router.navigateByUrl(destination, { replaceUrl: true, state: this.returnContext(source.id) });
       if (!navigated && this.isCurrentNextEpisodeContext(context)) {
@@ -2322,9 +2624,10 @@ export class PlayerComponent implements OnInit, OnDestroy {
       const origin = await this.contentRoutes.origin(source.id);
       try {
         if (kind === 'live') {
-          const context = (returnState as { catalogContext?: { search?: string; languageId?: string; categoryId?: string; page?: number; liveView?: 'all' | 'favorites' | 'recent' } }).catalogContext;
+          const context = (returnState as { catalogContext?: { section?: string; search?: string; languageId?: string; categoryId?: string; page?: number; liveView?: 'all' | 'favorites' | 'recent' } }).catalogContext;
+          const languageId = context?.languageId || '';
           destination = this.contentRoutes.catalogUrl({
-            section: 'live', search: context?.search || '', languageId: context?.languageId || '', categoryId: context?.categoryId || '',
+            section: 'live', search: context?.search || '', languageId, languageAll: context?.section === 'live' && !languageId, categoryId: context?.categoryId || '',
             page: Number.isInteger(context?.page) && (context?.page || 0) > 0 ? context!.page! : 1,
             otherContent: false, discoveryMode: false, discoveryGenre: '', discoverySearch: '', liveView: context?.liveView || 'all',
           }, origin);
@@ -2377,6 +2680,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
     if (!this.isPlaybackRouteUrl(nextUrl)) {
       // Leaving the player must not trap the user when the API cannot confirm
       // the close. Keep blocking only transitions to another playback.
+      this.bingeSession.clear();
       if (await this.closeForNavigation()) return true;
       this.abandonLocalPlayback();
       return true;
@@ -2607,20 +2911,35 @@ export class PlayerComponent implements OnInit, OnDestroy {
               this.ensureServerAudioSelection();
               return;
             }
-            const choices = hls.audioTracks.map((track, index) => ({ key: `hls-audio:${index}`, label: this.trackLabel(track.lang, track.name, index) }));
+            const choices: TrackChoice[] = hls.audioTracks.map((track, index) => ({
+              key: `hls-audio:${index}`,
+              label: this.trackLabel(track.lang, track.name, index),
+              lang: this.languageKey(track.lang || track.name),
+            }));
             this.audioChoices.set(choices);
-            const selected = hls.audioTrack;
-            this.selectedAudio.set(selected >= 0 ? `hls-audio:${selected}` : '');
+            this.maybeApplyAudioPreference();
+            if (!choices.some(choice => choice.key === this.selectedAudio())) {
+              const selected = hls.audioTrack;
+              this.selectedAudio.set(selected >= 0 ? `hls-audio:${selected}` : '');
+            }
           };
           const updateSubtitles = () => {
             if (this.transcoding() && this.trackRevision) {
               this.subtitleChoices.set(this.serverSubtitleChoices());
               return;
             }
-            const choices = hls.subtitleTracks.map((track, index) => ({ key: `hls-subtitle:${index}`, label: this.trackLabel(track.lang, track.name, index) }));
+            const choices: TrackChoice[] = hls.subtitleTracks.map((track, index) => ({
+              key: `hls-subtitle:${index}`,
+              label: this.trackLabel(track.lang, track.name, index),
+              lang: this.languageKey(track.lang || track.name),
+              forced: /forzad|forced/i.test(track.name || ''),
+            }));
             this.subtitleChoices.set(choices);
-            const selected = hls.subtitleTrack;
-            this.selectedSubtitle.set(selected >= 0 ? `hls-subtitle:${selected}` : 'off');
+            this.maybeApplySubtitlePreference();
+            if (this.selectedSubtitle() !== 'off' && !choices.some(choice => choice.key === this.selectedSubtitle())) {
+              const selected = hls.subtitleTrack;
+              this.selectedSubtitle.set(selected >= 0 ? `hls-subtitle:${selected}` : 'off');
+            }
           };
           hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, updateAudio);
           hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, updateAudio);
@@ -2706,7 +3025,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
     return [name || 'Pista', codec].filter(Boolean).join(' · ');
   }
 
-  private withUniqueTrackNames(choices: Array<{key: string; label: string; disabled?: boolean}>): Array<{key: string; label: string; disabled?: boolean}> {
+  private withUniqueTrackNames<T extends {key: string; label: string; disabled?: boolean}>(choices: T[]): T[] {
     const counts = new Map<string, number>();
     for (const choice of choices) counts.set(choice.label, (counts.get(choice.label) || 0) + 1);
     const seen = new Map<string, number>();
@@ -2718,19 +3037,23 @@ export class PlayerComponent implements OnInit, OnDestroy {
     });
   }
 
-  private serverAudioChoices(): Array<{key: string; label: string; disabled?: boolean}> {
+  private serverAudioChoices(): TrackChoice[] {
     return this.withUniqueTrackNames(this.inspectedTracks.filter(track => track.type === 'audio').map(track => ({
       key: `server:${track.id}`,
       label: `${this.serverTrackLabel(track)}${track.selectable ? '' : track.unavailable === 'audio_codec_unavailable' ? ' · Códec no compatible' : ' · No disponible'}`,
       disabled: !track.selectable,
+      lang: this.languageKey(track.language || track.label),
+      forced: false,
     })));
   }
 
-  private serverSubtitleChoices(): Array<{key: string; label: string; disabled?: boolean}> {
+  private serverSubtitleChoices(): TrackChoice[] {
     return this.withUniqueTrackNames(this.inspectedTracks.filter(track => track.type === 'subtitle').map(track => ({
       key: `server:${track.id}`,
       label: `${this.serverTrackLabel(track)}${track.selectable ? '' : track.unavailable === 'subtitle_not_text' ? ' · Formato de imagen' : ' · No disponible'}`,
       disabled: !track.selectable,
+      lang: this.languageKey(track.language || track.label),
+      forced: /forzad|forced/i.test(track.label || ''),
     })));
   }
 
@@ -2751,7 +3074,11 @@ export class PlayerComponent implements OnInit, OnDestroy {
       this.nativeAudioList = audios;
       this.nativeAudioList?.addEventListener('change', this.nativeTrackChange);
     }
-    const audioChoices = audios ? Array.from({length: audios.length}, (_, index) => ({key: `native-audio:${index}`, label: this.trackLabel(audios[index]?.language, audios[index]?.label, index)})) : [];
+    const audioChoices: TrackChoice[] = audios ? Array.from({length: audios.length}, (_, index) => ({
+      key: `native-audio:${index}`,
+      label: this.trackLabel(audios[index]?.language, audios[index]?.label, index),
+      lang: this.languageKey(audios[index]?.language || audios[index]?.label),
+    })) : [];
     const selectedAudio = audios ? Array.from({length: audios.length}, (_, index) => index).find(index => audios[index]?.enabled) : undefined;
     const texts = video.textTracks;
     if (texts !== this.nativeTextList) {
@@ -2761,7 +3088,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
       this.nativeTextList.addEventListener('addtrack', this.nativeTrackChange);
       this.nativeTextList.addEventListener('removetrack', this.nativeTrackChange);
     }
-    const available: Array<{key: string; label: string}> = [];
+    const available: TrackChoice[] = [];
     let currentCueTrack: TextTrack | undefined;
     for (let i = 0; i < texts.length; i++) {
       if (texts[i].label === VOD_CUE_TRACK_LABEL) {
@@ -2775,7 +3102,12 @@ export class PlayerComponent implements OnInit, OnDestroy {
       const track = texts[i];
       if (track.label === VOD_CUE_TRACK_LABEL) continue;
       if (track.kind !== 'subtitles' && track.kind !== 'captions') continue;
-      available.push({key: `native-subtitle:${i}`, label: this.trackLabel(track.language, track.label, available.length)});
+      available.push({
+        key: `native-subtitle:${i}`,
+        label: this.trackLabel(track.language, track.label, available.length),
+        lang: this.languageKey(track.language || track.label),
+        forced: /forzad|forced/i.test(track.label || ''),
+      });
     }
     const selected = Array.from({length: texts.length}, (_, index) => index).find(index => texts[index].label !== VOD_CUE_TRACK_LABEL && (texts[index].kind === 'subtitles' || texts[index].kind === 'captions') && texts[index].mode === 'showing');
     const serverAudios = this.serverAudioChoices();
@@ -2802,6 +3134,8 @@ export class PlayerComponent implements OnInit, OnDestroy {
     if (useNativeSubtitles) this.selectedSubtitle.set(selected === undefined ? 'off' : `native-subtitle:${selected}`);
     else if (serverSubtitles.length && !this.selectedSubtitle().startsWith('server:')) this.selectedSubtitle.set('off');
     else if (serverSubtitles.length === 0) this.selectedSubtitle.set(selected === undefined ? 'off' : `native-subtitle:${selected}`);
+    this.maybeApplyAudioPreference();
+    this.maybeApplySubtitlePreference();
   }
 
   async inspectTracks(): Promise<void> {
@@ -2892,12 +3226,19 @@ export class PlayerComponent implements OnInit, OnDestroy {
       this.syncTrackSelectValues();
       return;
     }
-    if (key.startsWith('hls-audio:') && this.hls) { this.hls.audioTrack = Number(key.slice(10)); return; }
+    if (key.startsWith('hls-audio:') && this.hls) {
+      this.rememberTrackChoice('audio', key);
+      this.selectedAudio.set(key);
+      this.hls.audioTrack = Number(key.slice(10));
+      this.syncTrackSelectValues();
+      return;
+    }
     else if (key.startsWith('native-audio:')) {
       const tracks = (this.videoRef?.nativeElement as (HTMLVideoElement & {audioTracks?: NativeAudioTrackList}) | undefined)?.audioTracks;
       const selected = Number(key.slice(13));
       if (tracks) for (let i = 0; i < tracks.length; i++) tracks[i].enabled = i === selected;
     }
+    this.rememberTrackChoice('audio', key);
     this.refreshTrackSelection();
     this.syncTrackSelectValues();
   }
@@ -2922,20 +3263,25 @@ export class PlayerComponent implements OnInit, OnDestroy {
     }
     if (key === 'off' && this.selectedSubtitle().startsWith('server:')) {
       this.transcodeSelection = {...this.transcodeSelection, subtitleTrackId: undefined};
+      this.rememberTrackChoice('subtitle', 'off');
       this.selectedSubtitle.set('off');
       this.clearSubtitleCues();
       this.syncTrackSelectValues();
       return;
     }
+    this.rememberTrackChoice('subtitle', key);
     if (this.hls) {
       this.hls.subtitleTrack = key.startsWith('hls-subtitle:') ? Number(key.slice(13)) : -1;
       this.hls.subtitleDisplay = key !== 'off';
+      this.selectedSubtitle.set(key || 'off');
+      if (key === 'off') this.clearSubtitleCues();
       this.syncTrackSelectValues();
       return;
     } else {
       const texts = this.videoRef?.nativeElement.textTracks;
       if (texts) for (let i = 0; i < texts.length; i++) if (texts[i].kind === 'subtitles' || texts[i].kind === 'captions') texts[i].mode = key === `native-subtitle:${i}` ? 'showing' : 'disabled';
     }
+    if (key === 'off') this.clearSubtitleCues();
     this.selectedSubtitle.set(key || 'off');
     this.syncTrackSelectValues();
   }
@@ -3407,6 +3753,8 @@ export class PlayerComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.bingeSession.clear();
+    this.clearMediaSession();
     this.routeGeneration++;
     this.resolveConfirmation(false);
     this.syncFullscreenOrientation(false);

@@ -6,8 +6,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
-	"time"
 )
 
 // mediaArtworkRef identifies an active catalog entry owned by the current user.
@@ -135,8 +133,8 @@ func identityArtworkKey(kind string, id int64) string {
 }
 
 // lookupIdentityArtwork loads cached TMDB artwork for explicit (kind, id)
-// pairs and resolves a small bounded set of missing records from TMDB so Trakt
-// progress entries keep their real artwork even before IPTV catalog matching.
+// pairs and schedules bounded background loads for missing records so Trakt
+// progress entries keep their real artwork without delaying the progress read.
 func (a *API) lookupIdentityArtwork(ctx context.Context, kinds []string, ids []int64) map[string]mediaArtwork {
 	out := make(map[string]mediaArtwork)
 	if a.cfg.DB == nil || len(kinds) == 0 || len(ids) == 0 {
@@ -172,6 +170,7 @@ func (a *API) lookupIdentityArtwork(ctx context.Context, kinds []string, ids []i
 		FROM requested req
 		JOIN tmdb_metadata_cache m ON m.kind=req.kind AND m.canonical_id=req.canonical_id AND m.language='es-ES'
 			AND m.fetched_at>now()-interval '30 days'`, uniqueKinds, uniqueIDs)
+	cached := make(map[string]struct{})
 	if err == nil {
 		for rows.Next() {
 			var kind, poster, backdrop string
@@ -179,6 +178,8 @@ func (a *API) lookupIdentityArtwork(ctx context.Context, kinds []string, ids []i
 			if rows.Scan(&kind, &id, &poster, &backdrop) != nil {
 				continue
 			}
+			key := identityArtworkKey(kind, id)
+			cached[key] = struct{}{}
 			art := mediaArtwork{}
 			if safeCachedPosterURL(poster) {
 				art.posterURL = poster
@@ -187,16 +188,20 @@ func (a *API) lookupIdentityArtwork(ctx context.Context, kinds []string, ids []i
 				art.backdropURL = backdrop
 			}
 			if art.posterURL != "" || art.backdropURL != "" {
-				out[identityArtworkKey(kind, id)] = art
+				out[key] = art
 			}
 		}
 		rows.Close()
 	}
 	missing := make([]identityRequest, 0)
 	for key, request := range seenRequests {
-		if _, ok := out[key]; !ok {
-			missing = append(missing, request)
+		if _, ok := out[key]; ok {
+			continue
 		}
+		if _, ok := cached[key]; ok {
+			continue
+		}
+		missing = append(missing, request)
 	}
 	if len(missing) == 0 || a.metadata == nil || strings.TrimSpace(a.cfg.TMDBToken) == "" {
 		return out
@@ -204,45 +209,11 @@ func (a *API) lookupIdentityArtwork(ctx context.Context, kinds []string, ids []i
 	if len(missing) > 32 {
 		missing = missing[:32]
 	}
-	// Keep the progress response snappy. Successful lookups are cached in
-	// tmdb_metadata_cache for subsequent requests.
-	fetchCtx, cancel := context.WithTimeout(ctx, 1800*time.Millisecond)
-	defer cancel()
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	slots := make(chan struct{}, 4)
+	// Missing artwork must not block the progress response. Schedule bounded,
+	// deduplicated canonical loads so a later read uses the TMDB cache.
 	for _, request := range missing {
-		wg.Add(1)
-		go func(request identityRequest) {
-			defer wg.Done()
-			select {
-			case slots <- struct{}{}:
-				defer func() { <-slots }()
-			case <-fetchCtx.Done():
-				return
-			}
-			key := fmt.Sprintf("details/%s/%d/%s", request.kind, request.id, metadataLanguage)
-			public := a.metadata.canonicalFlight(fetchCtx, key, func(loadCtx context.Context) metadataPublicData {
-				return a.metadata.loadCanonicalRecord(loadCtx, request.kind, request.id, metadataLanguage)
-			})
-			if public.err != nil || public.record == nil {
-				return
-			}
-			art := mediaArtwork{}
-			if safeCachedPosterURL(public.record.PosterURL) {
-				art.posterURL = public.record.PosterURL
-			}
-			if safeCachedPosterURL(public.record.BackdropURL) {
-				art.backdropURL = public.record.BackdropURL
-			}
-			if art.posterURL != "" || art.backdropURL != "" {
-				mu.Lock()
-				out[identityArtworkKey(request.kind, request.id)] = art
-				mu.Unlock()
-			}
-		}(request)
+		a.metadata.scheduleCanonicalArtwork(request.kind, request.id)
 	}
-	wg.Wait()
 	return out
 }
 

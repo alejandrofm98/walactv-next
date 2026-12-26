@@ -32,6 +32,7 @@ type Config struct {
 	ProviderURL              string
 	EPGURLs                  []string
 	ProviderPorts            []string
+	EventsURL                string       // internal override used by isolated tests; production uses the fixed public source
 	HTTPClient               *http.Client // supplied only by deterministic tests
 	TMDBToken                string
 	TraktClientID            string
@@ -54,6 +55,7 @@ type API struct {
 	identityCancel   map[string]identityWorker
 	identitySessions map[string]identityConsentSession
 	identitySlots    chan struct{}
+	events           *eventsService
 	traktClient      *http.Client
 	traktUserLocks   sync.Map
 	traktRateMu      sync.Mutex
@@ -81,15 +83,21 @@ const apiContractVersion = 1
 var apiContractCapabilities = []string{
 	"admin-users",
 	"cinemeta-discovery",
+	"content-feedback",
 	"episode-segments",
 	"external-epg",
+	"home-personalization",
 	"library-item-state",
 	"live-channel-navigation",
 	"live-guide-batch",
 	"live-playback-diagnostics",
 	"m3u-playlist-sources",
+	"named-lists",
+	"notifications-and-reminders",
 	"per-user-xtream-provider",
+	"playback-preferences",
 	"series-follows",
+	"sports-events",
 	"unified-vod-catalog",
 }
 
@@ -136,6 +144,7 @@ func New(cfg Config) *API {
 	}
 	a.metadata = newMetadataService(cfg)
 	a.segments = newIntroDBService(cfg)
+	a.events = newEventsService(cfg)
 	a.traktClient = cfg.HTTPClient
 	a.traktHealth = newTraktHealthCache()
 	if a.traktClient == nil {
@@ -152,6 +161,7 @@ func New(cfg Config) *API {
 		a.startBackground(func() { a.runTraktOutbox(ctx) })
 		a.startBackground(func() { a.runTraktLibraryOutbox(ctx) })
 		a.startBackground(func() { a.runAutomaticSeriesScanner(ctx) })
+		a.startBackground(func() { a.backfillEpisodeContentKeys(ctx) })
 		for i := 0; i < 4; i++ {
 			a.startBackground(func() { a.runAutomaticMetadataWorker(ctx) })
 		}
@@ -296,11 +306,29 @@ func (a *API) routes() {
 	a.mux.Handle("POST /api/v1/auth/logout", a.auth(a.csrf(http.HandlerFunc(a.logout))))
 	a.mux.Handle("GET /api/v1/account/preferences", a.auth(http.HandlerFunc(a.getAccountPreferences)))
 	a.mux.Handle("PUT /api/v1/account/preferences", a.auth(a.csrf(http.HandlerFunc(a.putAccountPreferences))))
+	a.mux.Handle("GET /api/v1/account/playback-preferences", a.auth(http.HandlerFunc(a.getPlaybackPreferences)))
+	a.mux.Handle("PUT /api/v1/account/playback-preferences", a.auth(a.csrf(http.HandlerFunc(a.putPlaybackPreferences))))
+	a.mux.Handle("GET /api/v1/account/home-preferences", a.auth(http.HandlerFunc(a.getHomePreferences)))
+	a.mux.Handle("PUT /api/v1/account/home-preferences", a.auth(a.csrf(http.HandlerFunc(a.putHomePreferences))))
+	a.mux.Handle("GET /api/v1/content-feedback", a.auth(http.HandlerFunc(a.listContentFeedback)))
+	a.mux.Handle("PUT /api/v1/content-feedback/{contentKey}", a.auth(a.csrf(http.HandlerFunc(a.putContentFeedback))))
+	a.mux.Handle("GET /api/v1/notifications", a.auth(http.HandlerFunc(a.listNotifications)))
+	a.mux.Handle("POST /api/v1/notifications/read-all", a.auth(a.csrf(http.HandlerFunc(a.markAllNotificationsRead))))
+	a.mux.Handle("POST /api/v1/notifications/{id}/read", a.auth(a.csrf(http.HandlerFunc(a.markNotificationRead))))
+	a.mux.Handle("GET /api/v1/reminders", a.auth(http.HandlerFunc(a.listReminders)))
+	a.mux.Handle("PUT /api/v1/reminders/{kind}/{key}", a.auth(a.csrf(http.HandlerFunc(a.putReminder))))
+	a.mux.Handle("DELETE /api/v1/reminders/{kind}/{key}", a.auth(a.csrf(http.HandlerFunc(a.deleteReminder))))
 	a.mux.Handle("GET /api/v1/admin/users", a.auth(http.HandlerFunc(a.listAdminUsers)))
 	a.mux.Handle("PUT /api/v1/admin/users/{userId}/password", a.auth(a.csrf(http.HandlerFunc(a.resetAdminUserPassword))))
 	a.mux.Handle("GET /api/v1/favorites", a.auth(http.HandlerFunc(a.listFavorites)))
 	a.mux.Handle("POST /api/v1/favorites", a.auth(a.csrf(http.HandlerFunc(a.createFavorite))))
 	a.mux.Handle("DELETE /api/v1/favorites/{id}", a.auth(a.csrf(http.HandlerFunc(a.deleteFavorite))))
+	a.mux.Handle("GET /api/v1/lists", a.auth(http.HandlerFunc(a.listUserLists)))
+	a.mux.Handle("POST /api/v1/lists", a.auth(a.csrf(http.HandlerFunc(a.createUserList))))
+	a.mux.Handle("PUT /api/v1/lists/{id}", a.auth(a.csrf(http.HandlerFunc(a.updateUserList))))
+	a.mux.Handle("DELETE /api/v1/lists/{id}", a.auth(a.csrf(http.HandlerFunc(a.deleteUserList))))
+	a.mux.Handle("POST /api/v1/lists/{id}/items", a.auth(a.csrf(http.HandlerFunc(a.addUserListItem))))
+	a.mux.Handle("DELETE /api/v1/lists/{id}/items/{itemId}", a.auth(a.csrf(http.HandlerFunc(a.deleteUserListItem))))
 	a.mux.Handle("GET /api/v1/series-follows", a.auth(http.HandlerFunc(a.listSeriesFollows)))
 	a.mux.Handle("POST /api/v1/series-follows", a.auth(a.csrf(http.HandlerFunc(a.createSeriesFollow))))
 	a.mux.Handle("DELETE /api/v1/series-follows/{id}", a.auth(a.csrf(http.HandlerFunc(a.deleteSeriesFollow))))
@@ -338,6 +366,7 @@ func (a *API) routes() {
 		a.auth(http.HandlerFunc(a.getLiveGuidesBatch)).ServeHTTP(w, r)
 	}))
 	a.mux.Handle("GET /api/v1/sources/{id}/live/{itemId}/neighbors", a.auth(http.HandlerFunc(a.getLiveChannelNavigation)))
+	a.mux.Handle("GET /api/v1/sources/{id}/events", a.auth(http.HandlerFunc(a.getSportsEvents)))
 	a.mux.Handle("GET /api/v1/sources/{id}/items/{kind}/{itemId}/versions", a.auth(http.HandlerFunc(a.getItemVersions)))
 	a.mux.Handle("GET /api/v1/sources/{id}/series/{seriesId}/episodes", a.auth(http.HandlerFunc(a.getEpisodes)))
 	a.mux.Handle("GET /api/v1/sources/{id}/series/{seriesId}/episodes/{episodeId}/segments", a.auth(http.HandlerFunc(a.getEpisodeSegments)))

@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WalacTV · Eventos · Propuesta 3 · Taquilla</title>
+  <meta name="description" content="Mockup interactivo de la pantalla de Eventos: entradas en cuadrícula con selector de señal en hoja inferior.">
+  <link rel="icon" href="assets/favicon.svg">
+  <link rel="stylesheet" href="assets/base.css">
+  <link rel="stylesheet" href="assets/p3.css">
+</head>
+<body data-proposal="3">
+  <header class="proto-bar" aria-label="Navegación de mockups">
+    <a class="proto-brand" href="index.html"><img src="assets/logo.png" alt=""><span>Mockups · Eventos</span></a>
+    <span class="proto-tag">Propuesta 3 · Taquilla</span>
+    <nav class="proto-links" aria-label="Propuestas">
+      <a href="index.html">Inicio</a>
+      <a href="propuesta-1.html">1 · Cartelera</a>
+      <a href="propuesta-2.html">2 · Sintonizador</a>
+      <a href="propuesta-3.html" aria-current="page">3 · Taquilla</a>
+    </nav>
+  </header>
+
+  <main class="page">
+    <header class="p3-head">
+      <div>
+        <h1>Eventos</h1>
+        <p>Una entrada por evento. Elige qué señal quieres de tu proveedor y entra en directo.</p>
+      </div>
+      <div class="p3-date-switch" id="p3Days" role="tablist" aria-label="Días"></div>
+    </header>
+
+    <section class="p3-filterbar" aria-label="Filtros">
+      <div class="p3-sports" id="p3Sports" role="group" aria-label="Deportes"></div>
+      <div class="p3-tools">
+        <label class="p3-search">
+          <span class="sr-only">Buscar eventos</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.3"/><path d="m15.5 15.5 4.2 4.2"/></svg>
+          <input type="search" id="p3Search" maxlength="150" placeholder="Buscar equipo o canal…">
+        </label>
+        <button type="button" class="p3-only-toggle" id="p3Only" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 6.5"/></svg>Solo disponibles</button>
+        <button type="button" class="p3-refresh" id="p3Refresh" aria-label="Actualizar cartelera" title="Actualizar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4.7 9A7.5 7.5 0 0 1 18 6l2 2m-16 9v-5h5m10.3 3A7.5 7.5 0 0 1 6 18l-2-2"/></svg></button>
+      </div>
+    </section>
+
+    <div class="p3-summary" id="p3Summary" aria-live="polite"></div>
+    <section class="p3-grid" id="p3Grid" aria-label="Eventos"></section>
+    <footer class="p3-credit">
+      <span>Datos de ejemplo inspirados en Fútbol en la TV.</span>
+      <span id="p3Updated">Actualizado hoy · 18:42</span>
+    </footer>
+  </main>
+
+  <div class="p3-sheet-backdrop" id="p3Backdrop"></div>
+  <aside class="p3-sheet" id="p3Sheet" role="dialog" aria-modal="true" aria-labelledby="p3SheetTitle"></aside>
+
+  <script src="assets/data.js"></script>
+  <script src="assets/events.js"></script>
+  <script>
+    (() => {
+      const { DATA, eventAvailable, channelVariantKey, variantByKey, variantLabel, uniqueSports, filterEvents, toast, simulatePlay, icon, logoMarkup } = window.EventsUI;
+      const state = { day: 0, sport: '', query: '', onlyAvailable: false, selected: new Map(), sheetEvent: null, sheetChannel: null };
+      const daysEl = document.getElementById('p3Days');
+      const sportsEl = document.getElementById('p3Sports');
+      const gridEl = document.getElementById('p3Grid');
+      const summaryEl = document.getElementById('p3Summary');
+      const searchEl = document.getElementById('p3Search');
+      const onlyEl = document.getElementById('p3Only');
+      const sheetEl = document.getElementById('p3Sheet');
+      const backdropEl = document.getElementById('p3Backdrop');
+
+      const currentDay = () => DATA.days[state.day];
+      const selectedVariant = (event, channel) => variantByKey(channel, state.selected.get(channelVariantKey(event.id, channel.id)));
+      const toneFor = sport => {
+        const value = sport.toLowerCase();
+        if (value.includes('baloncesto') || value.includes('nba')) return 'basket';
+        if (value.includes('ciclismo')) return 'cycling';
+        if (value.includes('marcial') || value.includes('ufc')) return 'combat';
+        return 'football';
+      };
+      const markFor = sport => {
+        const value = sport.toLowerCase();
+        if (value.includes('baloncesto')) return 'BAL';
+        if (value.includes('ciclismo')) return 'CIC';
+        if (value.includes('marcial')) return 'UFC';
+        if (value.includes('americano')) return 'NFL';
+        return 'FUT';
+      };
+
+      function renderDays() {
+        daysEl.innerHTML = DATA.days.map((day, index) => `
+          <button type="button" class="p3-date${index === state.day ? ' is-active' : ''}" role="tab" aria-selected="${index === state.day}" data-day="${index}">
+            <b>${day.dateShort.split(' ')[0]}</b><small>${day.relative} · ${day.weekday}</small>
+          </button>`).join('');
+      }
+
+      function renderSports() {
+        const day = currentDay();
+        const sports = uniqueSports(day.events);
+        const all = [{ key: '', label: 'Todos', count: day.events.length }, ...sports.map(sport => ({ key: sport, label: sport, count: day.events.filter(event => event.sport === sport).length }))];
+        sportsEl.innerHTML = all.map(sport => `<button type="button" class="p3-sport${state.sport === sport.key ? ' is-active' : ''}" data-sport="${sport.key}" aria-pressed="${state.sport === sport.key}">${sport.label}<small>${sport.count}</small></button>`).join('');
+      }
+
+      function renderGrid() {
+        const day = currentDay();
+        const events = filterEvents(day.events, state);
+        const available = day.events.filter(eventAvailable).length;
+        summaryEl.innerHTML = `<span class="p3-date-title">${day.relative}, ${day.weekday} ${day.dateShort}</span><span>·</span><span><strong>${events.length} ${events.length === 1 ? 'evento' : 'eventos'}</strong></span><span>·</span><span>${available} con canal en tu proveedor</span>`;
+        if (!events.length) {
+          gridEl.innerHTML = '<div class="p3-empty"><strong>Sin coincidencias</strong>Cambia el deporte o prueba con otro equipo o canal.</div>';
+          return;
+        }
+        gridEl.innerHTML = events.map(event => `
+          <article class="p3-ticket${eventAvailable(event) ? '' : ' is-unavailable'}">
+            <div class="p3-stub">
+              <span class="p3-sport-stamp" data-tone="${toneFor(event.sport)}" aria-hidden="true">${markFor(event.sport)}</span>
+              <time class="p3-stub-time" datetime="${event.time}">${event.time}</time>
+              <small>${event.sport}</small>
+            </div>
+            <div class="p3-body">
+              <p class="p3-kicker"><b>${event.competition}</b><i></i><span>${event.stage}</span></p>
+              <h2>${event.teams}</h2>
+              <div class="p3-channels">
+                ${event.channels.map(channel => {
+                  if (!channel.available || !channel.variants.length) {
+                    return `<div class="p3-channel-row is-unavailable">${logoMarkup(channel.name, 'is-tiny')}<strong>${channel.name}</strong><small>No disponible en tu proveedor</small></div>`;
+                  }
+                  const current = selectedVariant(event, channel);
+                  const count = channel.variants.length;
+                  return `<div class="p3-channel-row">
+                    <button type="button" class="p3-channel-pick" data-pick data-event="${event.id}" data-channel="${channel.id}" aria-haspopup="dialog" aria-label="Elegir señal de ${channel.name}, ${count} ${count === 1 ? 'opción' : 'opciones'}; ahora ${variantLabel(channel.variants, current)}">
+                      ${logoMarkup(channel.name, 'is-small')}
+                      <span class="p3-channel-copy"><strong>${channel.name}</strong><small>${variantLabel(channel.variants, current)}</small></span>
+                      <span class="quality-tag">${current.quality}</span>
+                      <span class="p3-pick-chevron" aria-hidden="true">${icon(count > 1 ? 'chevron' : 'signal')}</span>
+                    </button>
+                    <button type="button" class="p3-channel-play" data-play data-event="${event.id}" data-channel="${channel.id}" aria-label="Reproducir ${channel.name} · ${current.quality}">${icon('play')}</button>
+                  </div>`;
+                }).join('')}
+              </div>
+            </div>
+          </article>`).join('');
+      }
+
+      function optionMarkup(event, channel, variant) {
+        const selected = selectedVariant(event, channel).id === variant.id;
+        return `<button type="button" class="p3-sheet-option${selected ? ' is-selected' : ''}" role="radio" aria-checked="${selected}" data-option="${variant.id}">
+          <span class="quality-tag">${variant.quality}</span>
+          <span class="p3-sheet-option-copy"><strong>${variantLabel(channel.variants, variant)}</strong><small>${variant.note || 'Señal del proveedor'}</small></span>
+          <span class="p3-sheet-radio" aria-hidden="true">${icon('check')}</span>
+        </button>`;
+      }
+
+      function renderSheet() {
+        if (!state.sheetEvent || !state.sheetChannel) return;
+        const event = currentDay().events.find(item => item.id === state.sheetEvent);
+        const channel = event?.channels.find(item => item.id === state.sheetChannel);
+        if (!event || !channel) { closeSheet(); return; }
+        const current = selectedVariant(event, channel);
+        sheetEl.innerHTML = `
+          <div class="p3-sheet-head">
+            <div>
+              <p class="p3-sheet-label">Elegir señal</p>
+              <h2 id="p3SheetTitle">${channel.name}</h2>
+              <p>${event.teams} · ${channel.variants.length} ${channel.variants.length === 1 ? 'opción disponible' : 'opciones disponibles'}</p>
+            </div>
+            <button type="button" class="p3-sheet-close" id="p3SheetClose" aria-label="Cerrar selector de señal">${icon('close')}</button>
+          </div>
+          <div class="p3-sheet-list" role="radiogroup" aria-label="Señales de ${channel.name}">
+            ${channel.variants.map(variant => optionMarkup(event, channel, variant)).join('')}
+          </div>`;
+      }
+
+      function openSheet(eventId, channelId) {
+        state.sheetEvent = eventId;
+        state.sheetChannel = channelId;
+        renderSheet();
+        sheetEl.classList.add('is-open');
+        backdropEl.classList.add('is-open');
+        requestAnimationFrame(() => sheetEl.querySelector('.p3-sheet-option.is-selected')?.focus() || sheetEl.querySelector('#p3SheetClose')?.focus());
+      }
+      function closeSheet() {
+        state.sheetEvent = null;
+        state.sheetChannel = null;
+        sheetEl.classList.remove('is-open');
+        backdropEl.classList.remove('is-open');
+      }
+
+      function renderAll() { renderDays(); renderSports(); renderGrid(); }
+
+      daysEl.addEventListener('click', event => {
+        const button = event.target.closest('[data-day]');
+        if (!button) return;
+        state.day = Number(button.dataset.day);
+        const day = currentDay();
+        if (state.sport && !day.events.some(item => item.sport === state.sport)) state.sport = '';
+        renderAll();
+      });
+      sportsEl.addEventListener('click', event => {
+        const button = event.target.closest('[data-sport]');
+        if (!button) return;
+        state.sport = button.dataset.sport;
+        renderSports();
+        renderGrid();
+      });
+      searchEl.addEventListener('input', () => { state.query = searchEl.value; renderGrid(); });
+      onlyEl.addEventListener('click', () => {
+        state.onlyAvailable = !state.onlyAvailable;
+        onlyEl.setAttribute('aria-pressed', String(state.onlyAvailable));
+        renderGrid();
+      });
+      document.getElementById('p3Refresh').addEventListener('click', () => {
+        const stamp = new Date();
+        document.getElementById('p3Updated').textContent = `Actualizado hoy · ${String(stamp.getHours()).padStart(2, '0')}:${String(stamp.getMinutes()).padStart(2, '0')}`;
+        toast('Cartelera actualizada.');
+      });
+      gridEl.addEventListener('click', event => {
+        const pick = event.target.closest('[data-pick]');
+        if (pick) { openSheet(pick.dataset.event, pick.dataset.channel); return; }
+        const play = event.target.closest('[data-play]');
+        if (!play) return;
+        const item = currentDay().events.find(candidate => candidate.id === play.dataset.event);
+        const channel = item?.channels.find(candidate => candidate.id === play.dataset.channel);
+        if (channel) simulatePlay(channel, selectedVariant(item, channel));
+      });
+      sheetEl.addEventListener('click', event => {
+        if (event.target.closest('#p3SheetClose')) { closeSheet(); return; }
+        const option = event.target.closest('[data-option]');
+        if (!option) return;
+        if (state.sheetEvent && state.sheetChannel) {
+          state.selected.set(channelVariantKey(state.sheetEvent, state.sheetChannel), option.dataset.option);
+          const eventId = state.sheetEvent, channelId = state.sheetChannel;
+          renderSheet();
+          renderGrid();
+          closeSheet();
+        }
+      });
+      backdropEl.addEventListener('click', closeSheet);
+      document.addEventListener('keydown', event => { if (event.key === 'Escape' && sheetEl.classList.contains('is-open')) closeSheet(); });
+      renderAll();
+    })();
+  </script>
+</body>
+</html>

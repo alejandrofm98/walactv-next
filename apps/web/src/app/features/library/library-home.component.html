@@ -2,6 +2,14 @@
             <header class="home-heading">
               <h1>{{ host.homeText('home') }}</h1>
               <div class="home-heading-actions">
+                <button type="button" class="quick-chip home-mood-chip" (click)="openMood()" aria-label="¿Qué te apetece? Abrir sugerencias por ánimo" title="¿Qué te apetece?">
+                  <svg class="quick-chip-icon" aria-hidden="true"><use href="/icons.svg#mood"/></svg>
+                  <span class="quick-chip-value">¿Qué te apetece?</span>
+                </button>
+                <button type="button" class="quick-chip home-customize-chip" (click)="openCustomize()" aria-label="Personalizar Inicio" title="Personalizar Inicio">
+                  <svg class="quick-chip-icon" aria-hidden="true"><use href="/icons.svg#sliders"/></svg>
+                  <span class="quick-chip-value">Personalizar Inicio</span>
+                </button>
                 <button type="button" class="quick-chip home-language-chip" (click)="host.openHomeLanguagePicker($event.currentTarget)" [attr.aria-label]="'Idioma de la portada: ' + host.homeLanguageFilterLabel()" title="Idioma de películas y series en la portada">
                   <svg class="quick-chip-icon" aria-hidden="true"><use href="/icons.svg#globe"/></svg>
                   <span class="quick-chip-value">{{ host.homeLanguageFilterLabel() }}</span>
@@ -94,8 +102,9 @@
             @if (host.homeLoadWarning()) {
               <div class="home-feedback home-feedback-warning" role="status"><span>{{ host.homeText('someRecommendationsFailed') }}</span><button type="button" (click)="host.retryHome()" [disabled]="host.homeLoading()">{{ host.homeLoading() ? host.homeText('updating') : host.homeText('retry') }}</button></div>
             }
+            @if (host.contentFeedbackError()) { <div class="home-feedback home-feedback-warning" role="alert"><span>{{ host.contentFeedbackError() }}</span></div> }
 
-            @for (row of host.homeRecommendations(); track row.id) {
+            @for (row of displayedRows(); track row.id) {
               <section class="recommendation-shelf home-shelf" [attr.aria-label]="host.homeRecommendationTitle(row)">
                 <div class="home-section-heading">
                   <h2>{{ host.homeRecommendationTitle(row) }}</h2>
@@ -103,17 +112,26 @@
                 </div>
                 <div class="recommendation-track home-recommendation-track" role="region" tabindex="0" [attr.aria-roledescription]="host.homeText('carousel')" [attr.aria-label]="host.homeRecommendationTitle(row) + ', ' + host.homeText('scrollForMore')">
                   @for (item of row.items; track item.kind + ':' + item.id) {
-                    <a class="recommendation-item home-recommendation-item" [routerLink]="host.itemUrl(item)" [state]="host.contentNavigationState(item.kind + ':' + item.id)" [attr.data-content-key]="item.kind + ':' + item.id" (click)="host.rememberCatalogContext($event, item.kind + ':' + item.id)" [attr.aria-label]="host.homeRecommendationAria(item)">
-                      <span class="recommendation-image home-recommendation-image">
-                        <svg aria-hidden="true"><use [attr.href]="item.kind === 'series' ? '/icons.svg#series' : '/icons.svg#movie'"/></svg>
-                        @if (item.imageUrl) { <img [src]="item.imageUrl" alt="" loading="lazy" decoding="async" (error)="host.showPosterFallback($event, item.fallbackImageUrl)"> }
-                      </span>
-                      <strong [title]="host.displayTitle(item.title, item.kind)">{{ host.displayTitle(item.title, item.kind) }}</strong>
-                      <small class="home-recommendation-meta">
-                        <span class="home-recommendation-category" [title]="host.homeItemCategory(item)">{{ host.homeItemCategory(item) }}</span>
-                        @if (host.homeItemRating(item); as rating) { <span class="home-recommendation-rating"><svg aria-hidden="true"><use href="/icons.svg#star"/></svg>{{ rating }}</span> }
-                      </small>
-                    </a>
+                    <div class="home-rec-wrap">
+                      <a class="recommendation-item home-recommendation-item" [routerLink]="host.itemUrl(item)" [state]="host.contentNavigationState(item.kind + ':' + item.id)" [attr.data-content-key]="item.kind + ':' + item.id" (click)="host.rememberCatalogContext($event, item.kind + ':' + item.id)" [attr.aria-label]="host.homeRecommendationAria(item)">
+                        <span class="recommendation-image home-recommendation-image">
+                          <svg aria-hidden="true"><use [attr.href]="item.kind === 'series' ? '/icons.svg#series' : '/icons.svg#movie'"/></svg>
+                          @if (item.imageUrl) { <img [src]="item.imageUrl" alt="" loading="lazy" decoding="async" (error)="host.showPosterFallback($event, item.fallbackImageUrl)"> }
+                          @if (item.contentKey && itemFeedback(item).seen) { <span class="home-rec-state"><svg aria-hidden="true"><use href="/icons.svg#check"/></svg> Vista</span> }
+                          @else if (item.contentKey && itemFeedback(item).liked) { <span class="home-rec-state"><svg aria-hidden="true"><use href="/icons.svg#thumb-up"/></svg> Me gusta</span> }
+                        </span>
+                        <strong [title]="host.displayTitle(item.title, item.kind)">{{ host.displayTitle(item.title, item.kind) }}</strong>
+                        <small class="home-recommendation-meta">
+                          <span class="home-recommendation-category" [title]="host.homeItemCategory(item)">{{ host.homeItemCategory(item) }}</span>
+                          @if (host.homeItemRating(item); as rating) { <span class="home-recommendation-rating"><svg aria-hidden="true"><use href="/icons.svg#star"/></svg>{{ rating }}</span> }
+                        </small>
+                      </a>
+                      @if (item.contentKey) {
+                        <button type="button" class="home-rec-more" aria-label="Opciones de valoración de {{ host.displayTitle(item.title, item.kind) }}" aria-haspopup="dialog" (click)="openFeedback($event, item)">
+                          <svg aria-hidden="true"><use href="/icons.svg#more"/></svg>
+                        </button>
+                      }
+                    </div>
                   }
                 </div>
               </section>
@@ -154,7 +172,12 @@
                 </button>
               </header>
               <div class="progress-menu-body">
-                @if (!host.progressCanResumeExact(entry)) {
+                @if (host.progressCanResumeExact(entry)) {
+                  <button class="progress-menu-item progress-menu-primary" type="button" (click)="triggerDetails($event, entry)" [disabled]="host.progressOpening() === host.progressKey(entry)">
+                    <svg aria-hidden="true"><use href="/icons.svg#info"/></svg><span>{{ host.progressOpening() === host.progressKey(entry) ? host.homeText('openingProgress') : host.homeText('viewDetails') }}</span>
+                  </button>
+                  <div class="progress-menu-divider" aria-hidden="true"></div>
+                } @else {
                   <button class="progress-menu-item progress-menu-primary" type="button" (click)="triggerResume($event, entry)">
                     <svg aria-hidden="true"><use href="/icons.svg#search"/></svg><span>{{ host.progressOpening() === host.progressKey(entry) ? host.homeText('openingProgress') : host.progressActionLabel(entry) }}</span>
                   </button>
@@ -209,3 +232,92 @@
               </div>
             </div>
           }
+
+@if (feedbackItem(); as item) {
+  <div class="modal-backdrop home-aux-backdrop" (click)="closeFeedback()">
+    <section class="home-aux-dialog home-feedback-dialog" role="dialog" aria-modal="true" aria-labelledby="home-feedback-title" (click)="$event.stopPropagation()">
+      <header class="home-aux-head">
+        <div><p class="home-aux-eyebrow">Opciones de valoración</p><h2 id="home-feedback-title">{{ host.displayTitle(item.title, item.kind) }}</h2></div>
+        <button type="button" class="home-aux-close" aria-label="Cerrar" (click)="closeFeedback()"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button>
+      </header>
+      <div class="home-feedback-actions">
+        <button type="button" class="home-feedback-action" [class.is-active]="itemFeedback(item).liked" (click)="setContentFeedbackAction(item, 'like')"><svg aria-hidden="true"><use href="/icons.svg#thumb-up"/></svg><span>{{ itemFeedback(item).liked ? 'Quitar Me gusta' : 'Me gusta' }}</span></button>
+        <button type="button" class="home-feedback-action" [class.is-active]="itemFeedback(item).seen" (click)="setContentFeedbackAction(item, 'seen')"><svg aria-hidden="true"><use href="/icons.svg#check"/></svg><span>{{ itemFeedback(item).seen ? 'Marcada como vista' : 'Ya la vi' }}</span></button>
+        <button type="button" class="home-feedback-action is-dismiss" (click)="setContentFeedbackAction(item, 'dismiss')"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg><span>No me interesa</span></button>
+      </div>
+      <p class="home-aux-note">Estas opciones solo cambian lo que te recomendamos; no modifican tu historial de Trakt.</p>
+    </section>
+  </div>
+}
+
+@if (editOpen()) {
+  <div class="modal-backdrop home-aux-backdrop" (click)="closeCustomize()">
+    <section class="home-aux-dialog home-edit-dialog" role="dialog" aria-modal="true" aria-labelledby="home-edit-title" (click)="$event.stopPropagation()">
+      <header class="home-aux-head">
+        <div><p class="home-aux-eyebrow">Tu portada</p><h2 id="home-edit-title">Personalizar Inicio</h2></div>
+        <button type="button" class="home-aux-close" aria-label="Cerrar" (click)="closeCustomize()"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button>
+      </header>
+      <p class="home-aux-note">Elige qué filas ves y en qué orden. Seguir viendo queda siempre arriba.</p>
+      <div class="home-edit-list">
+        @for (row of editDraft(); track row.id; let i = $index) {
+          <div class="home-edit-row" [class.is-hidden-row]="!row.visible" [class.is-locked]="row.locked">
+            <span class="home-edit-order">{{ (i + 1).toString().padStart(2, '0') }}</span>
+            <span class="home-edit-copy"><strong>{{ row.title }}</strong><small>{{ row.locked ? 'Siempre arriba' : 'Fila de Inicio' }}</small></span>
+            <span class="home-edit-controls">
+              @if (!row.locked) {
+                <button type="button" class="home-edit-icon" [attr.aria-label]="'Subir ' + row.title" [disabled]="i <= 1" (click)="moveEditRow(row.id, -1)"><svg aria-hidden="true"><use href="/icons.svg#chevron-up"/></svg></button>
+                <button type="button" class="home-edit-icon" [attr.aria-label]="'Bajar ' + row.title" [disabled]="i === editDraft().length - 1" (click)="moveEditRow(row.id, 1)"><svg aria-hidden="true"><use href="/icons.svg#chevron-down"/></svg></button>
+                <button type="button" class="home-edit-switch" role="switch" [attr.aria-label]="'Mostrar ' + row.title + ' en Inicio'" [attr.aria-checked]="row.visible" [class.is-on]="row.visible" (click)="toggleEditRow(row.id)"><span></span></button>
+              }
+            </span>
+          </div>
+        }
+      </div>
+      <footer class="home-aux-foot">
+        <button type="button" class="text-action" (click)="resetCustomize()">Restablecer</button>
+        <span class="home-aux-spacer"></span>
+        <button type="button" class="outline-button" (click)="closeCustomize()">Cancelar</button>
+        <button type="button" class="lime-button" (click)="saveCustomize()">Guardar cambios</button>
+      </footer>
+    </section>
+  </div>
+}
+
+@if (moodOpen()) {
+  <div class="modal-backdrop home-aux-backdrop" (click)="closeMood()">
+    <section class="home-aux-dialog home-mood-dialog" role="dialog" aria-modal="true" aria-labelledby="home-mood-title" (click)="$event.stopPropagation()">
+      <header class="home-aux-head">
+        <div><p class="home-aux-eyebrow">Taquilla de antojos</p><h2 id="home-mood-title">¿Qué te apetece?</h2></div>
+        <button type="button" class="home-aux-close" aria-label="Cerrar" (click)="closeMood()"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button>
+      </header>
+      <p class="home-aux-note">Elige cómo quieres que se sienta la sesión. Solo verás títulos que ya están en tu fuente.</p>
+      <div class="home-mood-grid" role="group" aria-label="Estado de ánimo">
+        @for (mood of moods; track mood.id) {
+          <button type="button" class="home-mood-option" [class.is-active]="moodChoice() === mood.id" [attr.aria-pressed]="moodChoice() === mood.id" (click)="chooseMood(mood.id)">
+            <strong>{{ mood.label }}</strong><small>{{ mood.note }}</small>
+          </button>
+        }
+      </div>
+      <div class="home-mood-results">
+        <h3>{{ moodLabel(moodChoice()) }} <span>{{ moodResults().length }} títulos en tu fuente</span></h3>
+        @if (moodResults().length) {
+          <div class="home-mood-results-grid">
+            @for (item of moodResults(); track item.kind + ':' + item.id) {
+              <a class="home-mood-result" [routerLink]="host.itemUrl(item)" [state]="host.contentNavigationState(item.kind + ':' + item.id)" (click)="closeMood()">
+                <span class="home-mood-result-art">
+                  @if (item.imageUrl) { <img [src]="item.imageUrl" alt="" loading="lazy" decoding="async" (error)="host.showPosterFallback($event, item.fallbackImageUrl)"> }
+                  <svg aria-hidden="true"><use [attr.href]="item.kind === 'series' ? '/icons.svg#series' : '/icons.svg#movie'"/></svg>
+                </span>
+                <strong>{{ host.displayTitle(item.title, item.kind) }}</strong>
+                <small>{{ host.homeItemCategory(item) }}</small>
+              </a>
+            }
+          </div>
+        } @else {
+          <p class="home-aux-note">No hay títulos disponibles para esta combinación. Prueba otra opción.</p>
+        }
+      </div>
+      <footer class="home-aux-foot"><span class="home-aux-spacer"></span><button type="button" class="lime-button" (click)="closeMood()">Cerrar</button></footer>
+    </section>
+  </div>
+}

@@ -1,0 +1,593 @@
+{
+  "DAZN 1": [
+    {
+      "nombre": "ES| DAZN 1 FHD"
+    },
+    {
+      "nombre": "ES| DAZN 1 FHD ᴿᴬᵂ"
+    },
+    {
+      "nombre": "ES| DAZN 1 HD"
+    },
+    {
+      "nombre": "ES| DAZN 1 ᴴᴰ"
+    }
+  ],
+  "DAZN 2": [
+    {
+      "nombre": "ES| DAZN 2 FHD"
+    },
+    {
+      "nombre": "ES| DAZN 2 FHD ᴿᴬᵂ"
+    },
+    {
+      "nombre": "ES| DAZN 2 HD"
+    },
+    {
+      "nombre": "ES| DAZN 2 ᴴᴰ"
+    }
+  ],
+  "DAZN 3": [
+    {
+      "nombre": "ES| DAZN 3 FHD"
+    },
+    {
+      "nombre": "ES| DAZN 3 FHD ᴿᴬᵂ"
+    },
+    {
+      "nombre": "ES| DAZN 3 SD"
+    }
+  ],
+  "DAZN 4": [
+    {
+      "nombre": "ES| DAZN 4 FHD"
+    },
+    {
+      "nombre": "ES| DAZN 4 HD ᴿᴬᵂ"
+    },
+    {
+      "nombre": "ES| DAZN 4 SD"
+    }
+  ],
+  "DAZN 5": [
+    {
+      "nombre": "ES| DAZN 5"
+    }
+  ],
+  "DAZN 6": [
+    {
+      "nombre": "ES| DAZN 6"
+    }
+  ],
+  "DAZN 7": [
+    {
+      "nombre": "ES| DAZN 7"
+    }
+  ],
+  "DAZN 8": [
+    {
+      "nombre": "ES| DAZN 8"
+    }
+  ],
+  "DAZN Mundial": [
+    {
+      "nombre": "WC| DAZN MUNDIAL ᴴᴰ"
+    },
+    {
+      "nombre": "WC| DAZN MUNDIAL ᴿᴬᵂ"
+    },
+    {
+      "nombre": "WC| DAZN MUNDIAL ᴿᴬᵂ (ORANGE)"
+    },
+    {
+      "nombre": "WC| DAZN MUNDIAL ᴿᴬᵂ [OPCION 2]"
+    },
+    {
+      "nombre": "WC| DAZN MUNDIAL ʰᵉᵛᶜ"
+    },
+    {
+      "nombre": "WC| DAZN MUNDIAL SD"
+    }
+  ],
+  "DAZN Mundial 2": [
+    {
+      "nombre": "WC| DAZN MUNDIAL 2 ᴴᴰ"
+    },
+    {
+      "nombre": "WC| DAZN MUNDIAL 2 ᴿᴬᵂ"
+    },
+    {
+      "nombre": "WC| DAZN MUNDIAL 2 ᴿᴬᵂ (ORANGE)"
+    },
+    {
+      "nombre": "WC| DAZN MUNDIAL 2 SD"
+    }
+  ],
+  "DAZN Mundial 3": [
+    {
+      "nombre": "WC| DAZN MUNDIAL 3 ᴴᴰ"
+    },
+    {
+      "nombre": "WC| DAZN MUNDIAL 3 ᴿᴬᵂ"
+    },
+    {
+      "nombre": "WC| DAZN MUNDIAL 3 ᴿᴬᵂ (ORANGE)"
+    },
+    {
+      "nombre": "WC| DAZN MUNDIAL 3 SD"
+    }
+  ],
+  "DAZN Mundial 4": [
+    {
+      "nombre": "WC| DAZN MUNDIAL 4 ᴴᴰ"
+    },
+    {
+      "nombre": "WC| DAZN MUNDIAL 4 ᴿᴬᵂ"
+    },
+    {
+      "nombre": "WC| DAZN MUNDIAL 4 ᴿᴬᵂ (ORANGE)"
+    },
+    {
+      "nombre": "WC| DAZN MUNDIAL 4 SD"
+    }
+  ],
+  "DAZN 1 BAR": [
+    {
+      "nombre": "ES| DAZN BAR 1 FHD"
+    },
+    {
+      "nombre": "ES| DAZN BAR 1 HD"
+    },
+    {
+      "nombre": "ES| DAZN BAR 1 SD"
+    }
+  ],
+  "DAZN 2 BAR": [
+    {
+      "nombre": "ES| DAZN BAR 2 FHD"
+    },
+    {
+      "nombre": "ES| DAZN BAR 2 HD"
+    },
+    {
+      "nombre": "ES| DAZN BAR 2 SD"
+    }
+  ],
+  "DAZN LALIGA": [
+    {
+      "nombre": "ES| DAZN LALIGA 4K"
+    },
+    {
+      "nombre": "ES| DAZN LALIGA HD"
+    },
+    {
+      "nombre": "ES| DAZN LALIGA ᴿᴬᵂ"
+    },
+    {
+      "nombre": "ES| DAZN LALIGA HEVC"
+    },
+    {
+      "nombre": "ES| DAZN LALIGA SD"
+    }
+  ],
+  "DAZN LALIGA 2": [
+    {
+      "nombre": "ES| DAZN LALIGA 2 FHD"
+    },
+    {
+      "nombre": "ES| DAZN LALIGA 2 HD"
+    },
+    {
+      "nombre": "ES| DAZN LALIGA 2 SD"
+    }
+  ],
+  "DAZN LALIGA 3": [
+    {
+      "nombre": "ES| DAZN LALIGA 3 SD"
+    }
+  ],
+  "DAZN LALIGA 4": [
+    {
+      "nombre": "ES| DAZN LALIGA 4K"
+    },
+    {
+      "nombre": "ES| DAZN LALIGA 4 SD"
+    }
+  ],
+  "DAZN LALIGA 5": [
+    {
+      "nombre": "ES| DAZN LALIGA 5 SD"
+    }
+  ],
+  "DAZN MOTOGP": [
+    {
+      "nombre": "ES| DAZN MOTOGP ᵁᴴᴰ"
+    },
+    {
+      "nombre": "ES| DAZN MOTOGP ᴴᴰ"
+    },
+    {
+      "nombre": "ES| DAZN MOTOGP SD"
+    }
+  ],
+  "DAZN F1": [
+    {
+      "nombre": "ES| DAZN F1 FHD"
+    },
+    {
+      "nombre": "ES| DAZN F1 HD"
+    },
+    {
+      "nombre": "ES| DAZN F1® ᴴᴰ"
+    },
+    {
+      "nombre": "ES| DAZN F1 HEVC"
+    },
+    {
+      "nombre": "ES| DAZN F1® ᴿᴬᵂ"
+    },
+    {
+      "nombre": "ES| DAZN F1® SD"
+    },
+    {
+      "nombre": "ES| DAZN F1 SD"
+    }
+  ],
+  "LA 1 TVE": [
+    {
+      "nombre": "ES| LA 1 4K/UHD"
+    },
+    {
+      "nombre": "ES| LA 1 FHD ᴿᴬᵂ"
+    },
+    {
+      "nombre": "ES| LA 1 FHD"
+    },
+    {
+      "nombre": "ES| LA 1 HD"
+    },
+    {
+      "nombre": "ES| LA 1 HEVC"
+    },
+    {
+      "nombre": "ES| LA 1 SD"
+    }
+  ],
+  "LALIGA TV 2": [
+    {
+      "nombre": "ES| M+ LALIGA TV 2 FHD ᴿᴬᵂ"
+    }
+  ],
+  "LALIGA TV 3": [
+    {
+      "nombre": "ES| M+ LALIGA TV 3 FHD ᴿᴬᵂ"
+    }
+  ],
+  "LALIGA TV 4": [
+    {
+      "nombre": "ES| M+ LALIGA TV 4 FHD ᴿᴬᵂ"
+    }
+  ],
+  "LALIGA TV BAR": [
+    {
+      "nombre": "ES| LALIGA TV BAR FHD"
+    },
+    {
+      "nombre": "ES| LALIGA TV BAR HEVC"
+    }
+  ],
+  "LALIGA TV HYPERMOTION": [
+    {
+      "nombre": "ES| LALIGA TV HYPERMOTION FHD"
+    },
+    {
+      "nombre": "ES| LALIGA TV HYPERMOTION HD"
+    },
+    {
+      "nombre": "ES| LALIGATV HYPERMOTION"
+    }
+  ],
+  "LALIGA TV M2": [
+    {
+      "nombre": "ES| LALIGA TV HYPERMOTION 2 FHD"
+    },
+    {
+      "nombre": "ES| LALIGA TV HYPERMOTION 2 SD"
+    }
+  ],
+  "LALIGA TV M3": [
+    {
+      "nombre": "ES| LALIGA TV HYPERMOTION 3 FHD"
+    },
+    {
+      "nombre": "ES| LALIGA TV HYPERMOTION 3 HD"
+    }
+  ],
+  "LALIGA TV M4": [
+    {
+      "nombre": "ES| LALIGA TV HYPERMOTION 4 FHD"
+    }
+  ],
+  "LALIGA TV M5": [
+    {
+      "nombre": "ES| LALIGA TV HYPERMOTION 5 FHD"
+    }
+  ],
+  "LALIGA TV M6": [
+    {
+      "nombre": "ES| LALIGA TV HYPERMOTION 6 FHD"
+    }
+  ],
+  "LALIGA TV M7": [
+    {
+      "nombre": "ES| LALIGA TV HYPERMOTION 7 FHD"
+    }
+  ],
+  "M+ VAMOS": [
+    {
+      "nombre": "ES| #VAMOS FHD"
+    },
+    {
+      "nombre": "ES| #VAMOS HD"
+    },
+    {
+      "nombre": "ES| #VAMOS HEVC"
+    },
+    {
+      "nombre": "ES| #VAMOS SD"
+    }
+  ],
+  "M+ LALIGA": [
+    {
+      "nombre": "ES| M+ LALIGA TV 4K UHD ᴿᴬᵂ"
+    },
+    {
+      "nombre": "ES| M+ LALIGA TV FHD ᴿᴬᵂ"
+    },
+    {
+      "nombre": "ES| M.LALIGA 1 FHD"
+    },
+    {
+      "nombre": "ES| M.LALIGA 1 HD"
+    },
+    {
+      "nombre": "ES| M.LALIGA HEVC"
+    },
+    {
+      "nombre": "ES| M.LALIGA HD"
+    }
+  ],
+  "M+ LALIGA 2": [
+    {
+      "nombre": "ES| M.LALIGA 2 FHD"
+    },
+    {
+      "nombre": "ES| M.LALIGA 2 HD"
+    }
+  ],
+  "M+ LIGA DE CAMPEONES": [
+    {
+      "nombre": "ES| M. LIGA DE CAMPEONES 1 ᵁᴴᴰ"
+    },
+    {
+      "nombre": "ES| M. LIGA DE CAMPEONES 1 ᴴᴰ"
+    },
+    {
+      "nombre": "ES| M. LIGA DE CAMPEONES 1 ᴿᴬᵂ"
+    },
+    {
+      "nombre": "ES| M. LIGA DE CAMPEONES 1 SD"
+    }
+  ],
+  "M+ LIGA DE CAMPEONES 2": [
+    {
+      "nombre": "ES| M. LIGA DE CAMPEONES 2 ᴴᴰ"
+    },
+    {
+      "nombre": "ES| M. LIGA DE CAMPEONES 2 ᴿᴬᵂ"
+    },
+    {
+      "nombre": "ES| M. LIGA DE CAMPEONES 2 SD"
+    }
+  ],
+  "M+ LIGA DE CAMPEONES 3": [
+    {
+      "nombre": "ES| M. LIGA DE CAMPEONES 3 ᴴᴰ"
+    },
+    {
+      "nombre": "ES| M. LIGA DE CAMPEONES 3 ᴿᴬᵂ"
+    },
+    {
+      "nombre": "ES| M. LIGA DE CAMPEONES 3 SD"
+    }
+  ],
+  "M+ LIGA DE CAMPEONES 4": [
+    {
+      "nombre": "ES| M. LIGA DE CAMPEONES 4 ᴴᴰ"
+    },
+    {
+      "nombre": "ES| M. LIGA DE CAMPEONES 4 ᴿᴬᵂ"
+    },
+    {
+      "nombre": "ES| M. LIGA DE CAMPEONES 4 SD"
+    }
+  ],
+  "M+ LIGA DE CAMPEONES 5": [
+    {
+      "nombre": "ES| M. LIGA DE CAMPEONES 5 ᴴᴰ"
+    },
+    {
+      "nombre": "ES| M. LIGA DE CAMPEONES 5 ᴿᴬᵂ"
+    },
+    {
+      "nombre": "ES| M. LIGA DE CAMPEONES 5 SD"
+    }
+  ],
+  "M+ LIGA DE CAMPEONES 6": [
+    {
+      "nombre": "ES| M+ LALIGA DE CAMPEONES 6 HD ᴿᴬᵂ"
+    },
+    {
+      "nombre": "ES| M. LIGA DE CAMPEONES 6 ᴴᴰ"
+    },
+    {
+      "nombre": "ES| M. LIGA DE CAMPEONES 6 ᴿᴬᵂ"
+    },
+    {
+      "nombre": "ES| M. LIGA DE CAMPEONES 6 SD"
+    }
+  ],
+  "M+ DEPORTES": [
+    {
+      "nombre": "ES| M.DEPORTES FHD"
+    },
+    {
+      "nombre": "ES| M.DEPORTES 1 FHD"
+    },
+    {
+      "nombre": "ES| M.DEPORTES 1 HD"
+    },
+    {
+      "nombre": "ES| M.DEPORTES HEVC"
+    },
+    {
+      "nombre": "ES| M.DEPORTES 1 HEVC"
+    }
+  ],
+  "M+ DEPORTES 2": [
+    {
+      "nombre": "ES| M.DEPORTES 2 FHD"
+    },
+    {
+      "nombre": "ES| M.DEPORTES 2 HD"
+    },
+    {
+      "nombre": "ES| M.DEPORTES 2 SD"
+    }
+  ],
+  "M+ DEPORTES 3": [
+    {
+      "nombre": "ES| M.DEPORTES 3 FHD [LIVEEVENT]"
+    },
+    {
+      "nombre": "ES| M.DEPORTES 3 HD [LIVEEVENT]"
+    }
+  ],
+  "M+ DEPORTES 4": [
+    {
+      "nombre": "ES| M.DEPORTES 4 FHD [LIVEEVENT]"
+    },
+    {
+      "nombre": "ES| M.DEPORTES 4 HD [LIVEEVENT]"
+    },
+    {
+      "nombre": "ES| M+ DEPORTES 4 HD ᴿᴬᵂ"
+    }
+  ],
+  "M+ DEPORTES 5": [
+    {
+      "nombre": "ES| M.DEPORTES 5 FHD [LIVEEVENT]"
+    },
+    {
+      "nombre": "ES| M.DEPORTES 5 HD [LIVEEVENT]"
+    },
+    {
+      "nombre": "ES| M+ DEPORTES 5 HD ᴿᴬᵂ"
+    }
+  ],
+  "M+ DEPORTES 6": [
+    {
+      "nombre": "ES| M.DEPORTES 6 HD [LIVEEVENT]"
+    },
+    {
+      "nombre": "ES| M+ DEPORTES 5 HD ᴿᴬᵂ"
+    },
+    {
+      "nombre": "ES| M.DEPORTES 5 FHD [LIVEEVENT]"
+    }
+  ],
+  "M+ GOLF": [
+    {
+      "nombre": "ES| M.GOLF FHD"
+    },
+    {
+      "nombre": "ES| M.GOLF HD"
+    },
+    {
+      "nombre": "ES| M.GOLF HEVC"
+    },
+    {
+      "nombre": "ES| M.GOLF SD"
+    }
+  ],
+  "M+ PLUS": [
+    {
+      "nombre": "ES| M.PLUS+ FHD"
+    },
+    {
+      "nombre": "ES| MOVISTAR PLUS+ ᴿᴬᵂ"
+    },
+    {
+      "nombre": "ES| M.PLUS+ 2 HD"
+    },
+    {
+      "nombre": "ES| M.PLUS+ 2 SD"
+    }
+  ],
+  "TNT SPORTS": [
+    {
+      "nombre": "UK| TNT SPORTS 1 FHD"
+    },
+    {
+      "nombre": "UK| TNT SPORTS 1 HD"
+    },
+    {
+      "nombre": "UK| TNT SPORTS 1 HD ◉"
+    },
+    {
+      "nombre": "UK| TNT SPORTS 1 SD"
+    }
+  ],
+  "PARAMOUNT PRELIMS EN": [
+    {
+      "grupo_contains": "PARAMOUNT+ PPV VIP",
+      "nombre_contains": "Paramount",
+      "nombre_regex": "UFC.*PRELIMS.*(?:ENGLISH|ENG)"
+    }
+  ],
+  "PARAMOUNT PRELIMS ES": [
+    {
+      "grupo_contains": "PARAMOUNT+ PPV VIP",
+      "nombre_contains": "Paramount",
+      "nombre_regex": "UFC.*PRELIMS.*(?:EN ESPAÑOL|EN ESPANOL|ESPAÑOL|ESPANOL|SPANISH)"
+    }
+  ],
+  "PARAMOUNT MAIN EN": [
+    {
+      "grupo_contains": "PARAMOUNT+ PPV VIP",
+      "nombre_contains": "Paramount",
+      "nombre_regex": "UFC.*MAIN.*(?:ENGLISH|ENG)"
+    }
+  ],
+  "PARAMOUNT MAIN ES": [
+    {
+      "grupo_contains": "PARAMOUNT+ PPV VIP",
+      "nombre_contains": "Paramount",
+      "nombre_regex": "UFC.*MAIN.*(?:EN ESPAÑOL|EN ESPANOL|ESPAÑOL|ESPANOL|SPANISH)"
+    }
+  ],
+  "PARAMOUNT FIGHT NIGHT EN": [
+    {
+      "grupo_contains": "PARAMOUNT+ PPV VIP",
+      "nombre_contains": "Paramount",
+      "nombre_regex": "UFC.*FIGHT NIGHT.*(?:ENGLISH|ENG)"
+    }
+  ],
+  "PARAMOUNT FIGHT NIGHT ES": [
+    {
+      "grupo_contains": "PARAMOUNT+ PPV VIP",
+      "nombre_contains": "Paramount",
+      "nombre_regex": "UFC.*FIGHT NIGHT.*(?:EN ESPAÑOL|EN ESPANOL|ESPAÑOL|ESPANOL|SPANISH)"
+    }
+  ]
+}

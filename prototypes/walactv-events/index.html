@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WalacTV · Mockups Eventos · 3 propuestas</title>
+  <meta name="description" content="Tres propuestas HTML para la pantalla de Eventos de WalacTV: cartelera editorial, sintonizador y taquilla, con selección de calidad y señal por canal.">
+  <link rel="icon" href="assets/favicon.svg">
+  <link rel="stylesheet" href="assets/base.css">
+  <style>
+    .hub-page { width: min(100%, 1280px); margin: 0 auto; padding: 52px 34px 78px; }
+    .hub-intro { display: grid; grid-template-columns: minmax(0,1.1fr) minmax(280px,.9fr); gap: 40px; align-items: end; margin-bottom: 42px; }
+    .hub-kicker { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 16px; color: var(--accent-strong); font-family: var(--font-mono); font-size: .6875rem; letter-spacing: .05em; text-transform: uppercase; }
+    .hub-kicker i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+    .hub-intro h1 { max-width: 12ch; font-size: clamp(3rem, 6vw, 5.2rem); line-height: .88; }
+    .hub-intro h1 em { color: var(--accent); font-style: italic; }
+    .hub-lede { max-width: 48ch; color: var(--text-soft); font-size: .9375rem; line-height: 1.68; }
+    .hub-lede strong { color: var(--text); font-weight: 650; }
+    .hub-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+    .hub-meta span { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 0 11px; border: 1px solid var(--line); border-radius: var(--radius-pill); background: rgba(24,24,30,.6); color: var(--text-muted); font-size: .6875rem; }
+    .hub-meta span::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+    .hub-grid { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 20px; }
+    .hub-card { position: relative; display: flex; flex-direction: column; overflow: hidden; border: 1px solid rgba(255,255,255,.085); border-radius: 24px; background: linear-gradient(160deg, rgba(28,28,35,.9), rgba(18,18,24,.96)); box-shadow: var(--shadow-card); text-decoration: none; transition: border-color .18s var(--ease-out), transform .18s var(--ease-out); }
+    .hub-card:hover { border-color: rgba(255,111,125,.48); transform: translateY(-3px); }
+    .hub-preview { height: 190px; padding: 18px 18px 0; border-bottom: 1px solid rgba(255,255,255,.07); background: radial-gradient(280px 140px at 82% 0%, rgba(255,111,125,.13), transparent 66%), rgba(14,14,19,.68); overflow: hidden; }
+    .preview-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; color: var(--text-muted); font-family: var(--font-mono); font-size: .5625rem; }
+    .preview-dots { display: inline-flex; gap: 4px; }
+    .preview-dots i { width: 5px; height: 5px; border-radius: 50%; background: rgba(255,255,255,.22); }
+    .preview-dots i:first-child { background: var(--accent); }
+    .pv1 { display: grid; grid-template-columns: 50px 1fr 112px; gap: 12px; align-items: start; padding-top: 4px; }
+    .pv1-time b { display: block; color: var(--text); font-family: var(--font-display); font-size: 1.3rem; line-height: .9; }
+    .pv1-time span { display: block; width: 34px; height: 3px; margin-top: 8px; border-radius: 2px; background: rgba(255,255,255,.14); }
+    .pv1-match strong { display: block; width: 86%; height: 8px; border-radius: 2px; background: rgba(246,241,233,.78); }
+    .pv1-match i { display: block; width: 54%; height: 5px; margin-top: 7px; border-radius: 2px; background: rgba(255,255,255,.14); }
+    .pv1-rail { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 12px; }
+    .pv1-rail b { width: 33px; height: 15px; border-radius: 4px; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.1); }
+    .pv1-rail b.on { background: var(--accent); border-color: transparent; }
+    .pv1-ch { padding: 7px 8px; border: 1px solid rgba(255,255,255,.09); border-radius: 8px; background: rgba(255,255,255,.025); }
+    .pv1-ch + .pv1-ch { margin-top: 7px; }
+    .pv1-ch header { display: flex; align-items: center; justify-content: space-between; gap: 5px; margin-bottom: 6px; }
+    .pv1-ch header i { width: 40px; height: 5px; border-radius: 2px; background: rgba(255,255,255,.34); }
+    .pv1-ch header em { width: 20px; height: 10px; border-radius: 999px; background: var(--accent); }
+    .pv2 { display: grid; grid-template-columns: 1fr 112px; gap: 10px; padding-top: 4px; }
+    .pv2-list { display: grid; gap: 6px; }
+    .pv2-row { display: grid; grid-template-columns: 26px 1fr; gap: 7px; padding: 7px 8px; border: 1px solid rgba(255,255,255,.075); border-radius: 8px; background: rgba(255,255,255,.026); }
+    .pv2-row.sel { border-color: rgba(255,111,125,.44); background: rgba(255,111,125,.08); }
+    .pv2-row time { color: var(--accent-strong); font-family: var(--font-mono); font-size: .5625rem; }
+    .pv2-row b { display: block; width: 78%; height: 6px; border-radius: 2px; background: rgba(246,241,233,.68); }
+    .pv2-row i { display: block; width: 52%; height: 4px; margin-top: 6px; border-radius: 2px; background: rgba(255,255,255,.14); }
+    .pv2-tuner { padding: 9px; border: 1px solid rgba(255,255,255,.13); border-radius: 10px; background: rgba(8,8,11,.6); }
+    .pv2-tuner b { display: block; width: 74%; height: 7px; border-radius: 2px; background: rgba(246,241,233,.72); }
+    .pv2-scale { position: relative; height: 1px; margin: 15px 4px 12px; background: linear-gradient(90deg, rgba(255,111,125,.25), var(--accent), var(--live)); }
+    .pv2-scale::after { content: ''; position: absolute; left: 64%; top: -3px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px rgba(255,111,125,.18); }
+    .pv2-opt { display: grid; gap: 4px; }
+    .pv2-opt i { height: 13px; border-radius: 4px; background: rgba(255,255,255,.055); border: 1px solid rgba(255,255,255,.08); }
+    .pv2-opt i.on { background: rgba(255,111,125,.2); border-color: rgba(255,111,125,.5); }
+    .pv2-cta { height: 22px; margin-top: 8px; border-radius: 999px; background: var(--accent); }
+    .pv3 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding-top: 4px; }
+    .pv3-ticket { display: grid; grid-template-columns: 22px 1fr; overflow: hidden; border: 1px solid rgba(255,255,255,.09); border-radius: 9px; background: rgba(255,255,255,.025); }
+    .pv3-stub { display: grid; place-items: center; border-right: 1px dashed rgba(255,255,255,.15); background: rgba(11,11,15,.5); }
+    .pv3-stub b { width: 12px; height: 12px; border: 1px solid rgba(255,111,125,.55); border-radius: 50%; }
+    .pv3-body { padding: 7px; }
+    .pv3-body strong { display: block; width: 86%; height: 6px; border-radius: 2px; background: rgba(246,241,233,.72); }
+    .pv3-body i { display: block; width: 58%; height: 4px; margin-top: 5px; border-radius: 2px; background: rgba(255,255,255,.14); }
+    .pv3-ch { display: flex; align-items: center; gap: 4px; margin-top: 8px; }
+    .pv3-ch b { flex: 1; height: 12px; border-radius: 3px; border: 1px solid rgba(255,255,255,.1); background: rgba(255,255,255,.04); }
+    .pv3-ch em { width: 13px; height: 13px; border-radius: 3px; background: var(--accent); }
+    .pv3-sheet { grid-column: 1 / -1; margin-top: 4px; padding: 7px 8px; border: 1px solid rgba(255,255,255,.14); border-radius: 9px; background: rgba(8,8,11,.64); }
+    .pv3-sheet header { display: flex; justify-content: space-between; margin-bottom: 5px; }
+    .pv3-sheet header b { width: 42%; height: 5px; border-radius: 2px; background: rgba(246,241,233,.7); }
+    .pv3-sheet header i { width: 14%; height: 5px; border-radius: 2px; background: var(--accent); }
+    .pv3-sheet div { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+    .pv3-sheet span { height: 10px; border-radius: 3px; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.09); }
+    .pv3-sheet span.on { background: rgba(255,111,125,.22); border-color: rgba(255,111,125,.5); }
+    .hub-card-body { display: flex; flex-direction: column; flex: 1; padding: 20px 20px 22px; }
+    .hub-num { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 9px; color: var(--text-muted); font-family: var(--font-mono); font-size: .625rem; letter-spacing: .04em; text-transform: uppercase; }
+    .hub-num i { width: 22px; height: 1px; background: var(--accent); }
+    .hub-card h2 { font-size: 1.75rem; line-height: 1; margin-bottom: 10px; }
+    .hub-card p { color: var(--text-soft); font-size: .8125rem; line-height: 1.6; margin-bottom: 16px; }
+    .hub-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 22px; }
+    .hub-tags span { padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--text-muted); font-size: .625rem; font-weight: 550; }
+    .hub-open { display: inline-flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 44px; margin-top: auto; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: var(--radius-pill); color: var(--text-soft); font-size: .8125rem; font-weight: 600; }
+    .hub-card:hover .hub-open { border-color: var(--accent); background: rgba(255,111,125,.12); color: var(--text); }
+    .hub-recommended { position: absolute; top: 14px; right: 14px; z-index: 2; padding: 4px 8px; border-radius: 6px; background: var(--accent); color: var(--accent-ink); font-size: .5625rem; font-weight: 750; letter-spacing: .03em; text-transform: uppercase; }
+    .hub-foot { display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap; margin-top: 34px; padding-top: 20px; border-top: 1px solid rgba(255,255,255,.075); color: var(--text-muted); font-size: .75rem; }
+    .swatches { display: inline-flex; align-items: center; gap: 5px; }
+    .swatches i { width: 12px; height: 12px; border-radius: 50%; border: 1px solid rgba(255,255,255,.2); }
+    @media (max-width: 1040px) {
+      .hub-intro { grid-template-columns: 1fr; gap: 20px; }
+      .hub-grid { grid-template-columns: 1fr; max-width: 620px; }
+      .hub-preview { height: 205px; }
+    }
+    @media (max-width: 560px) {
+      .hub-page { padding: 34px 16px 56px; }
+      .hub-intro h1 { font-size: 2.9rem; }
+      .hub-grid { max-width: none; }
+    }
+  </style>
+</head>
+<body>
+  <header class="proto-bar" aria-label="Navegación de mockups">
+    <a class="proto-brand" href="index.html"><img src="assets/logo.png" alt=""><span>Mockups · Eventos</span></a>
+    <span class="proto-tag">3 propuestas · HTML interactivo</span>
+    <nav class="proto-links" aria-label="Propuestas">
+      <a href="index.html" aria-current="page">Inicio</a>
+      <a href="propuesta-1.html">1 · Cartelera</a>
+      <a href="propuesta-2.html">2 · Sintonizador</a>
+      <a href="propuesta-3.html">3 · Taquilla</a>
+    </nav>
+  </header>
+
+  <main class="hub-page">
+    <section class="hub-intro">
+      <div>
+        <span class="hub-kicker"><i></i>Tres formas de sintonizar la cartelera</span>
+        <h1>Elige el evento. Elige la <em>señal</em>.</h1>
+      </div>
+      <div>
+        <p class="hub-lede">La pantalla de Eventos ya no esconde las calidades del mismo canal: <strong>si tu proveedor ofrece 4K, FHD, HD o una señal repetida, puedes verlo y elegirlo antes de reproducir</strong>. Tres composiciones distintas con la misma identidad Coral editorial de WalacTV.</p>
+        <div class="hub-meta">
+          <span>Instrument Serif / Instrument Sans / DM Mono</span>
+          <span>Calidades y señales duplicadas</span>
+          <span>Datos de ejemplo · sin proveedor real</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="hub-grid" aria-label="Propuestas de diseño">
+      <a class="hub-card" href="propuesta-1.html">
+        <span class="hub-recommended">Recomendada</span>
+        <div class="hub-preview" aria-hidden="true">
+          <div class="preview-top"><span>Hoy · 26 dic</span><span class="preview-dots"><i></i><i></i><i></i></span></div>
+          <div class="pv1">
+            <div class="pv1-time"><b>18:30</b><span></span><span></span></div>
+            <div class="pv1-match"><strong></strong><i></i><div class="pv1-rail"><b class="on"></b><b></b><b></b><b></b></div></div>
+            <div class="pv1-ch"><header><i></i><em></em></header><div class="pv1-rail"><b class="on"></b><b></b><b></b></div></div>
+            <div class="pv1-ch" style="grid-column:3;margin-top:0"><header><i></i><em></em></header><div class="pv1-rail"><b class="on"></b><b></b></div></div>
+          </div>
+        </div>
+        <div class="hub-card-body">
+          <span class="hub-num"><i></i>Propuesta 1</span>
+          <h2>Cartelera editorial</h2>
+          <p>Filas con ritmo de programa deportivo: hora en serif, equipos protagonistas y las <strong>señales siempre visibles</strong> como botones de calidad agrupados por canal. Cambiar de señal es un clic; «Ver» reproduce la elegida.</p>
+          <div class="hub-tags"><span>Calidades siempre visibles</span><span>Índice de deportes</span><span>Señales duplicadas numeradas</span></div>
+          <span class="hub-open">Abrir propuesta 1 <span aria-hidden="true">→</span></span>
+        </div>
+      </a>
+
+      <a class="hub-card" href="propuesta-2.html">
+        <div class="hub-preview" aria-hidden="true">
+          <div class="preview-top"><span>Evento + sintonizador</span><span class="preview-dots"><i></i><i></i><i></i></span></div>
+          <div class="pv2">
+            <div class="pv2-list">
+              <div class="pv2-row sel"><time>13:30</time><span><b></b><i></i></span></div>
+              <div class="pv2-row"><time>16:00</time><span><b></b><i></i></span></div>
+              <div class="pv2-row"><time>18:30</time><span><b></b><i></i></span></div>
+            </div>
+            <div class="pv2-tuner">
+              <b></b><div class="pv2-scale"></div>
+              <div class="pv2-opt"><i class="on"></i><i></i><i></i><i></i></div>
+              <div class="pv2-cta"></div>
+            </div>
+          </div>
+        </div>
+        <div class="hub-card-body">
+          <span class="hub-num"><i></i>Propuesta 2</span>
+          <h2>Sintonizador</h2>
+          <p>Lista de eventos a la izquierda y un panel de sintonía fijo a la derecha: elige canal, calidad y señal con una escala visual; abajo queda claro qué se va a reproducir. En móvil se abre como hoja inferior.</p>
+          <div class="hub-tags"><span>Panel fijo de sintonía</span><span>Escala SD → 4K</span><span>Hoja inferior en móvil</span></div>
+          <span class="hub-open">Abrir propuesta 2 <span aria-hidden="true">→</span></span>
+        </div>
+      </a>
+
+      <a class="hub-card" href="propuesta-3.html">
+        <div class="hub-preview" aria-hidden="true">
+          <div class="preview-top"><span>Entradas de evento</span><span class="preview-dots"><i></i><i></i><i></i></span></div>
+          <div class="pv3">
+            <div class="pv3-ticket"><div class="pv3-stub"><b></b></div><div class="pv3-body"><strong></strong><i></i><div class="pv3-ch"><b></b><em></em></div></div></div>
+            <div class="pv3-ticket"><div class="pv3-stub"><b></b></div><div class="pv3-body"><strong></strong><i></i><div class="pv3-ch"><b></b><em></em></div></div></div>
+            <div class="pv3-sheet"><header><b></b><i></i></header><div><span class="on"></span><span></span><span></span></div></div>
+          </div>
+        </div>
+        <div class="hub-card-body">
+          <span class="hub-num"><i></i>Propuesta 3</span>
+          <h2>Taquilla</h2>
+          <p>Cuadrícula de entradas con talón de hora y perforación. Cada canal muestra la señal activa y abre una <strong>hoja de selección</strong> con todas las calidades y copias disponibles; ideal para pantallas táctiles.</p>
+          <div class="hub-tags"><span>Cuadrícula de entradas</span><span>Selector en hoja</span><span>Calidad y copia visible</span></div>
+          <span class="hub-open">Abrir propuesta 3 <span aria-hidden="true">→</span></span>
+        </div>
+      </a>
+    </section>
+
+    <footer class="hub-foot">
+      <span>Datos de ejemplo: los canales, calidades y señales son ficticios y no representan ningún proveedor real.</span>
+      <span class="swatches" aria-label="Paleta Coral editorial"><i style="background:#101013"></i><i style="background:#18181e"></i><i style="background:#ff6f7d"></i><i style="background:#7fe0b8"></i><i style="background:#f6f1e9"></i></span>
+    </footer>
+  </main>
+</body>
+</html>

@@ -4,6 +4,7 @@ import { authenticatedGuard, deactivatePlaybackGuard, guestGuard } from './core/
 export const routes: Routes = [
   { path: 'login', canActivate: [guestGuard], loadComponent: () => import('./features/login/login.component').then(m => m.LoginComponent) },
   { path: 'directo', data: { screen: 'home', librarySection: 'live' }, canActivate: [authenticatedGuard], loadComponent: () => import('./features/library/library.component').then(m => m.LibraryComponent) },
+  { path: 'eventos', data: { screen: 'home', librarySection: 'events' }, canActivate: [authenticatedGuard], loadComponent: () => import('./features/library/library.component').then(m => m.LibraryComponent) },
   { path: 'peliculas', data: { screen: 'home', librarySection: 'movie' }, canActivate: [authenticatedGuard], loadComponent: () => import('./features/library/library.component').then(m => m.LibraryComponent) },
   { path: 'series', data: { screen: 'home', librarySection: 'series' }, canActivate: [authenticatedGuard], loadComponent: () => import('./features/library/library.component').then(m => m.LibraryComponent) },
   { path: 'mi-lista', data: { screen: 'home', librarySection: 'favorites' }, canActivate: [authenticatedGuard], loadComponent: () => import('./features/library/library.component').then(m => m.LibraryComponent) },

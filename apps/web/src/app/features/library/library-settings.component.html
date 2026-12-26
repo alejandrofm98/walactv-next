@@ -1,205 +1,417 @@
 <section class="content-page settings-page">
   <header class="page-heading settings-heading">
-    <h1>Ajustes</h1>
-    <p class="settings-lead">Preferencias de la cuenta, la biblioteca y la fuente</p>
+    <div>
+      <p class="settings-eyebrow">Tu cuenta</p>
+      <h1>Ajustes</h1>
+      <p class="settings-lead">Cómo se reproduce, cómo se ve y qué hay en tu cuenta</p>
+    </div>
+    <span class="saved-note" role="status">
+      <svg aria-hidden="true"><use href="/icons.svg#check"/></svg>
+      {{ playbackPrefs.saving() ? 'Guardando…' : 'Preferencias guardadas' }}
+    </span>
   </header>
 
-  <div class="settings-grid">
-    <article class="integration-card language-preference-card">
-      <div class="integration-heading">
-        <span class="language-mark" aria-hidden="true"><svg><use href="/icons.svg#globe"/></svg></span>
-        <div><h2>Idioma</h2><p>Idioma de la portada, recomendaciones y metadatos.</p></div>
-      </div>
-      <div class="settings-field">
-        <label class="language-preference-label" for="account-language">Idioma de la portada y los metadatos</label>
-        <select id="account-language" class="language-preference-select" [ngModel]="host.languageDraft()" (ngModelChange)="host.chooseAccountLanguage($event)" [disabled]="host.languageLoading() || host.languageSaving()">
-          @for (language of host.accountLanguages(); track language.code) { <option [value]="language.code">{{ language.name }}</option> }
-        </select>
-      </div>
-      @if (host.languageError()) { <p class="inline-error" role="alert">{{ host.languageError() }}</p> }
-      @if (host.languageNotice()) { <p class="language-save-status" role="status">{{ host.languageNotice() }}</p> }
-      <button class="lime-button settings-action" [disabled]="host.languageLoading() || host.languageSaving() || host.languageDraft() === host.accountLanguage()" (click)="host.saveAccountLanguage()">{{ host.languageSaving() ? 'Guardando…' : 'Guardar idioma' }} <svg aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg></button>
-    </article>
+  <div class="settings-shell">
+    <nav class="settings-tabs" role="tablist" aria-label="Secciones de Ajustes">
+      @for (tab of tabs; track tab.id) {
+        <button type="button" class="settings-tab" role="tab" [id]="'settings-tab-' + tab.id" [class.is-active]="activeTab() === tab.id" [attr.aria-selected]="activeTab() === tab.id" [attr.aria-controls]="'settings-panel-' + tab.id" (click)="selectTab(tab.id)">
+          <strong>{{ tab.label }}</strong>
+          <small>{{ tab.note }}</small>
+        </button>
+      }
+    </nav>
 
-    <article class="integration-card navigation-preference-card">
-      <div class="integration-heading">
-        <span class="language-mark" aria-hidden="true"><svg><use href="/icons.svg#grid"/></svg></span>
-        <div><h2>Navegación</h2><p>Cómo se muestran los canales y dónde empieza la app.</p></div>
-      </div>
-      <div class="settings-field">
-        <span class="language-preference-label" id="live-layout-label">Vista de canales</span>
-        <div class="layout-preference-choice" role="group" aria-labelledby="live-layout-label">
-          <button type="button" [class.is-active]="host.liveLayout() === 'grid'" [attr.aria-pressed]="host.liveLayout() === 'grid'" (click)="host.toggleLiveLayout('grid')"><svg aria-hidden="true"><use href="/icons.svg#grid"/></svg>Cuadrícula</button>
-          <button type="button" [class.is-active]="host.liveLayout() === 'list'" [attr.aria-pressed]="host.liveLayout() === 'list'" (click)="host.toggleLiveLayout('list')"><svg aria-hidden="true"><use href="/icons.svg#list"/></svg>Lista</button>
-          <button type="button" [class.is-active]="host.liveLayout() === 'guide'" [attr.aria-pressed]="host.liveLayout() === 'guide'" (click)="host.toggleLiveLayout('guide')"><svg aria-hidden="true"><use href="/icons.svg#calendar"/></svg>Guía TV</button>
-        </div>
-      </div>
-      <div class="settings-field">
-        <label class="language-preference-label" for="start-section-select">Sección inicial</label>
-        <select id="start-section-select" class="language-preference-select" [ngModel]="host.startSection()" (ngModelChange)="host.chooseStartSection($event)">
-          <option value="home">Inicio</option>
-          <option value="live">En directo</option>
-          <option value="movie">Películas</option>
-          <option value="series">Series</option>
-        </select>
-      </div>
-    </article>
-
-    <article class="integration-card trakt-card">
-      <div class="integration-heading">
-        <span class="language-mark" aria-hidden="true"><svg><use href="/icons.svg#clock"/></svg></span>
-        <div><h2>Progreso</h2><p>Elige dónde se guarda lo que ves.</p></div>
-      </div>
-
-      <fieldset class="progress-source-choice" [disabled]="host.languageLoading() || host.progressSourceSaving()">
-        <legend>Dónde se guarda el progreso</legend>
-        <label>
-          <input type="radio" name="progress-source" value="local" [ngModel]="host.progressPreferenceDraft()" (ngModelChange)="host.chooseProgressSource($event)">
-          <span>WalacTV</span>
-          <small>En esta cuenta</small>
-        </label>
-        <label [class.is-unavailable]="!host.traktStatus()?.connected">
-          <input type="radio" name="progress-source" value="trakt" [ngModel]="host.progressPreferenceDraft()" (ngModelChange)="host.chooseProgressSource($event)" [disabled]="!host.traktStatus()?.configured">
-          <span>Trakt</span>
-          <small>{{ host.traktStatus()?.connected ? 'Sincronizado' : 'Sin conectar' }}</small>
-        </label>
-      </fieldset>
-
-      @if (host.progressSourceError()) { <p class="inline-error" role="alert">{{ host.progressSourceError() }}</p> }
-      @if (host.progressSourceNotice()) { <p class="language-save-status" role="status">{{ host.progressSourceNotice() }}</p> }
-
-      @if (host.traktStatusUnavailable()) {
-        <div class="trakt-status-note is-error">
-          <strong>Estado no disponible</strong>
-          <p role="alert">No se pudo comprobar Trakt.</p>
-          <button class="outline-button settings-action" [disabled]="host.traktStatusLoading()" (click)="host.loadTraktStatus(true)">{{ host.traktStatusLoading() ? 'Comprobando…' : 'Reintentar' }}</button>
-        </div>
-      } @else if (host.traktStatus(); as status) {
-        <div class="trakt-status-note" [class.is-warning]="status.state === 'degraded' || status.state === 'sync_pending' || status.state === 'reauthorization_required'">
-          <strong>{{ host.traktStateLabel(status) }}</strong>
-          @if (host.traktHealthDescription(status); as description) { <p>{{ description }}</p> }
-          <button class="text-action trakt-refresh" [disabled]="host.traktStatusLoading()" (click)="host.loadTraktStatus(true)">{{ host.traktStatusLoading() ? 'Comprobando…' : 'Comprobar Trakt' }}</button>
-        </div>
+    <div class="settings-panel">
+      @if (playbackPrefs.error()) {
+        <div class="inline-error pref-feedback" role="alert">{{ playbackPrefs.error() }} <button type="button" class="text-action" (click)="playbackPrefs.load(true)">Reintentar</button></div>
+      }
+      @if (playbackPrefs.notice()) {
+        <p class="language-save-status pref-feedback" role="status">{{ playbackPrefs.notice() }}</p>
       }
 
-      @if (host.traktDevice()) {
-        <div class="trakt-device">
-          <p class="settings-copy">Introduce el código en Trakt:</p>
-          <strong class="trakt-code">{{ host.traktDevice()?.userCode }}</strong>
-          <div class="settings-actions-row">
-            <a class="lime-button trakt-verify" [href]="host.traktDevice()?.verificationUrl" target="_blank" rel="noopener noreferrer">Abrir Trakt <svg aria-hidden="true"><use href="/icons.svg#external"/></svg></a>
-            <button class="outline-button settings-action" type="button" [disabled]="host.traktChecking() || host.traktBusy()" (click)="host.checkTraktNow()">{{ host.traktChecking() ? 'Comprobando…' : 'Ya lo autoricé' }}</button>
-            <button class="text-action settings-cancel" [disabled]="host.traktBusy() || host.traktChecking()" (click)="host.cancelTraktConnect()">Cancelar autorización</button>
+      @if (activeTab() === 'reproduccion') {
+        <div id="settings-panel-reproduccion" class="settings-panel-body pref-two-col" role="tabpanel" aria-labelledby="settings-tab-reproduccion">
+          <div>
+            <section class="pref-section">
+              <header class="pref-heading"><h2>Audio y subtítulos</h2><p>Se aplican al abrir cualquier película o episodio, si la pista existe.</p></header>
+              <div class="pref-group">
+                <div class="pref-row">
+                  <div class="pref-copy"><strong>Idioma de audio preferido</strong><small>Si el archivo lo incluye, se selecciona solo.</small></div>
+                  <div class="pref-control">
+                    <select class="language-preference-select pref-select" aria-label="Idioma de audio preferido" [value]="playbackPrefs.preferences().audioLanguage" (change)="setAudioLanguage($event)">
+                      <option value="es">Español</option>
+                      <option value="en">Inglés</option>
+                      <option value="original">Idioma original</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="pref-row">
+                  <div class="pref-copy"><strong>Idioma de subtítulos preferido</strong><small>Se intenta activar al empezar la reproducción.</small></div>
+                  <div class="pref-control">
+                    <select class="language-preference-select pref-select" aria-label="Idioma de subtítulos preferido" [value]="playbackPrefs.preferences().subtitleLanguage" (change)="setSubtitleLanguage($event)">
+                      <option value="es">Español</option>
+                      <option value="en">Inglés</option>
+                      <option value="off">Desactivados</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="pref-row">
+                  <div class="pref-copy"><strong>Subtítulos forzados</strong><small>Muestra los subtítulos forzados del idioma elegido.</small></div>
+                  <div class="pref-control"><button type="button" class="pref-switch" role="switch" aria-label="Subtítulos forzados" [attr.aria-checked]="playbackPrefs.preferences().forcedSubtitles" [class.is-on]="playbackPrefs.preferences().forcedSubtitles" (click)="toggle('forcedSubtitles')"><span></span></button></div>
+                </div>
+                <div class="pref-row">
+                  <div class="pref-copy"><strong>Mostrar solo pistas preferidas</strong><small>Oculta en el menú el audio y subtítulos de otros idiomas.</small></div>
+                  <div class="pref-control"><button type="button" class="pref-switch" role="switch" aria-label="Mostrar solo pistas preferidas" [attr.aria-checked]="playbackPrefs.preferences().onlyPreferredTracks" [class.is-on]="playbackPrefs.preferences().onlyPreferredTracks" (click)="toggle('onlyPreferredTracks')"><span></span></button></div>
+                </div>
+              </div>
+            </section>
+
+            <section class="pref-section">
+              <header class="pref-heading"><h2>Estilo de subtítulos</h2><p>Se guarda en tu cuenta y se aplica también en la conversión compatible.</p></header>
+              <div class="pref-group">
+                <div class="pref-row">
+                  <div class="pref-copy"><strong>Tamaño</strong></div>
+                  <div class="pref-control">
+                    <div class="seg-choice" role="group" aria-label="Tamaño de subtítulos">
+                      @for (size of subtitleSizes; track size.value) {
+                        <button type="button" [class.is-active]="playbackPrefs.preferences().subtitleStyle.size === size.value" [attr.aria-pressed]="playbackPrefs.preferences().subtitleStyle.size === size.value" (click)="setStyle('size', size.value)">{{ size.label }}</button>
+                      }
+                    </div>
+                  </div>
+                </div>
+                <div class="pref-row">
+                  <div class="pref-copy"><strong>Color del texto</strong><small>Elige el que mejor leas sobre imagen clara u oscura.</small></div>
+                  <div class="pref-control">
+                    <div class="pref-swatches" role="group" aria-label="Color del texto">
+                      @for (color of subtitleColors; track color.value) {
+                        <button type="button" class="pref-swatch" [style.--swatch]="color.hex" [class.is-active]="playbackPrefs.preferences().subtitleStyle.color === color.value" [attr.aria-label]="color.label" [attr.aria-pressed]="playbackPrefs.preferences().subtitleStyle.color === color.value" (click)="setStyle('color', color.value)"></button>
+                      }
+                    </div>
+                  </div>
+                </div>
+                <div class="pref-row">
+                  <div class="pref-copy"><strong>Fondo</strong></div>
+                  <div class="pref-control">
+                    <div class="seg-choice" role="group" aria-label="Fondo de subtítulos">
+                      @for (bg of subtitleBackgrounds; track bg.value) {
+                        <button type="button" [class.is-active]="playbackPrefs.preferences().subtitleStyle.background === bg.value" [attr.aria-pressed]="playbackPrefs.preferences().subtitleStyle.background === bg.value" (click)="setStyle('background', bg.value)">{{ bg.label }}</button>
+                      }
+                    </div>
+                  </div>
+                </div>
+                <div class="pref-row">
+                  <div class="pref-copy"><strong>Negrita</strong><small>Más peso para salas con mucha luz.</small></div>
+                  <div class="pref-control"><button type="button" class="pref-switch" role="switch" aria-label="Subtítulos en negrita" [attr.aria-checked]="playbackPrefs.preferences().subtitleStyle.bold" [class.is-on]="playbackPrefs.preferences().subtitleStyle.bold" (click)="setStyle('bold', !playbackPrefs.preferences().subtitleStyle.bold)"><span></span></button></div>
+                </div>
+                <div class="pref-row">
+                  <div class="pref-copy"><strong>Contorno y sombra</strong><small>Separa el texto del vídeo sin recuadro.</small></div>
+                  <div class="pref-control"><button type="button" class="pref-switch" role="switch" aria-label="Contorno y sombra de subtítulos" [attr.aria-checked]="playbackPrefs.preferences().subtitleStyle.outline" [class.is-on]="playbackPrefs.preferences().subtitleStyle.outline" (click)="setStyle('outline', !playbackPrefs.preferences().subtitleStyle.outline)"><span></span></button></div>
+                </div>
+                <div class="pref-row">
+                  <div class="pref-copy"><strong>Posición</strong></div>
+                  <div class="pref-control">
+                    <div class="seg-choice" role="group" aria-label="Posición de subtítulos">
+                      @for (position of subtitlePositions; track position.value) {
+                        <button type="button" [class.is-active]="playbackPrefs.preferences().subtitleStyle.position === position.value" [attr.aria-pressed]="playbackPrefs.preferences().subtitleStyle.position === position.value" (click)="setStyle('position', position.value)">{{ position.label }}</button>
+                      }
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section class="pref-section">
+              <header class="pref-heading"><h2>Velocidad y continuidad</h2><p>Se puede cambiar en caliente desde el reproductor.</p></header>
+              <div class="pref-group">
+                <div class="pref-row">
+                  <div class="pref-copy"><strong>Velocidad de reproducción</strong><small>Solo afecta al VOD; el directo no se modifica.</small></div>
+                  <div class="pref-control">
+                    <select class="language-preference-select pref-select" aria-label="Velocidad de reproducción" [value]="playbackPrefs.preferences().playbackSpeed" (change)="setSpeed($event)">
+                      @for (speed of speeds; track speed.value) { <option [value]="speed.value">{{ speed.label }}</option> }
+                    </select>
+                  </div>
+                </div>
+                <div class="pref-row">
+                  <div class="pref-copy"><strong>Recordar audio y subtítulos entre episodios</strong><small>Mantiene la pista elegida al pasar al siguiente.</small></div>
+                  <div class="pref-control"><button type="button" class="pref-switch" role="switch" aria-label="Recordar audio y subtítulos entre episodios" [attr.aria-checked]="playbackPrefs.preferences().rememberTracks" [class.is-on]="playbackPrefs.preferences().rememberTracks" (click)="toggle('rememberTracks')"><span></span></button></div>
+                </div>
+              </div>
+            </section>
           </div>
-          <p class="settings-copy" role="status">Se comprueba automáticamente.</p>
-        </div>
-      } @else if (host.traktStatus(); as status) {
-        <div class="settings-actions-row">
-          @if (status.state === 'reauthorization_required') {
-            <button class="lime-button settings-action" [disabled]="host.traktBusy()" (click)="host.connectTrakt()">{{ host.traktBusy() ? 'Abriendo autorización…' : 'Volver a vincular Trakt' }} <svg aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg></button>
-            <button class="text-action settings-cancel" [disabled]="host.traktBusy()" (click)="host.disconnectTrakt()">Desconectar Trakt</button>
-          } @else if (status.connected) {
-            <button class="outline-button settings-action" [disabled]="host.traktBusy()" (click)="host.disconnectTrakt()">{{ host.traktBusy() ? 'Desconectando…' : 'Desconectar Trakt' }}</button>
-          } @else if (status.state !== 'not_configured' && status.state !== 'configuration_required') {
-            <button class="lime-button settings-action" [disabled]="host.traktBusy()" (click)="host.connectTrakt()">{{ host.traktBusy() ? 'Conectando…' : 'Conectar Trakt' }} <svg aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg></button>
-          }
-        </div>
-      }
-      @if (host.traktError()) { <p class="inline-error" role="alert">{{ host.traktError() }}</p> }
-    </article>
 
-    <article class="integration-card source-session-card">
-      <div class="integration-heading">
-        <span class="language-mark" aria-hidden="true"><svg><use href="/icons.svg#shield"/></svg></span>
-        <div><h2>Fuente y sesión</h2><p>Tu lista privada se guarda cifrada en el servidor.</p></div>
-      </div>
-
-      <div class="source-settings-row">
-        <span class="source-settings-mark" aria-hidden="true"><svg><use href="/icons.svg#layers"/></svg></span>
-        <div class="source-settings-copy">
-          <strong>{{ host.source() ? (host.source()?.label || 'Lista privada') : 'Sin fuente conectada' }}</strong>
-          <small>{{ host.source() ? 'Fuente guardada y cifrada · Solo visible para tu cuenta' : 'Conecta una lista para cargar tu biblioteca' }}</small>
-        </div>
-        <span class="source-settings-status" [class.is-ok]="host.source()"><i aria-hidden="true"></i>{{ host.source() ? 'Conectada' : 'Sin conectar' }}</span>
-      </div>
-
-      @if (host.source() && host.catalogStatus()) {
-        <div class="source-sync-meta" aria-live="polite">
-          <div><span>Última actualización</span><strong>{{ host.catalogUpdatedLabel() }}</strong></div>
-          @if (host.catalogNextSyncLabel(); as nextSync) {
-            <div><span>Próxima actualización</span><strong>{{ nextSync }}</strong></div>
-          }
-          @if (host.catalogSyncStatusLabel(); as syncState) {
-            <p class="source-sync-state" [class.is-error]="host.catalogStatus()?.status === 'error'" [class.is-syncing]="host.catalogStatus()?.status === 'syncing'">{{ syncState }}</p>
-          }
-        </div>
-      }
-
-      @if (host.source(); as source) {
-        <div class="settings-field source-connection-field">
-          <span class="language-preference-label" id="source-connections-label">Conexiones simultáneas</span>
-          @if (source.kind === 'm3u') {
-            <div class="source-connections-row">
-              <input class="source-connections-input" type="number" min="1" max="64" step="1" [value]="source.maxConnections || 1" [disabled]="host.sourceMaxConnectionsBusy()" aria-labelledby="source-connections-label" #sourceConnections>
-              <button class="outline-button settings-action" type="button" [disabled]="host.sourceMaxConnectionsBusy()" (click)="host.saveSourceMaxConnections(sourceConnections.value)">{{ host.sourceMaxConnectionsBusy() ? 'Guardando…' : 'Guardar' }}</button>
+          <aside class="subtitle-preview" aria-label="Vista previa de subtítulos">
+            <div class="subtitle-preview-stage" [class.is-center]="playbackPrefs.preferences().subtitleStyle.position === 'center'" [class.is-up]="playbackPrefs.preferences().subtitleStyle.position === 'up'">
+              <div class="subtitle-preview-art" aria-hidden="true"></div>
+              <p class="subtitle-preview-text"
+                [class.size-small]="playbackPrefs.preferences().subtitleStyle.size === 'S'"
+                [class.size-large]="playbackPrefs.preferences().subtitleStyle.size === 'L'"
+                [class.color-menta]="playbackPrefs.preferences().subtitleStyle.color === 'menta'"
+                [class.color-amber]="playbackPrefs.preferences().subtitleStyle.color === 'amber'"
+                [class.bg-soft]="playbackPrefs.preferences().subtitleStyle.background === 'soft'"
+                [class.bg-none]="playbackPrefs.preferences().subtitleStyle.background === 'none'"
+                [class.is-bold]="playbackPrefs.preferences().subtitleStyle.bold"
+                [class.no-outline]="!playbackPrefs.preferences().subtitleStyle.outline">No debería estar aquí.</p>
             </div>
-            <small class="source-connections-help">Indica solo las que permite tu proveedor; se usan para Multivista.</small>
-          } @else {
-            <strong class="source-connections-value">{{ source.maxConnections || 1 }}</strong>
-            <small class="source-connections-help">La cantidad la define tu proveedor y se actualiza al validar la cuenta.</small>
-          }
+            <div class="subtitle-preview-caption"><span class="pref-mono-label">Vista previa</span><p>Así se verán tus subtítulos en el reproductor. Los cambios se guardan al instante.</p></div>
+          </aside>
         </div>
-        @if (host.sourceMaxConnectionsError()) { <p class="inline-error" role="alert">{{ host.sourceMaxConnectionsError() }}</p> }
-        @if (host.sourceMaxConnectionsNotice()) { <p class="language-save-status" role="status">{{ host.sourceMaxConnectionsNotice() }}</p> }
+      } @else if (activeTab() === 'maraton') {
+        <div id="settings-panel-maraton" class="settings-panel-body" role="tabpanel" aria-labelledby="settings-tab-maraton">
+          <section class="pref-section">
+            <header class="pref-heading"><h2>Saltar sin tocar el mando</h2><p>Usa los segmentos detectados por IntroDB cuando el episodio los tiene; si faltan, no cambia nada.</p></header>
+            <div class="pref-group">
+              <div class="pref-row">
+                <div class="pref-copy"><strong>Saltar intro automáticamente</strong><small>Va directo al final de la intro al empezar el episodio.</small></div>
+                <div class="pref-control"><button type="button" class="pref-switch" role="switch" aria-label="Saltar intro automáticamente" [attr.aria-checked]="playbackPrefs.preferences().autoSkipIntro" [class.is-on]="playbackPrefs.preferences().autoSkipIntro" (click)="toggle('autoSkipIntro')"><span></span></button></div>
+              </div>
+              <div class="pref-row">
+                <div class="pref-copy"><strong>Saltar resumen automáticamente</strong><small>Se salta el «previamente» del inicio si existe.</small></div>
+                <div class="pref-control"><button type="button" class="pref-switch" role="switch" aria-label="Saltar resumen automáticamente" [attr.aria-checked]="playbackPrefs.preferences().autoSkipRecap" [class.is-on]="playbackPrefs.preferences().autoSkipRecap" (click)="toggle('autoSkipRecap')"><span></span></button></div>
+              </div>
+            </div>
+          </section>
+          <section class="pref-section">
+            <header class="pref-heading"><h2>Siguiente episodio</h2><p>El avance automático es opcional; el comportamiento de siempre pide confirmación.</p></header>
+            <div class="pref-group">
+              <div class="pref-row">
+                <div class="pref-copy"><strong>Reproducir el siguiente episodio automáticamente</strong><small>Empieza al entrar en créditos o al terminar el episodio.</small></div>
+                <div class="pref-control"><button type="button" class="pref-switch" role="switch" aria-label="Reproducir el siguiente episodio automáticamente" [attr.aria-checked]="playbackPrefs.preferences().autoplayNext" [class.is-on]="playbackPrefs.preferences().autoplayNext" (click)="toggle('autoplayNext')"><span></span></button></div>
+              </div>
+              <div class="pref-row">
+                <div class="pref-copy"><strong>Cuándo empezar</strong><small>Solo se aplica si el autoplay está activado.</small></div>
+                <div class="pref-control">
+                  <select class="language-preference-select pref-select" aria-label="Cuándo empezar el siguiente episodio" [value]="playbackPrefs.preferences().nextEpisodeTrigger" (change)="setNextEpisodeTrigger($event)">
+                    <option value="credits">Al entrar en créditos</option>
+                    <option value="end">Al terminar el episodio</option>
+                  </select>
+                </div>
+              </div>
+              <div class="pref-row">
+                <div class="pref-copy"><strong>¿Sigues viendo?</strong><small>Pausa tras varios episodios seguidos para confirmar que sigues ahí.</small></div>
+                <div class="pref-control"><button type="button" class="pref-switch" role="switch" aria-label="Preguntar ¿Sigues viendo?" [attr.aria-checked]="playbackPrefs.preferences().stillWatching" [class.is-on]="playbackPrefs.preferences().stillWatching" (click)="toggle('stillWatching')"><span></span></button></div>
+              </div>
+              <div class="pref-row">
+                <div class="pref-copy"><strong>Preguntar cada</strong><small>Evita cortar una sesión de dos episodios.</small></div>
+                <div class="pref-control">
+                  <select class="language-preference-select pref-select" aria-label="Preguntar ¿Sigues viendo? cada cuántos episodios" [value]="playbackPrefs.preferences().stillWatchingEvery" (change)="setStillWatchingEvery($event)">
+                    @for (count of everyOptions; track count) { <option [value]="count">{{ count }} episodios</option> }
+                  </select>
+                </div>
+              </div>
+            </div>
+          </section>
+          <section class="pref-section">
+            <header class="pref-heading"><h2>Menos spoilers</h2><p>Las miniaturas de episodios no vistos quedan cubiertas hasta que los veas.</p></header>
+            <div class="pref-group">
+              <div class="pref-row">
+                <div class="pref-copy"><strong>Difuminar miniaturas de episodios no vistos</strong><small>Se aplica en la ficha y en las listas de episodios.</small></div>
+                <div class="pref-control"><button type="button" class="pref-switch" role="switch" aria-label="Difuminar miniaturas de episodios no vistos" [attr.aria-checked]="playbackPrefs.preferences().blurUnwatched" [class.is-on]="playbackPrefs.preferences().blurUnwatched" (click)="toggle('blurUnwatched')"><span></span></button></div>
+              </div>
+            </div>
+          </section>
+        </div>
+      } @else {
+        <div id="settings-panel-cuenta" class="settings-panel-body" role="tabpanel" aria-labelledby="settings-tab-cuenta">
+          <div class="settings-grid">
+            <article class="integration-card language-preference-card">
+              <div class="integration-heading">
+                <span class="language-mark" aria-hidden="true"><svg><use href="/icons.svg#globe"/></svg></span>
+                <div><h2>Idioma</h2><p>Idioma de la portada, recomendaciones y metadatos.</p></div>
+              </div>
+              <div class="settings-field">
+                <label class="language-preference-label" for="account-language">Idioma de la portada y los metadatos</label>
+                <select id="account-language" class="language-preference-select" [ngModel]="host.languageDraft()" (ngModelChange)="host.chooseAccountLanguage($event)" [disabled]="host.languageLoading() || host.languageSaving()">
+                  @for (language of host.accountLanguages(); track language.code) { <option [value]="language.code">{{ language.name }}</option> }
+                </select>
+              </div>
+              @if (host.languageError()) { <p class="inline-error" role="alert">{{ host.languageError() }}</p> }
+              @if (host.languageNotice()) { <p class="language-save-status" role="status">{{ host.languageNotice() }}</p> }
+              <button class="lime-button settings-action" [disabled]="host.languageLoading() || host.languageSaving() || host.languageDraft() === host.accountLanguage()" (click)="host.saveAccountLanguage()">{{ host.languageSaving() ? 'Guardando…' : 'Guardar idioma' }} <svg aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg></button>
+            </article>
+
+            <article class="integration-card navigation-preference-card">
+              <div class="integration-heading">
+                <span class="language-mark" aria-hidden="true"><svg><use href="/icons.svg#grid"/></svg></span>
+                <div><h2>Navegación</h2><p>Cómo se muestran los canales y dónde empieza la app.</p></div>
+              </div>
+              <div class="settings-field">
+                <span class="language-preference-label" id="live-layout-label">Vista de canales</span>
+                <div class="layout-preference-choice" role="group" aria-labelledby="live-layout-label">
+                  <button type="button" [class.is-active]="host.liveLayout() === 'grid'" [attr.aria-pressed]="host.liveLayout() === 'grid'" (click)="host.toggleLiveLayout('grid')"><svg aria-hidden="true"><use href="/icons.svg#grid"/></svg>Cuadrícula</button>
+                  <button type="button" [class.is-active]="host.liveLayout() === 'list'" [attr.aria-pressed]="host.liveLayout() === 'list'" (click)="host.toggleLiveLayout('list')"><svg aria-hidden="true"><use href="/icons.svg#list"/></svg>Lista</button>
+                  <button type="button" [class.is-active]="host.liveLayout() === 'guide'" [attr.aria-pressed]="host.liveLayout() === 'guide'" (click)="host.toggleLiveLayout('guide')"><svg aria-hidden="true"><use href="/icons.svg#calendar"/></svg>Guía TV</button>
+                </div>
+              </div>
+              <div class="settings-field">
+                <label class="language-preference-label" for="start-section-select">Sección inicial</label>
+                <select id="start-section-select" class="language-preference-select" [ngModel]="host.startSection()" (ngModelChange)="host.chooseStartSection($event)">
+                  <option value="home">Inicio</option>
+                  <option value="live">En directo</option>
+                  <option value="movie">Películas</option>
+                  <option value="series">Series</option>
+                </select>
+              </div>
+            </article>
+
+            <article class="integration-card trakt-card">
+              <div class="integration-heading">
+                <span class="language-mark" aria-hidden="true"><svg><use href="/icons.svg#clock"/></svg></span>
+                <div><h2>Progreso</h2><p>Elige dónde se guarda lo que ves.</p></div>
+              </div>
+
+              <fieldset class="progress-source-choice" [disabled]="host.languageLoading() || host.progressSourceSaving()">
+                <legend>Dónde se guarda el progreso</legend>
+                <label>
+                  <input type="radio" name="progress-source" value="local" [ngModel]="host.progressPreferenceDraft()" (ngModelChange)="host.chooseProgressSource($event)">
+                  <span>WalacTV</span>
+                  <small>En esta cuenta</small>
+                </label>
+                <label [class.is-unavailable]="!host.traktStatus()?.connected">
+                  <input type="radio" name="progress-source" value="trakt" [ngModel]="host.progressPreferenceDraft()" (ngModelChange)="host.chooseProgressSource($event)" [disabled]="!host.traktStatus()?.configured">
+                  <span>Trakt</span>
+                  <small>{{ host.traktStatus()?.connected ? 'Sincronizado' : 'Sin conectar' }}</small>
+                </label>
+              </fieldset>
+
+              @if (host.progressSourceError()) { <p class="inline-error" role="alert">{{ host.progressSourceError() }}</p> }
+              @if (host.progressSourceNotice()) { <p class="language-save-status" role="status">{{ host.progressSourceNotice() }}</p> }
+
+              @if (host.traktStatusUnavailable()) {
+                <div class="trakt-status-note is-error">
+                  <strong>Estado no disponible</strong>
+                  <p role="alert">No se pudo comprobar Trakt.</p>
+                  <button class="outline-button settings-action" [disabled]="host.traktStatusLoading()" (click)="host.loadTraktStatus(true)">{{ host.traktStatusLoading() ? 'Comprobando…' : 'Reintentar' }}</button>
+                </div>
+              } @else if (host.traktStatus(); as status) {
+                <div class="trakt-status-note" [class.is-warning]="status.state === 'degraded' || status.state === 'sync_pending' || status.state === 'reauthorization_required'">
+                  <strong>{{ host.traktStateLabel(status) }}</strong>
+                  @if (host.traktHealthDescription(status); as description) { <p>{{ description }}</p> }
+                  <button class="text-action trakt-refresh" [disabled]="host.traktStatusLoading()" (click)="host.loadTraktStatus(true)">{{ host.traktStatusLoading() ? 'Comprobando…' : 'Comprobar Trakt' }}</button>
+                </div>
+              }
+
+              @if (host.traktDevice()) {
+                <div class="trakt-device">
+                  <p class="settings-copy">Introduce el código en Trakt:</p>
+                  <strong class="trakt-code">{{ host.traktDevice()?.userCode }}</strong>
+                  <div class="settings-actions-row">
+                    <a class="lime-button trakt-verify" [href]="host.traktDevice()?.verificationUrl" target="_blank" rel="noopener noreferrer">Abrir Trakt <svg aria-hidden="true"><use href="/icons.svg#external"/></svg></a>
+                    <button class="outline-button settings-action" type="button" [disabled]="host.traktChecking() || host.traktBusy()" (click)="host.checkTraktNow()">{{ host.traktChecking() ? 'Comprobando…' : 'Ya lo autoricé' }}</button>
+                    <button class="text-action settings-cancel" [disabled]="host.traktBusy() || host.traktChecking()" (click)="host.cancelTraktConnect()">Cancelar autorización</button>
+                  </div>
+                  <p class="settings-copy" role="status">Se comprueba automáticamente.</p>
+                </div>
+              } @else if (host.traktStatus(); as status) {
+                <div class="settings-actions-row">
+                  @if (status.state === 'reauthorization_required') {
+                    <button class="lime-button settings-action" [disabled]="host.traktBusy()" (click)="host.connectTrakt()">{{ host.traktBusy() ? 'Abriendo autorización…' : 'Volver a vincular Trakt' }} <svg aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg></button>
+                    <button class="text-action settings-cancel" [disabled]="host.traktBusy()" (click)="host.disconnectTrakt()">Desconectar Trakt</button>
+                  } @else if (status.connected) {
+                    <button class="outline-button settings-action" [disabled]="host.traktBusy()" (click)="host.disconnectTrakt()">{{ host.traktBusy() ? 'Desconectando…' : 'Desconectar Trakt' }}</button>
+                  } @else if (status.state !== 'not_configured' && status.state !== 'configuration_required') {
+                    <button class="lime-button settings-action" [disabled]="host.traktBusy()" (click)="host.connectTrakt()">{{ host.traktBusy() ? 'Conectando…' : 'Conectar Trakt' }} <svg aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg></button>
+                  }
+                </div>
+              }
+              @if (host.traktError()) { <p class="inline-error" role="alert">{{ host.traktError() }}</p> }
+            </article>
+
+            <article class="integration-card source-session-card">
+              <div class="integration-heading">
+                <span class="language-mark" aria-hidden="true"><svg><use href="/icons.svg#shield"/></svg></span>
+                <div><h2>Fuente y sesión</h2><p>Tu lista privada se guarda cifrada en el servidor.</p></div>
+              </div>
+
+              <div class="source-settings-row">
+                <span class="source-settings-mark" aria-hidden="true"><svg><use href="/icons.svg#layers"/></svg></span>
+                <div class="source-settings-copy">
+                  <strong>{{ host.source() ? (host.source()?.label || 'Lista privada') : 'Sin fuente conectada' }}</strong>
+                  <small>{{ host.source() ? 'Fuente guardada y cifrada · Solo visible para tu cuenta' : 'Conecta una lista para cargar tu biblioteca' }}</small>
+                </div>
+                <span class="source-settings-status" [class.is-ok]="host.source()"><i aria-hidden="true"></i>{{ host.source() ? 'Conectada' : 'Sin conectar' }}</span>
+              </div>
+
+              @if (host.source() && host.catalogStatus()) {
+                <div class="source-sync-meta" aria-live="polite">
+                  <div><span>Última actualización</span><strong>{{ host.catalogUpdatedLabel() }}</strong></div>
+                  @if (host.catalogNextSyncLabel(); as nextSync) {
+                    <div><span>Próxima actualización</span><strong>{{ nextSync }}</strong></div>
+                  }
+                  @if (host.catalogSyncStatusLabel(); as syncState) {
+                    <p class="source-sync-state" [class.is-error]="host.catalogStatus()?.status === 'error'" [class.is-syncing]="host.catalogStatus()?.status === 'syncing'">{{ syncState }}</p>
+                  }
+                </div>
+              }
+
+              @if (host.source(); as source) {
+                <div class="settings-field source-connection-field">
+                  <span class="language-preference-label" id="source-connections-label">Conexiones simultáneas</span>
+                  @if (source.kind === 'm3u') {
+                    <div class="source-connections-row">
+                      <input class="source-connections-input" type="number" min="1" max="64" step="1" [value]="source.maxConnections || 1" [disabled]="host.sourceMaxConnectionsBusy()" aria-labelledby="source-connections-label" #sourceConnections>
+                      <button class="outline-button settings-action" type="button" [disabled]="host.sourceMaxConnectionsBusy()" (click)="host.saveSourceMaxConnections(sourceConnections.value)">{{ host.sourceMaxConnectionsBusy() ? 'Guardando…' : 'Guardar' }}</button>
+                    </div>
+                    <small class="source-connections-help">Indica solo las que permite tu proveedor; se usan para Multivista.</small>
+                  } @else {
+                    <strong class="source-connections-value">{{ source.maxConnections || 1 }}</strong>
+                    <small class="source-connections-help">La cantidad la define tu proveedor y se actualiza al validar la cuenta.</small>
+                  }
+                </div>
+                @if (host.sourceMaxConnectionsError()) { <p class="inline-error" role="alert">{{ host.sourceMaxConnectionsError() }}</p> }
+                @if (host.sourceMaxConnectionsNotice()) { <p class="language-save-status" role="status">{{ host.sourceMaxConnectionsNotice() }}</p> }
+              }
+
+              <div class="settings-actions-row">
+                @if (host.source()) {
+                  <button class="outline-button settings-action" type="button" (click)="host.openDeleteConfirmation($event)"><svg aria-hidden="true"><use href="/icons.svg#trash"/></svg>Eliminar fuente</button>
+                }
+                <button class="outline-button settings-action" type="button" (click)="host.logout()"><svg aria-hidden="true"><use href="/icons.svg#logout"/></svg>Cerrar sesión</button>
+              </div>
+
+              <div class="session-row">
+                <span class="avatar" aria-hidden="true">{{ host.initials() }}</span>
+                <div class="session-copy"><strong>{{ host.auth.user()?.username }}</strong><small>Sesión iniciada en este dispositivo</small></div>
+              </div>
+            </article>
+
+            @if (host.auth.user()?.role === 'admin' && host.runtimeSupports('admin-users')) {
+              <article class="integration-card admin-users-card">
+                <div class="integration-heading">
+                  <span class="language-mark" aria-hidden="true"><svg><use href="/icons.svg#shield"/></svg></span>
+                  <div><h2>Administración de cuentas</h2><p>Restablece la contraseña de una cuenta existente.</p></div>
+                </div>
+                @if (host.adminUsersLoading() && !host.adminUsers().length) {
+                  <p class="settings-copy" role="status">Cargando cuentas…</p>
+                } @else if (host.adminUsersError()) {
+                  <p class="inline-error" role="alert">{{ host.adminUsersError() }} <button type="button" class="text-action" (click)="host.loadAdminUsers(true)">Reintentar</button></p>
+                } @else {
+                  <div class="settings-field">
+                    <label class="language-preference-label" for="admin-user-select">Cuenta</label>
+                    <select id="admin-user-select" class="language-preference-select" [ngModel]="host.adminUserId()" (ngModelChange)="host.chooseAdminUser($event)" [disabled]="host.adminBusy()">
+                      <option value="">Selecciona una cuenta</option>
+                      @for (user of host.adminUsers(); track user.id) { <option [value]="user.id">{{ user.username }}{{ user.id === host.auth.user()?.id ? ' (tu cuenta)' : '' }}</option> }
+                    </select>
+                  </div>
+                  <div class="settings-field">
+                    <label class="language-preference-label" for="admin-new-password">Nueva contraseña</label>
+                    <input id="admin-new-password" class="admin-password-input" type="password" autocomplete="new-password" spellcheck="false" maxlength="128" [ngModel]="host.adminPassword()" (ngModelChange)="host.setAdminPassword($event)" [disabled]="host.adminBusy()">
+                  </div>
+                  <div class="settings-field">
+                    <label class="language-preference-label" for="admin-confirm-password">Repite la contraseña</label>
+                    <input id="admin-confirm-password" class="admin-password-input" type="password" autocomplete="new-password" spellcheck="false" maxlength="128" [ngModel]="host.adminPasswordConfirm()" (ngModelChange)="host.setAdminPasswordConfirm($event)" [disabled]="host.adminBusy()">
+                  </div>
+                  <p class="source-connections-help">Entre 12 y 72 bytes. Al restablecerla se cierran las sesiones abiertas de esa cuenta.</p>
+                  @if (host.adminValidationError()) { <p class="inline-error" role="alert">{{ host.adminValidationError() }}</p> }
+                  @if (host.adminError()) { <p class="inline-error" role="alert">{{ host.adminError() }}</p> }
+                  @if (host.adminNotice()) { <p class="language-save-status" role="status">{{ host.adminNotice() }}</p> }
+                  <button class="lime-button settings-action" type="button" [disabled]="!host.adminCanSubmit()" (click)="host.askAdminReset()">{{ host.adminBusy() ? 'Restableciendo…' : 'Restablecer contraseña' }}</button>
+                }
+              </article>
+            }
+          </div>
+        </div>
       }
-
-      <div class="settings-actions-row">
-        @if (host.source()) {
-          <button class="outline-button settings-action" type="button" (click)="host.openDeleteConfirmation($event)"><svg aria-hidden="true"><use href="/icons.svg#trash"/></svg>Eliminar fuente</button>
-        }
-        <button class="outline-button settings-action" type="button" (click)="host.logout()"><svg aria-hidden="true"><use href="/icons.svg#logout"/></svg>Cerrar sesión</button>
-      </div>
-
-      <div class="session-row">
-        <span class="avatar" aria-hidden="true">{{ host.initials() }}</span>
-        <div class="session-copy"><strong>{{ host.auth.user()?.username }}</strong><small>Sesión iniciada en este dispositivo</small></div>
-      </div>
-    </article>
-
-    @if (host.auth.user()?.role === 'admin' && host.runtimeSupports('admin-users')) {
-      <article class="integration-card admin-users-card">
-        <div class="integration-heading">
-          <span class="language-mark" aria-hidden="true"><svg><use href="/icons.svg#shield"/></svg></span>
-          <div><h2>Administración de cuentas</h2><p>Restablece la contraseña de una cuenta existente.</p></div>
-        </div>
-        @if (host.adminUsersLoading() && !host.adminUsers().length) {
-          <p class="settings-copy" role="status">Cargando cuentas…</p>
-        } @else if (host.adminUsersError()) {
-          <p class="inline-error" role="alert">{{ host.adminUsersError() }} <button type="button" class="text-action" (click)="host.loadAdminUsers(true)">Reintentar</button></p>
-        } @else {
-          <div class="settings-field">
-            <label class="language-preference-label" for="admin-user-select">Cuenta</label>
-            <select id="admin-user-select" class="language-preference-select" [ngModel]="host.adminUserId()" (ngModelChange)="host.chooseAdminUser($event)" [disabled]="host.adminBusy()">
-              <option value="">Selecciona una cuenta</option>
-              @for (user of host.adminUsers(); track user.id) { <option [value]="user.id">{{ user.username }}{{ user.id === host.auth.user()?.id ? ' (tu cuenta)' : '' }}</option> }
-            </select>
-          </div>
-          <div class="settings-field">
-            <label class="language-preference-label" for="admin-new-password">Nueva contraseña</label>
-            <input id="admin-new-password" class="admin-password-input" type="password" autocomplete="new-password" spellcheck="false" maxlength="128" [ngModel]="host.adminPassword()" (ngModelChange)="host.setAdminPassword($event)" [disabled]="host.adminBusy()">
-          </div>
-          <div class="settings-field">
-            <label class="language-preference-label" for="admin-confirm-password">Repite la contraseña</label>
-            <input id="admin-confirm-password" class="admin-password-input" type="password" autocomplete="new-password" spellcheck="false" maxlength="128" [ngModel]="host.adminPasswordConfirm()" (ngModelChange)="host.setAdminPasswordConfirm($event)" [disabled]="host.adminBusy()">
-          </div>
-          <p class="source-connections-help">Entre 12 y 72 bytes. Al restablecerla se cierran las sesiones abiertas de esa cuenta.</p>
-          @if (host.adminValidationError()) { <p class="inline-error" role="alert">{{ host.adminValidationError() }}</p> }
-          @if (host.adminError()) { <p class="inline-error" role="alert">{{ host.adminError() }}</p> }
-          @if (host.adminNotice()) { <p class="language-save-status" role="status">{{ host.adminNotice() }}</p> }
-          <button class="lime-button settings-action" type="button" [disabled]="!host.adminCanSubmit()" (click)="host.askAdminReset()">{{ host.adminBusy() ? 'Restableciendo…' : 'Restablecer contraseña' }}</button>
-        }
-      </article>
-    }
+    </div>
   </div>
 
   <wtv-confirm-dialog [open]="host.adminConfirmOpen()" title="¿Restablecer la contraseña?" [message]="host.adminResetMessage()" confirmLabel="Restablecer" cancelLabel="Cancelar" (confirmed)="host.confirmAdminReset()" (cancelled)="host.cancelAdminReset()" />

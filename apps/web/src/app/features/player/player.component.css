@@ -616,3 +616,15 @@
 @media (prefers-reduced-motion: reduce) {
   .segment-skip-action { transition: none; }
 }
+
+/* Preferencias de subtítulos nativos y convertidos */
+.video-shell video::cue {
+  color: var(--cue-color, #f6f1e9);
+  background-color: var(--cue-bg, rgba(8, 8, 12, 0.72));
+  font-family: var(--font-sans);
+  font-size: var(--cue-size, 1em);
+  font-weight: var(--cue-weight, 600);
+  text-shadow: var(--cue-shadow, 0 1px 2px rgba(0, 0, 0, 0.95), 0 0 8px rgba(0, 0, 0, 0.6));
+}
+.video-shell[data-cue-position="center"] video::-webkit-media-text-track-container { transform: translateY(-18%); }
+.video-shell[data-cue-position="up"] video::-webkit-media-text-track-container { transform: translateY(-42%); }

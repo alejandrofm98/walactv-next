@@ -823,13 +823,13 @@ func (a *API) queueLoadedEpisodeIdentities(ctx context.Context, userID, sourceID
 		return
 	}
 	a.attachAutomaticEpisodeIdentities(ctx, userID, sourceID, seriesID, episodes)
-	var seriesTitle string
+	var seriesTitle, accountKey string
 	var year *int
 	var providerTMDB *int64
 	var providerIMDb *string
 	var generation int64
 	var runID string
-	err := a.cfg.DB.QueryRow(ctx, `SELECT e.title,e.release_year,e.tmdb_id,e.imdb_id,s.active_generation,j.run_id FROM source_catalog_state s JOIN source_catalog_entries e ON e.source_id=s.source_id AND e.generation=s.active_generation JOIN source_identity_jobs j ON j.source_id=s.source_id AND j.user_id=$3 AND j.kind='series' AND j.consent_revoked_at IS NULL WHERE s.source_id=$1 AND e.kind='series' AND e.id=$2 AND j.consented_at IS NOT NULL`, sourceID, seriesID, userID).Scan(&seriesTitle, &year, &providerTMDB, &providerIMDb, &generation, &runID)
+	err := a.cfg.DB.QueryRow(ctx, `SELECT e.title,e.release_year,e.tmdb_id,e.imdb_id,s.active_generation,j.run_id,src.account_key FROM source_catalog_state s JOIN sources src ON src.id=s.source_id AND src.user_id=$3 JOIN source_catalog_entries e ON e.source_id=s.source_id AND e.generation=s.active_generation JOIN source_identity_jobs j ON j.source_id=s.source_id AND j.user_id=$3 AND j.kind='series' AND j.consent_revoked_at IS NULL WHERE s.source_id=$1 AND e.kind='series' AND e.id=$2 AND j.consented_at IS NOT NULL`, sourceID, seriesID, userID).Scan(&seriesTitle, &year, &providerTMDB, &providerIMDb, &generation, &runID, &accountKey)
 	if err != nil || generation <= 0 || runID == "" {
 		return
 	}
@@ -856,7 +856,11 @@ func (a *API) queueLoadedEpisodeIdentities(ctx context.Context, userID, sourceID
 		if parent.Valid {
 			parentID = parent.Int64
 		}
-		batch.Queue(`INSERT INTO tmdb_episode_resolutions(user_id,source_id,series_item_id,episode_item_id,fingerprint,parent_fingerprint,generation,tmdb_series_id,season_number,episode_number,state) SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending' WHERE EXISTS(SELECT 1 FROM source_catalog_state WHERE source_id=$2 AND active_generation=$7 AND status='ready') ON CONFLICT(user_id,source_id,series_item_id,episode_item_id) DO UPDATE SET fingerprint=EXCLUDED.fingerprint,parent_fingerprint=EXCLUDED.parent_fingerprint,generation=EXCLUDED.generation,tmdb_series_id=EXCLUDED.tmdb_series_id,season_number=EXCLUDED.season_number,episode_number=EXCLUDED.episode_number,state=CASE WHEN tmdb_episode_resolutions.state='paused' AND tmdb_episode_resolutions.fingerprint=EXCLUDED.fingerprint AND tmdb_episode_resolutions.parent_fingerprint=EXCLUDED.parent_fingerprint AND tmdb_episode_resolutions.generation=EXCLUDED.generation AND tmdb_episode_resolutions.season_number=EXCLUDED.season_number AND tmdb_episode_resolutions.episode_number=EXCLUDED.episode_number THEN 'paused' ELSE 'pending' END,imdb_id=NULL,tmdb_episode_id=NULL,updated_at=now() WHERE tmdb_episode_resolutions.fingerprint<>EXCLUDED.fingerprint OR tmdb_episode_resolutions.parent_fingerprint<>EXCLUDED.parent_fingerprint OR tmdb_episode_resolutions.generation<>EXCLUDED.generation OR tmdb_episode_resolutions.tmdb_series_id IS DISTINCT FROM EXCLUDED.tmdb_series_id OR tmdb_episode_resolutions.season_number<>EXCLUDED.season_number OR tmdb_episode_resolutions.episode_number<>EXCLUDED.episode_number`, userID, sourceID, seriesID, ep.ID, fp, parentFingerprint, generation, parentID, ep.Season, ep.Episode)
+		contentKey := ep.ContentKey
+		if contentKey == "" && accountKey != "" && len(a.cfg.IdentityKey) > 0 {
+			contentKey = stableContentKey(a.cfg.IdentityKey, accountKey, "episode", ep.ID)
+		}
+		batch.Queue(`INSERT INTO tmdb_episode_resolutions(user_id,source_id,series_item_id,episode_item_id,fingerprint,parent_fingerprint,generation,tmdb_series_id,season_number,episode_number,state,content_key) SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending',$11 WHERE EXISTS(SELECT 1 FROM source_catalog_state WHERE source_id=$2 AND active_generation=$7 AND status='ready') ON CONFLICT(user_id,source_id,series_item_id,episode_item_id) DO UPDATE SET fingerprint=EXCLUDED.fingerprint,parent_fingerprint=EXCLUDED.parent_fingerprint,generation=EXCLUDED.generation,tmdb_series_id=EXCLUDED.tmdb_series_id,season_number=EXCLUDED.season_number,episode_number=EXCLUDED.episode_number,content_key=EXCLUDED.content_key,state=CASE WHEN tmdb_episode_resolutions.state='paused' AND tmdb_episode_resolutions.fingerprint=EXCLUDED.fingerprint AND tmdb_episode_resolutions.parent_fingerprint=EXCLUDED.parent_fingerprint AND tmdb_episode_resolutions.generation=EXCLUDED.generation AND tmdb_episode_resolutions.season_number=EXCLUDED.season_number AND tmdb_episode_resolutions.episode_number=EXCLUDED.episode_number THEN 'paused' ELSE 'pending' END,imdb_id=NULL,tmdb_episode_id=NULL,updated_at=now() WHERE tmdb_episode_resolutions.fingerprint<>EXCLUDED.fingerprint OR tmdb_episode_resolutions.parent_fingerprint<>EXCLUDED.parent_fingerprint OR tmdb_episode_resolutions.generation<>EXCLUDED.generation OR tmdb_episode_resolutions.tmdb_series_id IS DISTINCT FROM EXCLUDED.tmdb_series_id OR tmdb_episode_resolutions.season_number<>EXCLUDED.season_number OR tmdb_episode_resolutions.episode_number<>EXCLUDED.episode_number`, userID, sourceID, seriesID, ep.ID, fp, parentFingerprint, generation, parentID, ep.Season, ep.Episode, contentKey)
 	}
 	if len(ids) == 0 {
 		return

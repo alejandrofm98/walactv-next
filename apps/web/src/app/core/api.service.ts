@@ -1,7 +1,7 @@
 import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
-import { AccountPreferences, AdminUser, CatalogKind, CatalogLanguage, CatalogPage, CatalogStatus, Category, DiscoveryPage, Episode, EpisodeSegments, Favorite, ItemVersionsPage, LibraryItemAction, LibraryItemState, LiveChannelNavigation, LiveGuide, MetadataResponse, Playback, PlaybackDiagnostic, PlaybackKind, Progress, ProgressResponse, RuntimeVersion, SeriesContinuation, SeriesFollow, Session, Source, TraktDeviceAuthorization, TraktDevicePoll, TraktStatus, TranscodePlayback, VodTracks } from '../models';
+import { AccountPreferences, AdminUser, AppNotification, CatalogKind, CatalogLanguage, CatalogPage, CatalogStatus, Category, ContentFeedback, DiscoveryPage, Episode, EpisodeSegments, Favorite, HomeRowPreference, ItemVersionsPage, LibraryItemAction, LibraryItemState, ListKind, LiveChannelNavigation, LiveGuide, MetadataResponse, Playback, PlaybackDiagnostic, PlaybackKind, PlaybackPreferences, Progress, ProgressResponse, Reminder, RuntimeVersion, SeriesContinuation, SeriesFollow, Session, Source, SportsEventsResponse, TraktDeviceAuthorization, TraktDevicePoll, TraktStatus, TranscodePlayback, UserList, UserListItem, VodTracks } from '../models';
 
 const BASE = '/api/v1';
 
@@ -31,6 +31,32 @@ export class ApiService {
   saveProgressSource(progressSource: 'trakt'|'local'): Observable<{ progressSource: 'trakt'|'local' }> {
     return this.http.put<{ progressSource: 'trakt'|'local' }>(`${BASE}/account/preferences`, { progressSource }, { headers: this.writeHeaders });
   }
+  playbackPreferences(): Observable<PlaybackPreferences> { return this.http.get<PlaybackPreferences>(`${BASE}/account/playback-preferences`); }
+  savePlaybackPreferences(preferences: PlaybackPreferences): Observable<PlaybackPreferences> {
+    return this.http.put<PlaybackPreferences>(`${BASE}/account/playback-preferences`, preferences, { headers: this.writeHeaders });
+  }
+  homePreferences(): Observable<{ rows: HomeRowPreference[] }> { return this.http.get<{ rows: HomeRowPreference[] }>(`${BASE}/account/home-preferences`); }
+  saveHomePreferences(rows: HomeRowPreference[]): Observable<{ rows: HomeRowPreference[] }> {
+    return this.http.put<{ rows: HomeRowPreference[] }>(`${BASE}/account/home-preferences`, { rows }, { headers: this.writeHeaders });
+  }
+  contentFeedback(): Observable<{ feedback: ContentFeedback[] }> { return this.http.get<{ feedback: ContentFeedback[] }>(`${BASE}/content-feedback`); }
+  saveContentFeedback(contentKey: string, patch: Partial<Pick<ContentFeedback, 'liked' | 'disliked' | 'seen' | 'dismissed'>>): Observable<ContentFeedback> {
+    return this.http.put<ContentFeedback>(`${BASE}/content-feedback/${encodeURIComponent(contentKey)}`, patch, { headers: this.writeHeaders });
+  }
+  notifications(): Observable<{ notifications: AppNotification[]; unread: number }> { return this.http.get<{ notifications: AppNotification[]; unread: number }>(`${BASE}/notifications`); }
+  markNotificationRead(id: string): Observable<void> {
+    return this.http.post<void>(`${BASE}/notifications/${encodeURIComponent(id)}/read`, {}, { headers: this.writeHeaders });
+  }
+  markAllNotificationsRead(): Observable<void> {
+    return this.http.post<void>(`${BASE}/notifications/read-all`, {}, { headers: this.writeHeaders });
+  }
+  reminders(): Observable<{ reminders: Reminder[] }> { return this.http.get<{ reminders: Reminder[] }>(`${BASE}/reminders`); }
+  putReminder(kind: 'series' | 'event', key: string, title: string, detail: string): Observable<Reminder> {
+    return this.http.put<Reminder>(`${BASE}/reminders/${kind}/${encodeURIComponent(key)}`, { title, detail }, { headers: this.writeHeaders });
+  }
+  removeReminder(kind: 'series' | 'event', key: string): Observable<void> {
+    return this.http.delete<void>(`${BASE}/reminders/${kind}/${encodeURIComponent(key)}`, { headers: this.writeHeaders });
+  }
 
   sources(): Observable<{ sources: Source[] }> { return this.http.get<{ sources: Source[] }>(`${BASE}/sources`); }
   connect(payload: { sourceType: 'xtream'; serverUrl: string; username: string; password: string } | { sourceType: 'm3u'; playlistUrl: string; maxConnections?: number }): Observable<Source> {
@@ -55,6 +81,9 @@ export class ApiService {
   }
   liveGuides(sourceId: string, ids: string[]): Observable<{ guides: Record<string, LiveGuide> }> {
     return this.http.get<{ guides: Record<string, LiveGuide> }>(`${BASE}/sources/${encodeURIComponent(sourceId)}/live/guides`, { params: new HttpParams().set('ids', ids.join(',')) });
+  }
+  sportsEvents(sourceId: string): Observable<SportsEventsResponse> {
+    return this.http.get<SportsEventsResponse>(`${BASE}/sources/${encodeURIComponent(sourceId)}/events`);
   }
   liveChannelNavigation(sourceId: string, channelId: string): Observable<LiveChannelNavigation> {
     return this.http.get<LiveChannelNavigation>(`${BASE}/sources/${encodeURIComponent(sourceId)}/live/${encodeURIComponent(channelId)}/neighbors`);
@@ -137,6 +166,20 @@ export class ApiService {
     return this.http.post<Favorite>(`${BASE}/favorites`, { contentKey, title, kind }, { headers: this.writeHeaders });
   }
   removeFavorite(id: string): Observable<void> { return this.http.delete<void>(`${BASE}/favorites/${encodeURIComponent(id)}`, { headers: this.writeHeaders }); }
+  lists(): Observable<{ lists: UserList[] }> { return this.http.get<{ lists: UserList[] }>(`${BASE}/lists`); }
+  createList(title: string, note: string): Observable<UserList> {
+    return this.http.post<UserList>(`${BASE}/lists`, { title, note }, { headers: this.writeHeaders });
+  }
+  updateList(id: string, title: string, note: string): Observable<UserList> {
+    return this.http.put<UserList>(`${BASE}/lists/${encodeURIComponent(id)}`, { title, note }, { headers: this.writeHeaders });
+  }
+  deleteList(id: string): Observable<void> { return this.http.delete<void>(`${BASE}/lists/${encodeURIComponent(id)}`, { headers: this.writeHeaders }); }
+  addListItem(listId: string, contentKey: string, title: string, kind: ListKind): Observable<UserListItem> {
+    return this.http.post<UserListItem>(`${BASE}/lists/${encodeURIComponent(listId)}/items`, { contentKey, title, kind }, { headers: this.writeHeaders });
+  }
+  removeListItem(listId: string, itemId: string): Observable<void> {
+    return this.http.delete<void>(`${BASE}/lists/${encodeURIComponent(listId)}/items/${encodeURIComponent(itemId)}`, { headers: this.writeHeaders });
+  }
   progress(): Observable<ProgressResponse> { return this.http.get<ProgressResponse>(`${BASE}/progress`); }
   saveProgress(contentKey: string, title: string, kind: PlaybackKind, positionSeconds: number, durationSeconds: number, playbackId?: string, sequence?: number): Observable<Progress> {
     return this.http.put<Progress>(`${BASE}/progress`, { contentKey, title, kind, positionSeconds, durationSeconds, ...(playbackId ? { playbackId } : {}), ...(sequence !== undefined ? { sequence } : {}) }, { headers: this.writeHeaders });

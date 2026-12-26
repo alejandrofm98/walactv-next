@@ -245,3 +245,20 @@
 .version-copy b { font-weight: 600; }
 .version-option.is-current .version-copy b, .version-state { color: var(--color-accent); }
 .version-error-row { border-color: color-mix(in srgb, var(--color-danger) 40%, var(--color-line)); border-radius: 12px; background: color-mix(in srgb, var(--color-danger) 10%, transparent); }
+
+/* Velocidad de reproducción */
+.vod-control-bar > .speed-action {
+  display: inline-flex;
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 48px;
+  padding: 0 10px;
+  border: 1px solid oklch(100% 0 0 / 0.12);
+  border-radius: 999px;
+  background: oklch(6% 0.006 264 / 0.42);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1;
+}
+.vod-control-bar > .speed-action:hover { border-color: var(--color-accent); background: color-mix(in oklab, var(--color-accent) 16%, oklch(6% 0.006 264 / 0.55)); color: var(--color-text); }

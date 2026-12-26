@@ -1,19 +1,85 @@
 export type CatalogKind = 'live' | 'movie' | 'series';
 export type PlaybackKind = 'live' | 'movie' | 'episode';
 export type LibraryKind = PlaybackKind;
-export type LibrarySection = CatalogKind | 'home' | 'favorites' | 'settings';
+export type ListKind = LibraryKind | 'series';
+export interface UserListItem {
+  id: string;
+  contentKey: string;
+  title: string;
+  kind: ListKind;
+  addedAt?: string;
+  sourceId?: string;
+  itemId?: string;
+  seriesId?: string;
+  season?: number;
+  episode?: number;
+  posterUrl?: string;
+  backdropUrl?: string;
+  imageUrl?: string;
+}
+export interface UserList {
+  id: string;
+  title: string;
+  note: string;
+  createdAt?: string;
+  updatedAt?: string;
+  items: UserListItem[];
+}
+export interface AppNotification {
+  id: string;
+  type: 'series' | 'event' | 'release';
+  title: string;
+  body: string;
+  actionLabel: string;
+  targetKind: string;
+  targetKey: string;
+  read: boolean;
+  createdAt: string;
+}
+export interface Reminder { kind: 'series' | 'event'; key: string; title: string; detail: string; }
+export type LibrarySection = CatalogKind | 'home' | 'events' | 'favorites' | 'settings';
 
 export interface User { id: string; username: string; role: string; }
 export interface AdminUser { id: string; username: string; createdAt: string; }
 export interface Session { user: User; csrfToken: string; }
 export interface AccountLanguageOption { code: string; name: string; catalogLanguage: string; }
 export interface AccountPreferences { language: string; languages: AccountLanguageOption[]; progressSource: 'trakt'|'local'; }
+export type PlaybackAudioLanguage = 'es' | 'en' | 'original';
+export type PlaybackSubtitleLanguage = 'es' | 'en' | 'off';
+export interface SubtitleStyle {
+  size: 'S' | 'M' | 'L';
+  color: 'white' | 'menta' | 'amber';
+  background: 'dark' | 'soft' | 'none';
+  bold: boolean;
+  outline: boolean;
+  position: 'down' | 'center' | 'up';
+}
+export interface PlaybackPreferences {
+  audioLanguage: PlaybackAudioLanguage;
+  subtitleLanguage: PlaybackSubtitleLanguage;
+  forcedSubtitles: boolean;
+  onlyPreferredTracks: boolean;
+  subtitleStyle: SubtitleStyle;
+  playbackSpeed: 0.75 | 1 | 1.25 | 1.5;
+  rememberTracks: boolean;
+  autoSkipIntro: boolean;
+  autoSkipRecap: boolean;
+  autoplayNext: boolean;
+  nextEpisodeTrigger: 'credits' | 'end';
+  stillWatching: boolean;
+  stillWatchingEvery: number;
+  blurUnwatched: boolean;
+}
 export interface Source { id: string; label: string; kind: 'xtream' | 'm3u'; accountKey: string; maxConnections: number; expiresAt: string; saved?: boolean; }
 export interface Category { id: string; name: string; count?: number; }
 export interface CatalogItem { id: string; title: string; kind: CatalogKind; containerExtension?: string; contentKey?: string; categoryId: string; categoryName?: string; language: string; imageUrl?: string; fallbackImageUrl?: string; rating?: number; genres?: string[]; variantCount?: number; }
 export interface LiveGuideProgram { title: string; startsAt: string; endsAt: string; description?: string; }
 export interface LiveGuide { status: 'ready' | 'empty' | 'unsupported' | 'unavailable'; current?: LiveGuideProgram; next?: LiveGuideProgram; programs?: LiveGuideProgram[]; }
 export interface LiveChannelNavigation { current: CatalogItem; previous?: CatalogItem; next?: CatalogItem; number: number; total: number; }
+export interface SportsEventChannel { source: string; name: string; provider?: CatalogItem; variants?: CatalogItem[]; }
+export interface SportsEvent { id: string; date: string; time: string; sport: string; competition?: string; competitionStage?: string; teams: string; channels: SportsEventChannel[]; }
+export interface SportsEventDay { date: string; events: SportsEvent[]; }
+export interface SportsEventsResponse { source: string; fetchedAt: string; expiresAt: string; stale?: boolean; days: SportsEventDay[]; }
 export interface CatalogPage { items: CatalogItem[]; total: number; page: number; pageSize: number; hasMore?: boolean; }
 export interface DiscoveryItem extends CatalogItem { externalId: string; }
 export interface DiscoveryPage { items: DiscoveryItem[]; cursor?: string; nextCursor?: string; hasMore: boolean; partial: boolean; status: 'ready' | 'unavailable' | 'restart_required'; coverage: 'imdb-only'; }
@@ -73,7 +139,11 @@ export interface ApiErrorBody { error?: { code?: string; message?: string; }; }
 export type MetadataStatus = 'loading' | 'ready' | 'stale' | 'unresolved' | 'ambiguous' | 'disabled' | 'unavailable';
 export interface MetadataPerson { name: string; character?: string; job?: string; }
 export interface MetadataGenre { id: number; name: string; }
-export interface SpanishMetadata { id: number; kind: 'movie' | 'series'; title?: string; originalTitle?: string; overview?: string; releaseDate?: string; year?: number; genres?: MetadataGenre[]; runtime?: number; rating?: number; ratingSource?: string; posterUrl?: string; backdropUrl?: string; credits?: MetadataPerson[]; }
+export interface ContentFeedback { contentKey: string; liked: boolean; disliked: boolean; seen: boolean; dismissed: boolean; }
+export interface HomeRowPreference { id: string; visible: boolean; }
+export interface MetadataNextEpisode { season: number; episode: number; name?: string; airDate?: string; }
+export interface MetadataSimilar { tmdbId: number; kind: 'movie' | 'series'; title: string; year?: number; posterUrl?: string; }
+export interface SpanishMetadata { id: number; kind: 'movie' | 'series'; title?: string; originalTitle?: string; overview?: string; releaseDate?: string; year?: number; genres?: MetadataGenre[]; runtime?: number; rating?: number; ratingSource?: string; posterUrl?: string; backdropUrl?: string; credits?: MetadataPerson[]; trailerKey?: string; nextEpisode?: MetadataNextEpisode; similar?: MetadataSimilar[]; }
 export interface MetadataEpisode { number: number; name?: string; overview?: string; stillUrl?: string; airDate?: string; runtime?: number; rating?: number; }
 export interface SpanishMetadataSeason { number: number; name?: string; overview?: string; episodes: MetadataEpisode[]; }
 export interface MetadataResponse { status: MetadataStatus; language?: string; source?: string; metadata?: SpanishMetadata; season?: SpanishMetadataSeason; }

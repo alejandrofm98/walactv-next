@@ -5,6 +5,7 @@ go 1.27.3
 require (
 	github.com/jackc/pgx/v5 v5.7.6
 	golang.org/x/crypto v0.42.0
+	golang.org/x/net v0.43.0
 	golang.org/x/text v0.29.0
 )
 

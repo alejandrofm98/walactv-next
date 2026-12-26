@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WalacTV · Eventos · Propuesta 2 · Sintonizador</title>
+  <meta name="description" content="Mockup interactivo de la pantalla de Eventos: cartelera con sintonizador lateral y selección de canal, calidad y señal.">
+  <link rel="icon" href="assets/favicon.svg">
+  <link rel="stylesheet" href="assets/base.css">
+  <link rel="stylesheet" href="assets/p2.css">
+</head>
+<body data-proposal="2">
+  <header class="proto-bar" aria-label="Navegación de mockups">
+    <a class="proto-brand" href="index.html"><img src="assets/logo.png" alt=""><span>Mockups · Eventos</span></a>
+    <span class="proto-tag">Propuesta 2 · Sintonizador</span>
+    <nav class="proto-links" aria-label="Propuestas">
+      <a href="index.html">Inicio</a>
+      <a href="propuesta-1.html">1 · Cartelera</a>
+      <a href="propuesta-2.html" aria-current="page">2 · Sintonizador</a>
+      <a href="propuesta-3.html">3 · Taquilla</a>
+    </nav>
+  </header>
+
+  <main class="page">
+    <header class="p2-head">
+      <div>
+        <h1>Eventos</h1>
+        <p>Elige un evento y prepara la señal en el sintonizador.</p>
+      </div>
+      <div class="p2-head-right">
+        <span class="p2-updated" id="p2Updated">Actualizado hoy · 18:42</span>
+        <button class="p2-refresh" id="p2Refresh" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4.7 9A7.5 7.5 0 0 1 18 6l2 2m-16 9v-5h5m10.3 3A7.5 7.5 0 0 1 6 18l-2-2"/></svg>Actualizar</button>
+      </div>
+    </header>
+
+    <section class="p2-controlbar" aria-label="Filtros de la cartelera">
+      <div class="p2-days" id="p2Days" role="tablist" aria-label="Días"></div>
+      <div class="p2-filters">
+        <div class="p2-sports" id="p2Sports" role="group" aria-label="Deportes"></div>
+        <label class="p2-search">
+          <span class="sr-only">Buscar eventos</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.3"/><path d="m15.5 15.5 4.2 4.2"/></svg>
+          <input type="search" id="p2Search" maxlength="150" placeholder="Buscar…">
+        </label>
+        <label class="p2-only"><input type="checkbox" id="p2Only"> Solo disponibles</label>
+      </div>
+    </section>
+
+    <div class="p2-layout">
+      <section class="p2-list-wrap" aria-label="Eventos">
+        <div class="p2-list-head"><span id="p2Count"></span><span>Pulsa un evento para sintonizarlo</span></div>
+        <div class="p2-list" id="p2List"></div>
+      </section>
+      <div class="p2-backdrop" id="p2Backdrop"></div>
+      <aside class="p2-tuner" id="p2Tuner" aria-label="Sintonizador de canal"></aside>
+    </div>
+  </main>
+
+  <script src="assets/data.js"></script>
+  <script src="assets/events.js"></script>
+  <script>
+    (() => {
+      const { DATA, eventAvailable, channelVariantKey, variantByKey, variantLabel, uniqueSports, filterEvents, toast, simulatePlay, icon, logoMarkup } = window.EventsUI;
+      const mobileQuery = window.matchMedia('(max-width: 920px)');
+      const state = { day: 0, sport: '', query: '', onlyAvailable: false, eventId: DATA.days[0].events[0].id, channelId: null, selected: new Map(), tunerOpen: false };
+      const daysEl = document.getElementById('p2Days');
+      const sportsEl = document.getElementById('p2Sports');
+      const listEl = document.getElementById('p2List');
+      const countEl = document.getElementById('p2Count');
+      const tunerEl = document.getElementById('p2Tuner');
+      const backdropEl = document.getElementById('p2Backdrop');
+      const searchEl = document.getElementById('p2Search');
+      const onlyEl = document.getElementById('p2Only');
+
+      const currentDay = () => DATA.days[state.day];
+      const currentEvent = () => {
+        const days = DATA.days;
+        for (const day of days) {
+          const event = day.events.find(item => item.id === state.eventId);
+          if (event) return { day, event };
+        }
+        return { day: currentDay(), event: currentDay().events[0] };
+      };
+      const variantsFor = (event, channel) => channel.variants;
+      const selectedVariant = (event, channel) => variantByKey(channel, state.selected.get(channelVariantKey(event.id, channel.id)));
+      const activeChannel = event => {
+        const available = event.channels.filter(channel => channel.available && channel.variants.length);
+        return available.find(channel => channel.id === state.channelId) || available[0] || null;
+      };
+
+      function renderDays() {
+        daysEl.innerHTML = DATA.days.map((day, index) => `
+          <button type="button" class="p2-day${index === state.day ? ' is-active' : ''}" role="tab" aria-selected="${index === state.day}" data-day="${index}">
+            <i>${String(index + 1).padStart(2, '0')}</i><span>${day.relative} · ${day.dateShort}</span>
+          </button>`).join('');
+      }
+
+      function renderSports() {
+        const day = currentDay();
+        const sports = [{ key: '', label: 'Todos' }, ...uniqueSports(day.events).map(sport => ({ key: sport, label: sport }))];
+        sportsEl.innerHTML = sports.map(sport => `<button type="button" class="p2-sport${state.sport === sport.key ? ' is-active' : ''}" data-sport="${sport.key}" aria-pressed="${state.sport === sport.key}">${sport.label}</button>`).join('');
+      }
+
+      function renderList() {
+        const day = currentDay();
+        const events = filterEvents(day.events, state);
+        countEl.innerHTML = `<strong>${events.length} ${events.length === 1 ? 'evento' : 'eventos'}</strong> · ${day.weekday} ${day.dateShort}`;
+        if (!events.length) {
+          listEl.innerHTML = '<div class="p2-empty">Sin eventos con estos filtros. Prueba otro deporte o búsqueda.</div>';
+          return;
+        }
+        if (!events.some(event => event.id === state.eventId) && events.length) {
+          state.eventId = events[0].id;
+          state.channelId = null;
+        }
+        listEl.innerHTML = events.map(event => {
+          const available = event.channels.filter(channel => channel.available && channel.variants.length);
+          const chips = available.map(channel => {
+            const variant = selectedVariant(event, channel);
+            const options = variantsFor(event, channel);
+            return `<span class="p2-chip">${logoMarkup(channel.name, 'is-tiny')}<span>${channel.name}</span>${options.length > 1 ? `<span class="p2-chip-count">${options.length}</span>` : ''}</span>`;
+          }).join('');
+          const unavailable = event.channels.length - available.length;
+          return `<article class="p2-event${event.id === state.eventId ? ' is-selected' : ''}">
+            <button type="button" class="p2-event-button" data-event="${event.id}" aria-pressed="${event.id === state.eventId}">
+              <span class="p2-event-time"><strong>${event.time}</strong><small>${event.sport}</small></span>
+              <span class="p2-event-copy">
+                <span class="p2-event-kicker"><b>${event.competition}</b><i></i><span>${event.stage}</span></span>
+                <span class="p2-event-title">${event.teams}</span>
+                <span class="p2-event-channels">${chips}${unavailable ? `<span class="p2-chip is-unavailable">+${unavailable} no disponible${unavailable > 1 ? 's' : ''}</span>` : ''}</span>
+              </span>
+              <span class="p2-event-chevron" aria-hidden="true">${icon('arrow')}</span>
+            </button>
+          </article>`;
+        }).join('');
+      }
+
+      function dialStops(rank) {
+        const stops = ['SD', 'HD', 'FHD', '4K'];
+        return stops.map((label, index) => `<span class="p2-dial-stop${index + 1 === rank ? ' is-active' : ''}" style="left:${index * 33.333}%">${label}</span>`).join('');
+      }
+
+      function renderTuner() {
+        const { day, event } = currentEvent();
+        if (!event) {
+          tunerEl.innerHTML = `<div class="p2-tuner-top"><span class="p2-tuner-label">Sintonizador</span><button type="button" class="p2-tuner-close" id="p2TunerClose" aria-label="Cerrar sintonizador">${icon('close')}</button></div><div class="p2-tuner-title"><h2>Sin eventos</h2><p>Prueba otro día.</p></div>`;
+          return;
+        }
+        if (!day.events.some(item => item.id === state.eventId)) state.eventId = day.events[0]?.id || null;
+        const channel = activeChannel(event);
+        const variant = channel ? selectedVariant(event, channel) : null;
+        const qualityRank = variant ? window.EventsUI.qualityRank(variant.quality) : 1;
+        const channelTabs = event.channels.map(item => {
+          const available = item.available && item.variants.length;
+          return `<button type="button" class="p2-channel-tab${channel && channel.id === item.id ? ' is-active' : ''}" data-channel="${item.id}" ${available ? '' : 'disabled'} role="tab" aria-selected="${!!channel && channel.id === item.id}">
+            ${logoMarkup(item.name, 'is-small')}<strong>${item.name}</strong><em>${available ? `${item.variants.length} ${item.variants.length === 1 ? 'señal' : 'señales'}` : 'No disponible'}</em>
+          </button>`;
+        }).join('');
+        const variantList = channel ? channel.variants.map(item => {
+          const selected = variant && item.id === variant.id;
+          return `<button type="button" class="p2-variant${selected ? ' is-selected' : ''}" role="radio" aria-checked="${selected}" data-variant="${item.id}">
+            <span class="quality-tag">${item.quality}</span>
+            <span class="p2-variant-copy"><strong>${variantLabel(channel.variants, item)}</strong><small>${item.note || 'Señal del proveedor'}</small></span>
+            <span class="p2-variant-check" aria-hidden="true">${icon('check')}</span>
+          </button>`;
+        }).join('') : '';
+        tunerEl.innerHTML = `
+          <div class="p2-tuner-top">
+            <span class="p2-tuner-label">Sintonizador</span>
+            <button type="button" class="p2-tuner-close" id="p2TunerClose" aria-label="Cerrar sintonizador">${icon('close')}</button>
+          </div>
+          <div class="p2-tuner-title">
+            <div class="p2-tuner-time"><span>${event.time}</span><span>·</span><span>${event.sport}</span><span>·</span><span>${event.competition}</span></div>
+            <h2>${event.teams}</h2>
+            <p>${day.relative}, ${day.dateShort} · ${event.stage}</p>
+          </div>
+          <div class="p2-dial">
+            <div class="p2-dial-label"><b>Señal elegida</b><span>${channel ? `${channel.name}${variant ? ' · ' + variant.quality : ''}` : 'Sin canal'}</span></div>
+            <div class="p2-dial-track" aria-hidden="true">${dialStops(qualityRank)}</div>
+            <div class="p2-dial-selected">${variant ? `Fuente: <span>${variantLabel(channel.variants, variant)}</span> · ${variant.note || 'General'}` : 'No hay canales disponibles en tu proveedor'}</div>
+          </div>
+          <div class="p2-tuner-section">
+            <p class="p2-section-label">Canales del evento</p>
+            <div class="p2-channel-tabs" role="tablist" aria-label="Canales">${channelTabs}</div>
+          </div>
+          ${channel ? `<div class="p2-tuner-section">
+            <p class="p2-section-label">Calidad y señal de ${channel.name}</p>
+            <div class="p2-variant-list" role="radiogroup" aria-label="Opciones de ${channel.name}">${variantList}</div>
+          </div>` : ''}
+          <div class="p2-playbar">
+            <div class="p2-play-summary"><span>Listo para ver</span><strong>${channel && variant ? `${channel.name} · ${variant.quality}` : 'Elige un canal disponible'}</strong></div>
+            <button type="button" class="p2-watch" id="p2Watch" ${channel ? '' : 'disabled'}>${icon('play')}Ver en directo</button>
+          </div>`;
+      }
+
+      function syncTunerVisibility() {
+        const open = mobileQuery.matches ? state.tunerOpen : true;
+        tunerEl.classList.toggle('is-open', open);
+        backdropEl.classList.toggle('is-open', mobileQuery.matches && state.tunerOpen);
+      }
+      function setEvent(eventId) {
+        state.eventId = eventId;
+        state.channelId = null;
+        if (mobileQuery.matches) state.tunerOpen = true;
+        renderList();
+        renderTuner();
+        syncTunerVisibility();
+      }
+      function renderAll() { renderDays(); renderSports(); renderList(); renderTuner(); syncTunerVisibility(); }
+
+      daysEl.addEventListener('click', event => {
+        const button = event.target.closest('[data-day]');
+        if (!button) return;
+        state.day = Number(button.dataset.day);
+        const day = currentDay();
+        if (state.sport && !day.events.some(item => item.sport === state.sport)) state.sport = '';
+        state.eventId = day.events[0]?.id || null;
+        state.channelId = null;
+        state.tunerOpen = false;
+        renderAll();
+      });
+      sportsEl.addEventListener('click', event => {
+        const button = event.target.closest('[data-sport]');
+        if (!button) return;
+        state.sport = button.dataset.sport;
+        renderSports();
+        renderList();
+        const { event: selected } = currentEvent();
+        if (selected && !filterEvents(currentDay().events, state).some(item => item.id === selected.id)) {
+          state.eventId = filterEvents(currentDay().events, state)[0]?.id || null;
+          state.channelId = null;
+        }
+        renderList();
+        renderTuner();
+      });
+      searchEl.addEventListener('input', () => {
+        state.query = searchEl.value;
+        const filtered = filterEvents(currentDay().events, state);
+        if (!filtered.some(item => item.id === state.eventId)) { state.eventId = filtered[0]?.id || null; state.channelId = null; }
+        renderList(); renderTuner();
+      });
+      onlyEl.addEventListener('change', () => {
+        state.onlyAvailable = onlyEl.checked;
+        const filtered = filterEvents(currentDay().events, state);
+        if (!filtered.some(item => item.id === state.eventId)) { state.eventId = filtered[0]?.id || null; state.channelId = null; }
+        renderList(); renderTuner();
+      });
+      listEl.addEventListener('click', event => {
+        const button = event.target.closest('[data-event]');
+        if (!button) return;
+        setEvent(button.dataset.event);
+      });
+      tunerEl.addEventListener('click', event => {
+        if (event.target.closest('#p2TunerClose')) {
+          state.tunerOpen = false;
+          syncTunerVisibility();
+          return;
+        }
+        const channelButton = event.target.closest('[data-channel]');
+        if (channelButton) {
+          state.channelId = channelButton.dataset.channel;
+          renderTuner();
+          return;
+        }
+        const variantButton = event.target.closest('[data-variant]');
+        if (variantButton) {
+          const { event: selectedEvent } = currentEvent();
+          const channel = activeChannel(selectedEvent);
+          if (channel) state.selected.set(channelVariantKey(selectedEvent.id, channel.id), variantButton.dataset.variant);
+          renderTuner();
+          renderList();
+          return;
+        }
+        if (event.target.closest('#p2Watch')) {
+          const { event: selectedEvent } = currentEvent();
+          const channel = activeChannel(selectedEvent);
+          if (channel) simulatePlay(channel, selectedVariant(selectedEvent, channel));
+        }
+      });
+      backdropEl.addEventListener('click', () => { state.tunerOpen = false; syncTunerVisibility(); });
+      document.getElementById('p2Refresh').addEventListener('click', () => {
+        const stamp = new Date();
+        document.getElementById('p2Updated').textContent = `Actualizado hoy · ${String(stamp.getHours()).padStart(2, '0')}:${String(stamp.getMinutes()).padStart(2, '0')}`;
+        toast('Cartelera actualizada.');
+      });
+      mobileQuery.addEventListener?.('change', syncTunerVisibility);
+      renderAll();
+    })();
+  </script>
+</body>
+</html>

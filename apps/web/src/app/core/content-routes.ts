@@ -8,6 +8,7 @@ export interface CatalogRouteState {
   origin: string | null;
   search: string;
   languageId: string;
+  languageAll: boolean;
   categoryId: string;
   page: number;
   otherContent: boolean;
@@ -25,7 +26,7 @@ export class ContentRoutes {
   private static readonly originPattern = /^[A-Za-z0-9_-]{16}$/;
   private static readonly idPattern = /^[0-9]{1,32}$/;
   private static readonly sectionPaths: Record<LibrarySection, string> = {
-    home: '/', live: '/directo', movie: '/peliculas', series: '/series',
+    home: '/', live: '/directo', events: '/eventos', movie: '/peliculas', series: '/series',
     favorites: '/mi-lista', settings: '/cuenta',
   };
   private static readonly catalogSections = new Set<LibrarySection>(['live', 'movie', 'series']);
@@ -42,7 +43,8 @@ export class ContentRoutes {
     if (origin && this.validOrigin(origin)) params.set('o', origin);
     if (ContentRoutes.catalogSections.has(state.section)) {
       if (state.search) params.set('buscar', state.search.slice(0, 150));
-      if (state.languageId) params.set('idioma', state.languageId.slice(0, 128));
+      if (state.languageAll) params.set('idioma', 'todos');
+      else if (state.languageId) params.set('idioma', state.languageId.slice(0, 128));
       if (state.categoryId) params.set('categoria', state.categoryId.slice(0, 128));
       if (state.page > 1) params.set('pagina', String(Math.min(100000, Math.floor(state.page))));
       if (state.otherContent) params.set('modo', 'otros');
@@ -81,7 +83,9 @@ export class ContentRoutes {
       return value;
     };
     const search = supportsCatalogFilters ? readText('buscar', 150) : '';
-    const languageId = supportsCatalogFilters ? readText('idioma', 128) : '';
+    const rawLanguage = supportsCatalogFilters ? readText('idioma', 128) : '';
+    const languageAll = rawLanguage === 'todos';
+    const languageId = languageAll ? '' : rawLanguage;
     const categoryId = supportsCatalogFilters ? readText('categoria', 128) : '';
     if ((languageId && !/^[A-Za-z0-9._:-]+$/.test(languageId)) || (categoryId && !/^[A-Za-z0-9._:-]+$/.test(categoryId))) invalidParameters = true;
     const rawPage = supportsCatalogFilters ? single('pagina') : null;
@@ -105,6 +109,7 @@ export class ContentRoutes {
       origin: invalidOrigin ? null : rawOrigin,
       search,
       languageId,
+      languageAll,
       categoryId,
       page,
       otherContent: mode === 'otros',

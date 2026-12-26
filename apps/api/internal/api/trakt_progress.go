@@ -280,13 +280,16 @@ func (a *API) matchTraktMovieProgress(ctx context.Context, userID string, ids tr
 	if !imdbPattern.MatchString(ids.IMDb) {
 		ids.IMDb = ""
 	}
-	rows, err := a.cfg.DB.Query(ctx, `WITH matching_resolutions AS (
-	SELECT r.source_id,r.item_id,r.fingerprint,r.canonical_id,r.imdb_id,r.canonical_year,r.expires_at
+	rows, err := a.cfg.DB.Query(ctx, `WITH matching_resolutions AS MATERIALIZED (
+	SELECT r.source_id,r.item_id,r.fingerprint,r.canonical_id,r.imdb_id,r.canonical_year,r.expires_at,
+		cs.active_generation AS generation
 	FROM tmdb_item_resolutions r
+	JOIN sources s ON s.id=r.source_id AND s.user_id=$1
+	JOIN source_catalog_state cs ON cs.source_id=s.id AND cs.active_generation>0
 	WHERE r.user_id=$1 AND r.kind='movie' AND r.status='resolved' AND r.external_ids_checked=true AND r.expires_at>now()
 		AND (($2<>'' AND r.imdb_id=$2) OR ($3::bigint>0 AND r.canonical_id=$3))
 ),
-provider_matches AS (
+provider_matches AS MATERIALIZED (
 	SELECT e.source_id,cs.active_generation AS generation,e.id AS item_id
 	FROM sources s
 	JOIN source_catalog_state cs ON cs.source_id=s.id AND cs.active_generation>0
@@ -299,19 +302,16 @@ candidates AS (
 		COALESCE(p.duration_seconds,0) AS local_duration,COALESCE((mc.payload->>'runtime')::integer,0) AS cached_runtime,
 		e.title_search,e.id AS entry_id
 	FROM matching_resolutions mr
-	JOIN sources s ON s.id=mr.source_id AND s.user_id=$1
-	JOIN source_catalog_state cs ON cs.source_id=s.id AND cs.active_generation>0
-	JOIN source_catalog_entries e ON e.source_id=mr.source_id AND e.generation=cs.active_generation AND e.kind='movie' AND e.id=mr.item_id
-	LEFT JOIN progress p ON p.user_id=s.user_id AND p.content_key=e.content_key
+	JOIN source_catalog_entries e ON e.source_id=mr.source_id AND e.generation=mr.generation AND e.kind='movie' AND e.id=mr.item_id
+	LEFT JOIN progress p ON p.user_id=$1 AND p.content_key=e.content_key
 	LEFT JOIN tmdb_metadata_cache mc ON mc.kind='movie' AND mc.canonical_id=mr.canonical_id AND mc.language='es-ES'
 	UNION ALL
 	SELECT e.content_key,e.title,e.language,e.release_year,e.tmdb_id,e.imdb_id,
 		NULL::text,NULL::bigint,NULL::text,NULL::integer,NULL::timestamptz,
 		COALESCE(p.duration_seconds,0),0,e.title_search,e.id
 	FROM provider_matches pm
-	JOIN sources s ON s.id=pm.source_id AND s.user_id=$1
 	JOIN source_catalog_entries e ON e.source_id=pm.source_id AND e.generation=pm.generation AND e.kind='movie' AND e.id=pm.item_id
-	LEFT JOIN progress p ON p.user_id=s.user_id AND p.content_key=e.content_key
+	LEFT JOIN progress p ON p.user_id=$1 AND p.content_key=e.content_key
 	WHERE NOT EXISTS (SELECT 1 FROM matching_resolutions mr WHERE mr.source_id=pm.source_id AND mr.item_id=pm.item_id)
 )
 SELECT content_key,title,language,release_year,tmdb_id,imdb_id,fingerprint,canonical_id,resolved_imdb_id,canonical_year,expires_at,local_duration,cached_runtime
@@ -387,23 +387,24 @@ func (a *API) matchTraktEpisodeProgress(ctx context.Context, userID string, ids 
 	if !imdbPattern.MatchString(ids.IMDb) {
 		ids.IMDb = ""
 	}
-	rows, err := a.cfg.DB.Query(ctx, `WITH matching_series AS (
-	SELECT r.source_id,r.item_id,r.fingerprint,r.canonical_id,r.imdb_id,r.canonical_year,r.expires_at
+	rows, err := a.cfg.DB.Query(ctx, `WITH matching_series AS MATERIALIZED (
+	SELECT r.source_id,r.item_id,r.fingerprint,r.canonical_id,r.imdb_id,r.canonical_year,r.expires_at,
+		cs.active_generation AS generation,s.account_key
 	FROM tmdb_item_resolutions r
+	JOIN sources s ON s.id=r.source_id AND s.user_id=$1
+	JOIN source_catalog_state cs ON cs.source_id=s.id AND cs.active_generation>0
 	WHERE r.user_id=$1 AND r.kind='series' AND r.status='resolved' AND r.external_ids_checked=true AND r.expires_at>now()
 		AND (($3::bigint>0 AND r.canonical_id=$3) OR ($2<>'' AND r.imdb_id=$2))
 )
-SELECT s.account_key,e.title,e.release_year,e.tmdb_id,e.imdb_id,
+SELECT r.account_key,e.title,e.release_year,e.tmdb_id,e.imdb_id,
 	r.fingerprint,r.canonical_id,r.imdb_id,r.canonical_year,r.expires_at,
 	ep.episode_item_id,ep.season_number,ep.episode_number
 FROM matching_series r
-JOIN sources s ON s.id=r.source_id AND s.user_id=$1
-JOIN source_catalog_state cs ON cs.source_id=s.id AND cs.active_generation>0
-JOIN source_catalog_entries e ON e.source_id=r.source_id AND e.generation=cs.active_generation AND e.kind='series' AND e.id=r.item_id
+JOIN source_catalog_entries e ON e.source_id=r.source_id AND e.generation=r.generation AND e.kind='series' AND e.id=r.item_id
 JOIN tmdb_episode_resolutions ep ON ep.user_id=$1 AND ep.source_id=r.source_id AND ep.series_item_id=r.item_id
 	AND ep.parent_fingerprint=r.fingerprint AND ep.tmdb_series_id=r.canonical_id
 	AND ep.season_number=$4 AND ep.episode_number=$5 AND ep.state<>'paused'
-	AND `+activeEpisodeResolutionCondition("ep", "r.source_id", "r.item_id", "ep.episode_item_id", "cs.active_generation")+`
+	AND `+activeEpisodeResolutionCondition("ep", "r.source_id", "r.item_id", "ep.episode_item_id", "r.generation")+`
 ORDER BY CASE e.language WHEN 'es-es' THEN 0 WHEN 'es-419' THEN 1 WHEN 'es' THEN 2 WHEN 'und' THEN 3 ELSE 4 END,e.title_search,e.id
 LIMIT 100`, userID, ids.IMDb, ids.TMDB, season, episode)
 	if err != nil {

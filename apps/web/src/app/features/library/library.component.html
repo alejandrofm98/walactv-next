@@ -40,6 +40,10 @@
             @if (source()) {
               <button class="topbar-icon" type="button" aria-label="Buscar canales, películas y series" title="Buscar" (click)="openGlobalSearch($event.currentTarget)"><svg aria-hidden="true"><use href="/icons.svg#search"/></svg></button>
             }
+            <button class="topbar-icon notifications-trigger" type="button" [attr.aria-label]="'Avisos' + (unreadNotifications() ? ', ' + unreadNotifications() + ' sin leer' : '')" title="Avisos" (click)="openNotifications()">
+              <svg aria-hidden="true"><use href="/icons.svg#bell"/></svg>
+              @if (unreadNotifications()) { <span class="notifications-badge">{{ unreadNotifications() }}</span> }
+            </button>
             <button class="topbar-icon" type="button" [class.is-active]="section() === 'settings'" [attr.aria-current]="section() === 'settings' ? 'page' : null" aria-label="Ajustes" title="Ajustes" (click)="selectSection('settings')"><svg aria-hidden="true"><use href="/icons.svg#settings"/></svg></button>
             <button class="user-pill" aria-label="Cerrar sesión" title="Cerrar sesión" (click)="logout()"><span>{{ initials() }}</span><svg aria-hidden="true"><use href="/icons.svg#logout"/></svg></button>
           </div>
@@ -55,7 +59,7 @@
           </section>
         } @else if (sourcesFailed() && section() !== 'favorites' && section() !== 'settings') {
           <section class="source-recovery source-recovery-error"><span class="recovery-error-icon" aria-hidden="true"><svg><use href="/icons.svg#alert"/></svg></span><strong>No se pudo cargar la fuente.</strong><button class="lime-button" [disabled]="sourcesLoading()" (click)="loadSources()">{{ sourcesLoading() ? 'Cargando…' : 'Reintentar' }}</button></section>
-        } @else if (sourcesLoading() && section() !== 'favorites' && section() !== 'settings') {
+        } @else if ((sourcesLoading() || (!sourcesLoaded() && !sourcesFailed())) && section() !== 'favorites' && section() !== 'settings') {
           <section class="source-recovery"><span class="loader"></span><strong>Cargando fuente…</strong></section>
         } @else if (route.snapshot.data['screen'] === 'detail' && !source()) {
           <section class="source-recovery source-recovery-error"><span class="recovery-error-icon" aria-hidden="true"><svg><use href="/icons.svg#alert"/></svg></span><strong>Este enlace no está disponible</strong><small>{{ error() || 'La fuente no coincide con este enlace.' }}</small><a class="lime-button" routerLink="/">Volver a Inicio</a></section>
@@ -98,6 +102,8 @@
               <p class="connect-legal">Al guardar, WalacTV valida la fuente antes de incorporarla a tu biblioteca.</p>
             </form>
           </section>
+        } @else if (section() === 'events') {
+          <wtv-library-events [host]="self" />
         } @else if (section() === 'home') {
           <wtv-library-home [host]="self" />
         } @else if (section() === 'favorites') {
@@ -118,6 +124,7 @@
         }
       </nav>
       <wtv-library-detail [host]="self" />
+      <wtv-library-notifications [host]="self" />
       @if (searchOpen()) { <wtv-library-search [host]="self" /> }
       @if (categoryBrowserOpen()) { <wtv-library-categories [host]="self" /> }
       @if (homeLanguagePickerOpen()) { <wtv-library-home-languages [host]="self" /> }

@@ -1,0 +1,16 @@
+{
+  "name": "WalacTV",
+  "short_name": "WalacTV",
+  "description": "Películas, series y televisión en directo desde tu fuente privada.",
+  "lang": "es",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#101013",
+  "theme_color": "#101013",
+  "icons": [
+    { "src": "/favicon.png", "sizes": "128x128", "type": "image/png", "purpose": "any" },
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

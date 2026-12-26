@@ -56,10 +56,12 @@
           @if (host.nextEpisodeRatingText(); as rating) { <span class="next-episode-rating">★ {{ rating }}</span> }
         </p>
       </div>
-      <div class="next-episode-card-count" aria-hidden="true">
-        <span class="next-episode-card-count-label">{{ host.nextEpisodeCountdownLabel() }}</span>
-        <span class="next-episode-card-count-line"><i [style.width.%]="host.nextEpisodeCountdownPercent()"></i></span>
-      </div>
+      @if (host.nextEpisodeCountdownVisible()) {
+        <div class="next-episode-card-count" aria-hidden="true">
+          <span class="next-episode-card-count-label">{{ host.nextEpisodeCountdownLabel() }}</span>
+          <span class="next-episode-card-count-line"><i [style.width.%]="host.nextEpisodeCountdownPercent()"></i></span>
+        </div>
+      }
       <div class="next-episode-card-actions">
         <button class="next-episode-card-primary" type="button" [disabled]="host.nextEpisodeBusy()" (click)="host.playNextEpisode()">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg>

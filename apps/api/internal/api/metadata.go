@@ -54,21 +54,39 @@ type metadataGenre struct {
 	Name string `json:"name"`
 }
 
+type metadataSimilar struct {
+	TMDBID    int64  `json:"tmdbId"`
+	Kind      string `json:"kind"`
+	Title     string `json:"title"`
+	Year      int    `json:"year,omitempty"`
+	PosterURL string `json:"posterUrl,omitempty"`
+}
+
+type metadataNextEpisode struct {
+	Season  int    `json:"season"`
+	Episode int    `json:"episode"`
+	Name    string `json:"name,omitempty"`
+	AirDate string `json:"airDate,omitempty"`
+}
+
 type metadataRecord struct {
-	ID           int64            `json:"id"`
-	Kind         string           `json:"kind"`
-	Title        string           `json:"title,omitempty"`
-	Original     string           `json:"originalTitle,omitempty"`
-	Overview     string           `json:"overview,omitempty"`
-	ReleaseDate  string           `json:"releaseDate,omitempty"`
-	Year         int              `json:"year,omitempty"`
-	Genres       []metadataGenre  `json:"genres,omitempty"`
-	Runtime      int              `json:"runtime,omitempty"`
-	Rating       *float64         `json:"rating,omitempty"`
-	RatingSource string           `json:"ratingSource,omitempty"`
-	PosterURL    string           `json:"posterUrl,omitempty"`
-	BackdropURL  string           `json:"backdropUrl,omitempty"`
-	Credits      []metadataPerson `json:"credits,omitempty"`
+	ID           int64                `json:"id"`
+	Kind         string               `json:"kind"`
+	Title        string               `json:"title,omitempty"`
+	Original     string               `json:"originalTitle,omitempty"`
+	Overview     string               `json:"overview,omitempty"`
+	ReleaseDate  string               `json:"releaseDate,omitempty"`
+	Year         int                  `json:"year,omitempty"`
+	Genres       []metadataGenre      `json:"genres,omitempty"`
+	Runtime      int                  `json:"runtime,omitempty"`
+	Rating       *float64             `json:"rating,omitempty"`
+	RatingSource string               `json:"ratingSource,omitempty"`
+	PosterURL    string               `json:"posterUrl,omitempty"`
+	BackdropURL  string               `json:"backdropUrl,omitempty"`
+	Credits      []metadataPerson     `json:"credits,omitempty"`
+	TrailerKey   string               `json:"trailerKey,omitempty"`
+	NextEpisode  *metadataNextEpisode `json:"nextEpisode,omitempty"`
+	Similar      []metadataSimilar    `json:"similar,omitempty"`
 }
 
 type metadataResponse struct {
@@ -1309,6 +1327,51 @@ func (m *metadataService) allowUser(userID string) bool {
 	return true
 }
 
+func (m *metadataService) scheduleCanonicalArtwork(kind string, id int64) {
+	if m == nil || m.cfg.DB == nil || strings.TrimSpace(m.cfg.TMDBToken) == "" || id <= 0 || (kind != "movie" && kind != "series") {
+		return
+	}
+	key := fmt.Sprintf("artwork/%s/%d/%s", kind, id, metadataLanguage)
+	m.mu.Lock()
+	if m.flights == nil {
+		m.flights = make(map[string]chan struct{})
+	}
+	if m.flights[key] != nil {
+		m.mu.Unlock()
+		return
+	}
+	m.flights[key] = make(chan struct{})
+	m.mu.Unlock()
+	select {
+	case m.queued <- struct{}{}:
+	default:
+		m.mu.Lock()
+		delete(m.flights, key)
+		m.mu.Unlock()
+		return
+	}
+	started := m.startWork(5*time.Second, func(ctx context.Context) {
+		defer func() {
+			<-m.queued
+			m.mu.Lock()
+			delete(m.flights, key)
+			m.mu.Unlock()
+		}()
+		if m.checkCooldown(ctx) {
+			return
+		}
+		_ = m.canonicalFlight(ctx, fmt.Sprintf("details/%s/%d/%s", kind, id, metadataLanguage), func(loadCtx context.Context) metadataPublicData {
+			return m.loadCanonicalRecord(loadCtx, kind, id, metadataLanguage)
+		})
+	})
+	if !started {
+		<-m.queued
+		m.mu.Lock()
+		delete(m.flights, key)
+		m.mu.Unlock()
+	}
+}
+
 func (m *metadataService) refreshAsync(kind string, id int64, requested ...string) {
 	language := requestedMetadataLanguage(requested)
 	if strings.TrimSpace(m.cfg.TMDBToken) == "" {
@@ -1650,7 +1713,7 @@ func (m *metadataService) fetchDetailsForLanguage(ctx context.Context, kind stri
 	if kind == "series" {
 		path = fmt.Sprintf("/tv/%d", id)
 	}
-	payload, err := m.tmdbGET(ctx, path, url.Values{"language": {metadataLanguageFor(language)}, "append_to_response": {"credits,external_ids"}})
+	payload, err := m.tmdbGET(ctx, path, url.Values{"language": {metadataLanguageFor(language)}, "append_to_response": {"credits,external_ids,videos,recommendations,next_episode_to_air"}})
 	if err != nil {
 		return metadataDetails{}, err
 	}
@@ -1783,6 +1846,73 @@ func normalizeTMDBRecord(kind string, p map[string]any) metadataRecord {
 						r.Credits = append(r.Credits, metadataPerson{Name: name, Job: job})
 					}
 				}
+			}
+		}
+	}
+	if videos, ok := p["videos"].(map[string]any); ok {
+		if results, ok := videos["results"].([]any); ok {
+			for _, item := range results {
+				if v, ok := item.(map[string]any); ok {
+					key, _ := v["key"].(string)
+					site, _ := v["site"].(string)
+					videoType, _ := v["type"].(string)
+					if key == "" || len(key) > 64 || !strings.EqualFold(site, "YouTube") || !strings.EqualFold(videoType, "Trailer") {
+						continue
+					}
+					if !regexp.MustCompile(`^[A-Za-z0-9_-]{6,64}$`).MatchString(key) {
+						continue
+					}
+					r.TrailerKey = key
+					break
+				}
+			}
+		}
+	}
+	if kind == "series" {
+		if next, ok := p["next_episode_to_air"].(map[string]any); ok {
+			season, _ := numberID(next["season_number"])
+			episode, _ := numberID(next["episode_number"])
+			name, _ := next["name"].(string)
+			airDate, _ := next["air_date"].(string)
+			if season > 0 && episode > 0 {
+				r.NextEpisode = &metadataNextEpisode{Season: int(season), Episode: int(episode), Name: strings.TrimSpace(name), AirDate: strings.TrimSpace(airDate)}
+			}
+		}
+	}
+	if recommendations, ok := p["recommendations"].(map[string]any); ok {
+		if results, ok := recommendations["results"].([]any); ok {
+			for _, item := range results {
+				if len(r.Similar) >= 8 {
+					break
+				}
+				entry, ok := item.(map[string]any)
+				if !ok {
+					continue
+				}
+				id, _ := numberID(entry["id"])
+				if id <= 0 {
+					continue
+				}
+				suggestionKind := kind
+				if mediaType, _ := entry["media_type"].(string); mediaType == "movie" || mediaType == "tv" {
+					suggestionKind = "movie"
+					if mediaType == "tv" {
+						suggestionKind = "series"
+					}
+				}
+				title, _ := entry["title"].(string)
+				if title == "" {
+					title, _ = entry["name"].(string)
+				}
+				if strings.TrimSpace(title) == "" {
+					continue
+				}
+				date, _ := entry["release_date"].(string)
+				if date == "" {
+					date, _ = entry["first_air_date"].(string)
+				}
+				poster, _ := entry["poster_path"].(string)
+				r.Similar = append(r.Similar, metadataSimilar{TMDBID: id, Kind: suggestionKind, Title: strings.TrimSpace(title), Year: yearFromDate(date), PosterURL: tmdbImage(poster)})
 			}
 		}
 	}

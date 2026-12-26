@@ -11,20 +11,24 @@ import { CatalogNavigationContext, CatalogViewStateService } from '../../core/ca
 import { ContentRoutes } from '../../core/content-routes';
 import { LocalStorageService } from '../../core/local-storage.service';
 import { TraktDeviceAuthService } from '../../core/trakt-device-auth.service';
+import { PlaybackPreferencesService } from '../../core/playback-preferences.service';
 import { LibraryHomeComponent } from './library-home.component';
 import { LibraryFavoritesComponent } from './library-favorites.component';
 import { LibrarySettingsComponent } from './library-settings.component';
 import { LibraryCatalogComponent } from './library-catalog.component';
+import { LibraryEventsComponent } from './library-events.component';
 import { LibraryDetailComponent } from './library-detail.component';
 import { LibrarySearchComponent } from './library-search.component';
 import { LibraryCategoriesComponent } from './library-categories.component';
 import { LibraryHomeLanguagesComponent } from './library-home-languages.component';
+import { LibraryNotificationsComponent } from './library-notifications.component';
 import { displayMediaTitle, inferMediaQuality } from '../../core/media-info';
-import { AccountLanguageOption, AdminUser, CatalogItem, CatalogKind, CatalogLanguage, CatalogStatus, Category, DiscoveryPage, Episode, Favorite, LibraryItemAction, LibraryItemState, LibrarySection, LiveGuide, LiveGuideProgram, MetadataEpisode, MetadataResponse, PlaybackKind, Progress, ProgressResponse, RuntimeVersion, SeriesContinuation, SeriesFollow, Source, SpanishMetadata, TraktStatus } from '../../models';
+import { AccountLanguageOption, AdminUser, AppNotification, CatalogItem, CatalogKind, CatalogLanguage, CatalogStatus, Category, ContentFeedback, DiscoveryPage, Episode, Favorite, HomeRowPreference, LibraryItemAction, LibraryItemState, LibrarySection, ListKind, LiveGuide, LiveGuideProgram, MetadataEpisode, MetadataResponse, PlaybackKind, Progress, ProgressResponse, Reminder, RuntimeVersion, SeriesContinuation, SeriesFollow, Source, SpanishMetadata, TraktStatus, UserList, UserListItem } from '../../models';
 
 const SECTIONS: { id: LibrarySection; label: string; shortLabel?: string; glyph: string; group: string }[] = [
   { id: 'home', label: 'Inicio', glyph: 'home', group: 'Explorar' },
   { id: 'live', label: 'En directo', shortLabel: 'Directo', glyph: 'live', group: 'Explorar' },
+  { id: 'events', label: 'Eventos', glyph: 'calendar', group: 'Explorar' },
   { id: 'movie', label: 'Películas', glyph: 'movie', group: 'Explorar' },
   { id: 'series', label: 'Series', glyph: 'series', group: 'Explorar' },
   { id: 'favorites', label: 'Mi lista', glyph: 'heart', group: 'Explorar' },
@@ -55,7 +59,7 @@ const HOME_COPY: Record<string, Record<string, string>> = {
     movie: 'Película', seriesSingular: 'Serie',
     viewOptions: 'Ver ficha', explore: 'Explorar', moviesLower: 'películas', seriesLower: 'series', traktProgress: 'Progreso de Trakt',
     resumePlayback: 'Progreso', continueWatching: 'Seguir viendo', search: 'Buscar', inCatalogToContinue: 'en el catálogo para continuar',
-    searchInCatalog: 'Buscar en el catálogo', continueExact: 'Continuar reproducción', chooseVersion: 'Buscar y elegir versión', openingProgress: 'Abriendo…', loadingRecommendations: 'Cargando recomendaciones', updatingRecommendations: 'Actualizando recomendaciones…',
+    searchInCatalog: 'Buscar en el catálogo', continueExact: 'Continuar reproducción', chooseVersion: 'Buscar y elegir versión', openingProgress: 'Abriendo…', viewDetails: 'Ver detalles', loadingRecommendations: 'Cargando recomendaciones', updatingRecommendations: 'Actualizando recomendaciones…',
     viewingActions: 'Acciones', markWatched: 'Marcar visto', markUnwatched: 'Marcar como no visto', hideContinue: 'Quitar de Seguir viendo', restartPlayback: 'Empezar desde cero', loadingLibraryState: 'Cargando estado…', retryLibraryState: 'Reintentar', refreshTraktState: 'Actualizar Trakt', stateWatched: 'Visto', stateUnwatched: 'No visto', stateHidden: 'Oculto de Seguir viendo', stateVisible: 'Visible en Seguir viendo', localOnly: 'Solo local; Trakt no está actualizado.', noActions: 'Sin acciones de visionado guardadas.', syncPending: 'Pendiente de envío a Trakt.', syncComplete: 'Sincronizado con Trakt.', syncFailed: 'Falló Trakt; guardado local.',
     someRecommendationsFailed: 'No se cargaron algunas recomendaciones.', updating: 'Actualizando…', retry: 'Reintentar', viewCatalog: 'Ver catálogo',
     scrollForMore: 'desplázate horizontalmente para ver más títulos', recommendationsUnavailable: 'No se pudieron cargar las recomendaciones',
@@ -71,7 +75,7 @@ const HOME_COPY: Record<string, Record<string, string>> = {
     movie: 'Película', seriesSingular: 'Serie',
     viewOptions: 'Ver ficha', explore: 'Explorar', moviesLower: 'películas', seriesLower: 'series', traktProgress: 'Progreso de Trakt',
     resumePlayback: 'Progreso', continueWatching: 'Continuar viendo', search: 'Buscar', inCatalogToContinue: 'en el catálogo para continuar',
-    searchInCatalog: 'Buscar en el catálogo', continueExact: 'Continuar reproducción', chooseVersion: 'Buscar y elegir versión', openingProgress: 'Abriendo…', loadingRecommendations: 'Actualizando recomendaciones…',
+    searchInCatalog: 'Buscar en el catálogo', continueExact: 'Continuar reproducción', chooseVersion: 'Buscar y elegir versión', openingProgress: 'Abriendo…', viewDetails: 'Ver detalles', loadingRecommendations: 'Actualizando recomendaciones…',
     viewingActions: 'Acciones', markWatched: 'Marcar visto', markUnwatched: 'Marcar como no visto', hideContinue: 'Quitar de Continuar viendo', restartPlayback: 'Empezar desde cero', loadingLibraryState: 'Cargando estado…', retryLibraryState: 'Reintentar', refreshTraktState: 'Actualizar Trakt', stateWatched: 'Visto', stateUnwatched: 'No visto', stateHidden: 'Oculto de Continuar viendo', stateVisible: 'Visible en Continuar viendo', localOnly: 'Solo local; Trakt no está actualizado.', noActions: 'Sin acciones de visionado guardadas.', syncPending: 'Pendiente de envío a Trakt.', syncComplete: 'Sincronizado con Trakt.', syncFailed: 'Falló Trakt; guardado local.',
     someRecommendationsFailed: 'No se cargaron algunas recomendaciones.', updating: 'Actualizando…', retry: 'Reintentar', viewCatalog: 'Ver catálogo',
     scrollForMore: 'desplázate horizontalmente para ver más títulos', recommendationsUnavailable: 'No se pudieron cargar las recomendaciones',
@@ -87,7 +91,7 @@ const HOME_COPY: Record<string, Record<string, string>> = {
     movie: 'Movie', seriesSingular: 'Series',
     viewOptions: 'View details', explore: 'Explore', moviesLower: 'movies', seriesLower: 'series', traktProgress: 'Trakt progress',
     resumePlayback: 'Progress', continueWatching: 'Continue watching', search: 'Search', inCatalogToContinue: 'in the catalog to continue',
-    searchInCatalog: 'Find in catalog', continueExact: 'Continue playback', chooseVersion: 'Find and choose a version', openingProgress: 'Opening…', loadingRecommendations: 'Loading recommendations', updatingRecommendations: 'Updating recommendations…',
+    searchInCatalog: 'Find in catalog', continueExact: 'Continue playback', chooseVersion: 'Find and choose a version', openingProgress: 'Opening…', viewDetails: 'View details', loadingRecommendations: 'Loading recommendations', updatingRecommendations: 'Updating recommendations…',
     viewingActions: 'Actions', markWatched: 'Mark watched', markUnwatched: 'Mark as unwatched', hideContinue: 'Remove from Continue watching', restartPlayback: 'Start over', loadingLibraryState: 'Loading state…', retryLibraryState: 'Retry', refreshTraktState: 'Refresh Trakt', stateWatched: 'Watched', stateUnwatched: 'Not watched', stateHidden: 'Hidden from Continue watching', stateVisible: 'Visible in Continue watching', localOnly: 'Local only; Trakt is not up to date.', noActions: 'No viewing actions saved yet.', syncPending: 'Waiting to sync with Trakt.', syncComplete: 'Synced with Trakt.', syncFailed: 'Trakt sync failed; saved locally.',
     someRecommendationsFailed: 'Some recommendations failed to load.', updating: 'Updating…', retry: 'Retry', viewCatalog: 'View catalog',
     scrollForMore: 'scroll horizontally to see more titles', recommendationsUnavailable: 'Recommendations could not be loaded',
@@ -102,7 +106,7 @@ const HOME_COPY: Record<string, Record<string, string>> = {
 @Component({
   selector: 'wtv-library',
   standalone: true,
-  imports: [FormsModule, RouterLink, LibraryHomeComponent, LibraryFavoritesComponent, LibrarySettingsComponent, LibraryCatalogComponent, LibraryDetailComponent, LibrarySearchComponent, LibraryCategoriesComponent, LibraryHomeLanguagesComponent],
+  imports: [FormsModule, RouterLink, LibraryHomeComponent, LibraryFavoritesComponent, LibrarySettingsComponent, LibraryCatalogComponent, LibraryEventsComponent, LibraryDetailComponent, LibrarySearchComponent, LibraryCategoriesComponent, LibraryHomeLanguagesComponent, LibraryNotificationsComponent],
   templateUrl: './library.component.html',
   styleUrl: './library.component.css',
 })
@@ -120,6 +124,7 @@ export class LibraryComponent implements OnInit {
   readonly contentRoutes = inject(ContentRoutes);
   private readonly injector = inject(Injector);
   private readonly storage = inject(LocalStorageService);
+  readonly playbackPrefs = inject(PlaybackPreferencesService);
   readonly viewState = inject(CatalogViewStateService);
   private readonly destroyRef = inject(DestroyRef);
   readonly sections = SECTIONS;
@@ -291,6 +296,23 @@ export class LibraryComponent implements OnInit {
   readonly favoriteActionError = signal('');
   readonly favoriteOpening = signal('');
   readonly favoriteBusyKeys = signal<Record<string, boolean>>({});
+  readonly lists = signal<UserList[]>([]);
+  readonly listsLoading = signal(false);
+  readonly listsLoaded = signal(false);
+  readonly listsError = signal('');
+  readonly listActionError = signal('');
+  readonly listActionNotice = signal('');
+  readonly listBusy = signal(false);
+  readonly homeRowPrefs = signal<HomeRowPreference[]>([]);
+  readonly contentFeedback = signal<Record<string, ContentFeedback>>({});
+  readonly contentFeedbackError = signal('');
+  readonly notifications = signal<AppNotification[]>([]);
+  readonly notificationsOpen = signal(false);
+  readonly notificationsLoading = signal(false);
+  readonly notificationsError = signal('');
+  readonly reminders = signal<Reminder[]>([]);
+  readonly notificationBusy = signal('');
+  readonly unreadNotifications = computed(() => this.notifications().filter(item => !item.read).length);
   readonly seriesFollows = signal<SeriesFollow[]>([]);
   readonly seriesFollowsLoading = signal(false);
   readonly seriesFollowsLoaded = signal(false);
@@ -378,6 +400,7 @@ export class LibraryComponent implements OnInit {
   private progressArtworkRetried = false;
   private categoryRequest?: Subscription;
   private favoritesRequest?: Subscription;
+  private listsRequest?: Subscription;
   private facetGeneration = 0;
   private preferencesRequest?: Subscription;
   private traktStatusRequest?: Subscription;
@@ -424,6 +447,7 @@ export class LibraryComponent implements OnInit {
   private verifiedCatalogOriginRoute = '';
   private checkingCatalogOriginRoute = '';
   private catalogLinkRejected = false;
+  private catalogLanguageAuto = false;
 
   constructor() {
     this.destroyRef.onDestroy(() => { this.destroyed = true; this.restoreDetailScroll(); if (this.searchTimer) clearTimeout(this.searchTimer); if (this.liveGuideTimer) clearTimeout(this.liveGuideTimer); if (this.progressArtworkRetryTimer) clearTimeout(this.progressArtworkRetryTimer); this.traktStatusRequest?.unsubscribe(); this.versionsRequest?.unsubscribe(); this.liveGuideRequest?.unsubscribe(); this.liveGuidesRequest?.unsubscribe(); });
@@ -493,6 +517,8 @@ export class LibraryComponent implements OnInit {
   }
 
   ngOnInit(): void {
+    this.playbackPrefs.load();
+    this.loadHomePersonalization();
     this.restoreLiveLayoutPreference();
     this.restoreStartSectionPreference();
     this.restoreCatalogSortPreference();
@@ -657,7 +683,7 @@ export class LibraryComponent implements OnInit {
         this.progressPreferenceDraft.set(result.progressSource || value);
         this.progressSourceSaving.set(false);
         this.progressSourceNotice.set(value === 'trakt' ? 'Progreso sincronizado con Trakt.' : 'Progreso guardado en WalacTV.');
-        this.loadProgress();
+        this.loadProgress(true);
       },
       error: () => {
         this.progressPreferenceDraft.set(this.progressPreference());
@@ -682,6 +708,24 @@ export class LibraryComponent implements OnInit {
     if (selected.length) return selected;
     const base = this.homeCatalogLanguage();
     return base === 'es-es' || base === 'es-419' ? [base, 'es'] : [base];
+  }
+
+  private catalogLanguageFallbacks(): string[] {
+    const active = this.activeHomeLanguages().map(language => language.trim().toLowerCase()).filter(Boolean);
+    const fallbacks = [...active];
+    for (const language of active) {
+      if ((language === 'es-es' || language === 'es-419') && !fallbacks.includes('es')) fallbacks.push('es');
+    }
+    return fallbacks;
+  }
+
+  private defaultCatalogLanguage(): string {
+    return (this.activeHomeLanguages()[0] || this.homeCatalogLanguage() || 'es-es').trim().toLowerCase();
+  }
+
+  private applyDefaultCatalogLanguage(): void {
+    this.languageId.set(this.defaultCatalogLanguage());
+    this.catalogLanguageAuto = true;
   }
 
   homeLanguageFilterLabel(): string {
@@ -957,8 +1001,14 @@ export class LibraryComponent implements OnInit {
       this.catalogLinkRejected = false;
       let discoveryPageReset = false;
       const canonicalizingCatalogUrl = this.pendingCatalogUrl === this.router.url;
+      const catalogSection = catalogRoute.section === 'live' || catalogRoute.section === 'movie' || catalogRoute.section === 'series';
+      const automaticLanguage = catalogSection && !catalogRoute.languageAll && !catalogRoute.languageId;
+      const effectiveLanguage = catalogSection
+        ? catalogRoute.languageAll ? '' : catalogRoute.languageId || this.defaultCatalogLanguage()
+        : '';
+      const preserveAutoLanguage = canonicalizingCatalogUrl && this.catalogLanguageAuto && this.languageId() === effectiveLanguage;
       const contextMatches = restoredContext && context?.section === catalogRoute.section && context.search === catalogRoute.search
-        && context.languageId === catalogRoute.languageId && context.categoryId === catalogRoute.categoryId && context.page === catalogRoute.page
+        && context.languageId === effectiveLanguage && context.categoryId === catalogRoute.categoryId && context.page === catalogRoute.page
         && context.otherContent === catalogRoute.otherContent && context.discoveryGenre === catalogRoute.discoveryGenre
         && context.discoverySearch === catalogRoute.discoverySearch;
       if (!contextMatches) {
@@ -968,7 +1018,8 @@ export class LibraryComponent implements OnInit {
       this.section.set(catalogRoute.section);
       this.search.set(catalogRoute.search);
       this.searchDraft.set(catalogRoute.search);
-      this.languageId.set(catalogRoute.languageId);
+      this.languageId.set(effectiveLanguage);
+      this.catalogLanguageAuto = preserveAutoLanguage || automaticLanguage;
       this.categoryId.set(catalogRoute.categoryId);
       this.otherContent.set(catalogRoute.otherContent);
       this.liveView.set(contextMatches && context?.liveView ? context.liveView : catalogRoute.liveView);
@@ -989,7 +1040,7 @@ export class LibraryComponent implements OnInit {
       routeSection = catalogRoute.section;
       if ((catalogRoute.invalidParameters || discoveryPageReset) && !this.sourcesFailed()) void this.navigateCatalogRoute(true);
     } else if (screen === 'home') {
-      this.section.set('home'); this.search.set(''); this.searchDraft.set(''); this.categoryId.set(''); this.languageId.set(''); this.page.set(1); this.otherContent.set(false);
+      this.section.set('home'); this.search.set(''); this.searchDraft.set(''); this.categoryId.set(''); this.languageId.set(''); this.catalogLanguageAuto = false; this.page.set(1); this.otherContent.set(false);
       this.viewState.discoveryMode.set(false); this.viewState.discoveryGenre.set(''); this.viewState.discoverySearch.set(''); this.viewState.discoverySearchDraft.set('');
       this.viewState.discoveryCursors.set([]); this.viewState.discoveryNextCursor.set(''); this.viewState.discoveryHasMore.set(false); this.viewState.discoveryPartial.set(false);
       routeSection = 'home';
@@ -1008,7 +1059,7 @@ export class LibraryComponent implements OnInit {
     }
     if (this.source() && routeSection === 'home') this.loadHome();
     else if (this.source() && routeSection && ['live', 'movie', 'series'].includes(routeSection)) this.loadCatalog();
-    else if (routeSection === 'favorites') this.loadFavorites();
+    else if (routeSection === 'favorites') { this.loadFavorites(); this.loadProgress(); this.loadLists(); }
     if (this.source() && (routeSection === 'settings' || routeSection === 'favorites')) this.pollCatalogStatus();
   }
 
@@ -1052,7 +1103,10 @@ export class LibraryComponent implements OnInit {
     if (restored) this.searchDraft.set(this.search());
     if (!restored) {
       this.viewState.section.set(ref.kind);
-      this.categoryId.set(''); this.languageId.set(''); this.search.set(''); this.searchDraft.set(''); this.page.set(1);
+      this.categoryId.set('');
+      if (ref.kind === 'movie' || ref.kind === 'series') this.applyDefaultCatalogLanguage();
+      else { this.languageId.set(''); this.catalogLanguageAuto = false; }
+      this.search.set(''); this.searchDraft.set(''); this.page.set(1);
       this.viewState.discoveryMode.set(false); this.viewState.discoveryGenre.set(''); this.viewState.discoverySearch.set(''); this.viewState.discoverySearchDraft.set('');
       this.viewState.discoveryCursors.set([]); this.viewState.discoveryNextCursor.set(''); this.viewState.discoveryHasMore.set(false); this.viewState.discoveryPartial.set(false); this.viewState.discoveryStatus.set('ready');
       this.viewState.categories.set([]); this.items.set([]); this.total.set(0);
@@ -1361,6 +1415,7 @@ export class LibraryComponent implements OnInit {
     this.searchDraft.set(text);
     this.categoryId.set('');
     this.languageId.set('');
+    this.catalogLanguageAuto = false;
     this.liveView.set('all');
     this.page.set(1);
     this.error.set('');
@@ -1382,6 +1437,7 @@ export class LibraryComponent implements OnInit {
       section,
       search: this.search(),
       languageId: this.languageId(),
+      languageAll: !this.languageId(),
       categoryId: this.categoryId(),
       page: this.page(),
       otherContent: this.otherContent(),
@@ -1422,7 +1478,7 @@ export class LibraryComponent implements OnInit {
     if (section === 'settings') { this.loadTraktStatus(); this.loadAdminUsers(); }
     if (section === 'home' && this.source()) this.loadHome();
     else if (['live', 'movie', 'series'].includes(section) && this.source()) this.loadCatalog();
-    else if (section === 'favorites') this.loadFavorites();
+    else if (section === 'favorites') { this.loadFavorites(); this.loadProgress(); this.loadLists(); }
     if (this.source() && (section === 'settings' || section === 'favorites')) this.pollCatalogStatus();
   }
 
@@ -1444,6 +1500,8 @@ export class LibraryComponent implements OnInit {
       const wasDiscoveryType = this.section() === 'movie' || this.section() === 'series';
       const isDiscoveryType = section === 'movie' || section === 'series';
       this.search.set(''); this.searchDraft.set(''); this.categoryId.set(''); this.languageId.set(''); this.page.set(1);
+      this.catalogLanguageAuto = false;
+      if (section === 'live' || section === 'movie' || section === 'series') this.applyDefaultCatalogLanguage();
       if (wasDiscoveryType && isDiscoveryType) {
         this.viewState.discoveryCursors.set([]); this.viewState.discoveryNextCursor.set(''); this.viewState.discoveryHasMore.set(false); this.viewState.discoveryPartial.set(false); this.items.set([]);
       }
@@ -1625,7 +1683,7 @@ export class LibraryComponent implements OnInit {
     if (this.traktBusy()) return;
     this.traktBusy.set(true); this.traktError.set('');
     this.api.disconnectTrakt().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-      next: () => { this.traktDeviceAuth.reset(); this.setTraktDisconnectedStatus(); this.traktBusy.set(false); this.cancelTraktPreference(); this.progressPreference.set('local'); this.progressPreferenceDraft.set('local'); this.progressSourceNotice.set('Progreso guardado en WalacTV.'); this.loadProgress(); },
+      next: () => { this.traktDeviceAuth.reset(); this.setTraktDisconnectedStatus(); this.traktBusy.set(false); this.cancelTraktPreference(); this.progressPreference.set('local'); this.progressPreferenceDraft.set('local'); this.progressSourceNotice.set('Progreso guardado en WalacTV.'); this.loadProgress(true); },
       error: () => { this.traktBusy.set(false); this.traktError.set('No se pudo desconectar Trakt.'); },
     });
   }
@@ -1678,7 +1736,7 @@ export class LibraryComponent implements OnInit {
       : { sourceType: 'xtream' as const, serverUrl: this.providerServerUrl.trim(), username: this.providerUsername, password: this.providerPassword };
     this.busy.set(true); this.error.set('');
     this.api.connect(payload).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-      next: source => { this.cancelSavedLiveChannels(); this.providerSourceType = 'xtream'; this.providerServerUrl = ''; this.providerUsername = ''; this.providerPassword = ''; this.providerPlaylistUrl = ''; this.providerMaxConnections = 1; this.sourceMaxConnectionsError.set(''); this.sourceMaxConnectionsNotice.set(''); this.viewState.setSourceId(source.id); this.resetHomeForSource(); this.languages.set([]); this.catalogStatus.set(null); this.contentUrls.set({}); this.favorites.set([]); this.progress.set([]); this.libraryStates.set({}); this.seriesFollows.set([]); this.seriesFollowsLoaded.set(false); this.source.set(source); this.sources.set([source]); this.notice.set(source.label === 'Lista M3U' ? 'Lista M3U conectada.' : 'Cuenta conectada.'); if (this.section() === 'home') { this.loadHome(); this.loadFavorites(); } else { this.loadCatalog(); this.loadLibrary(); } this.pollCatalogStatus(); },
+      next: source => { this.cancelSavedLiveChannels(); this.providerSourceType = 'xtream'; this.providerServerUrl = ''; this.providerUsername = ''; this.providerPassword = ''; this.providerPlaylistUrl = ''; this.providerMaxConnections = 1; this.sourceMaxConnectionsError.set(''); this.sourceMaxConnectionsNotice.set(''); this.viewState.setSourceId(source.id); this.resetHomeForSource(); this.languages.set([]); this.catalogStatus.set(null); this.contentUrls.set({}); this.favorites.set([]); this.progress.set([]); this.libraryStates.set({}); this.seriesFollows.set([]); this.seriesFollowsLoaded.set(false); this.source.set(source); this.sources.set([source]); this.notice.set(source.label === 'Lista M3U' ? 'Lista M3U conectada.' : 'Cuenta conectada.'); const section = this.section(); if (section === 'home') { this.loadProgress(true); this.loadHome(); this.loadFavorites(); } else { if (section === 'live' || section === 'movie' || section === 'series') this.applyDefaultCatalogLanguage(); else this.catalogLanguageAuto = false; this.loadCatalog(); this.loadLibrary(true); } this.pollCatalogStatus(); },
       error: err => { this.providerPassword = ''; this.error.set(this.safeMessage(err, payload.sourceType === 'm3u' ? 'No se pudo conectar. Revisa la URL de la lista.' : 'No se pudo conectar. Revisa el servidor y las credenciales.')); this.busy.set(false); },
       complete: () => this.busy.set(false),
     });
@@ -2053,10 +2111,17 @@ export class LibraryComponent implements OnInit {
         this.languages.set(languages.languages);
         const selectedLanguage = this.languageId();
         if (selectedLanguage && !languages.languages.some(language => language.id === selectedLanguage)) {
-          this.languageId.set('');
+          const automatic = this.catalogLanguageAuto;
+          const fallback = automatic
+            ? this.catalogLanguageFallbacks()
+              .map(candidate => languages.languages.find(language => language.id.toLowerCase() === candidate))
+              .find((language): language is CatalogLanguage => !!language)
+            : undefined;
+          this.languageId.set(fallback?.id || '');
+          this.catalogLanguageAuto = automatic && !!fallback;
           this.categoryId.set('');
           this.categories.set([]);
-          this.catalogNavigationNotice.set('Idioma no disponible; se omitió. Filtros conservados.');
+          if (!automatic) this.catalogNavigationNotice.set('Idioma no disponible; se omitió. Filtros conservados.');
           // Let the canonical URL navigation trigger the single reload of
           // status/facets/items for the corrected filter.
           void this.navigateCatalogRoute(true, true);
@@ -2128,6 +2193,7 @@ export class LibraryComponent implements OnInit {
     this.categoryRequest?.unsubscribe();
     this.itemsRequest?.unsubscribe();
     this.busy.set(false);
+    this.catalogLanguageAuto = false;
     this.languageId.set(id);
     this.categoryId.set('');
     this.page.set(1);
@@ -2216,6 +2282,7 @@ export class LibraryComponent implements OnInit {
 
   clearCatalogFilters(): void {
     this.commitSearchDraft();
+    this.catalogLanguageAuto = false;
     this.languageId.set('');
     this.categoryId.set('');
     this.viewState.discoveryGenre.set('');
@@ -2719,6 +2786,9 @@ export class LibraryComponent implements OnInit {
     const entry = this.detailEpisodeProgressEntry(episode);
     return !!entry && (entry.watched === true || this.progressPercent(entry) >= 95);
   }
+  blurUnwatchedEpisode(episode: Episode): boolean {
+    return !!this.playbackPrefs.preferences().blurUnwatched && !this.detailEpisodeWatched(episode);
+  }
   detailContinueEpisode(): Episode | null {
     if (this.detailFor()?.kind !== 'series') return null;
     const episodes = this.episodes();
@@ -2881,7 +2951,7 @@ export class LibraryComponent implements OnInit {
   private loadHome(force = false, refreshProgress = true): void {
     const source = this.source();
     if (!source) { this.resetHomeForSource(); return; }
-    if (refreshProgress) this.loadProgress();
+    if (refreshProgress) this.loadProgress(force);
     const languages = this.activeHomeLanguages();
     const languageKey = languages.join(',');
     const catalogVersion = this.catalogStatus()?.lastSucceededAt || this.catalogStatus()?.updatedAt || '';
@@ -3071,11 +3141,255 @@ export class LibraryComponent implements OnInit {
   hasFeaturedPoster(featured: CatalogItem): boolean { return !!(featured.imageUrl || this.homeFeaturedMetadata()?.posterUrl || featured.fallbackImageUrl); }
   retryHome(): void { this.loadHome(true, true); }
 
-  loadLibrary(): void {
+  loadLibrary(forceProgress = false): void {
     this.loadFavorites();
-    this.loadProgress();
+    this.loadProgress(forceProgress);
+    this.loadLists();
   }
-  private loadProgress(): void {
+  loadLists(force = false): void {
+    if (!force && (this.listsLoading() || this.listsLoaded())) return;
+    this.listsRequest?.unsubscribe();
+    this.listsLoading.set(true);
+    this.listsError.set('');
+    this.listsRequest = this.api.lists().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: ({ lists }) => {
+        this.lists.set(lists);
+        this.listsLoaded.set(true);
+        this.listsLoading.set(false);
+        this.listsError.set('');
+      },
+      error: err => {
+        this.listsError.set(this.safeMessage(err, 'No se pudieron cargar las listas.'));
+        this.listsLoading.set(false);
+      },
+    });
+  }
+  private async reloadLists(): Promise<void> {
+    const { lists } = await firstValueFrom(this.api.lists());
+    this.lists.set(lists);
+    this.listsLoaded.set(true);
+    this.listsError.set('');
+  }
+  async createUserList(title: string, note: string): Promise<UserList | null> {
+    if (this.listBusy()) return null;
+    this.listBusy.set(true); this.listActionError.set(''); this.listActionNotice.set('');
+    try {
+      const list = await firstValueFrom(this.api.createList(title.trim(), note.trim()));
+      await this.reloadLists();
+      this.listActionNotice.set('Lista creada');
+      return list;
+    } catch (err) {
+      this.listActionError.set(this.safeMessage(err, 'No se pudo crear la lista.'));
+      return null;
+    } finally {
+      this.listBusy.set(false);
+    }
+  }
+  async updateUserList(id: string, title: string, note: string): Promise<boolean> {
+    if (this.listBusy()) return false;
+    this.listBusy.set(true); this.listActionError.set(''); this.listActionNotice.set('');
+    try {
+      await firstValueFrom(this.api.updateList(id, title.trim(), note.trim()));
+      await this.reloadLists();
+      this.listActionNotice.set('Lista actualizada');
+      return true;
+    } catch (err) {
+      this.listActionError.set(this.safeMessage(err, 'No se pudo guardar la lista.'));
+      return false;
+    } finally {
+      this.listBusy.set(false);
+    }
+  }
+  async deleteUserList(id: string): Promise<boolean> {
+    if (this.listBusy()) return false;
+    this.listBusy.set(true); this.listActionError.set(''); this.listActionNotice.set('');
+    try {
+      await firstValueFrom(this.api.deleteList(id));
+      await this.reloadLists();
+      this.listActionNotice.set('Lista eliminada');
+      return true;
+    } catch (err) {
+      this.listActionError.set(this.safeMessage(err, 'No se pudo eliminar la lista.'));
+      return false;
+    } finally {
+      this.listBusy.set(false);
+    }
+  }
+  private listItemFor(list: UserList, contentKey: string): UserListItem | undefined {
+    return list.items.find(item => item.contentKey === contentKey);
+  }
+  async toggleContentInList(listId: string, contentKey: string, title: string, kind: ListKind): Promise<boolean> {
+    if (this.listBusy()) return false;
+    const list = this.lists().find(candidate => candidate.id === listId);
+    if (!list) return false;
+    this.listBusy.set(true); this.listActionError.set(''); this.listActionNotice.set('');
+    try {
+      const existing = this.listItemFor(list, contentKey);
+      if (existing) await firstValueFrom(this.api.removeListItem(listId, existing.id));
+      else await firstValueFrom(this.api.addListItem(listId, contentKey, title, kind));
+      await this.reloadLists();
+      this.listActionNotice.set(existing ? 'Quitado de la lista' : 'Añadido a la lista');
+      return true;
+    } catch (err) {
+      this.listActionError.set(this.safeMessage(err, 'No se pudo actualizar la lista.'));
+      return false;
+    } finally {
+      this.listBusy.set(false);
+    }
+  }
+  async removeListItem(listId: string, itemId: string): Promise<boolean> {
+    if (this.listBusy()) return false;
+    this.listBusy.set(true); this.listActionError.set(''); this.listActionNotice.set('');
+    try {
+      await firstValueFrom(this.api.removeListItem(listId, itemId));
+      await this.reloadLists();
+      this.listActionNotice.set('Título quitado de la lista');
+      return true;
+    } catch (err) {
+      this.listActionError.set(this.safeMessage(err, 'No se pudo quitar el título de la lista.'));
+      return false;
+    } finally {
+      this.listBusy.set(false);
+    }
+  }
+  listContains(list: UserList, contentKey: string): boolean { return !!this.listItemFor(list, contentKey); }
+  loadHomePersonalization(): void {
+    this.loadNotifications();
+    this.loadReminders();
+    this.api.homePreferences().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: ({ rows }) => this.homeRowPrefs.set(Array.isArray(rows) ? rows : []),
+      error: () => undefined,
+    });
+    this.api.contentFeedback().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: ({ feedback }) => {
+        const map: Record<string, ContentFeedback> = {};
+        for (const item of feedback || []) if (item.contentKey) map[item.contentKey] = item;
+        this.contentFeedback.set(map);
+      },
+      error: () => undefined,
+    });
+  }
+  async saveHomeRows(rows: HomeRowPreference[]): Promise<boolean> {
+    const previous = this.homeRowPrefs();
+    this.homeRowPrefs.set(rows);
+    try {
+      const saved = await firstValueFrom(this.api.saveHomePreferences(rows));
+      this.homeRowPrefs.set(saved.rows || rows);
+      return true;
+    } catch (err) {
+      this.homeRowPrefs.set(previous);
+      this.notice.set(this.safeMessage(err, 'No se pudieron guardar las preferencias de Inicio.'));
+      return false;
+    }
+  }
+  feedbackFor(contentKey?: string): ContentFeedback {
+    if (!contentKey) return { contentKey: '', liked: false, disliked: false, seen: false, dismissed: false };
+    return this.contentFeedback()[contentKey] || { contentKey, liked: false, disliked: false, seen: false, dismissed: false };
+  }
+  isContentDismissed(contentKey?: string): boolean { return !!contentKey && !!this.contentFeedback()[contentKey]?.dismissed; }
+  async setContentFeedback(contentKey: string, patch: Partial<Pick<ContentFeedback, 'liked' | 'disliked' | 'seen' | 'dismissed'>>): Promise<void> {
+    if (!contentKey) return;
+    this.contentFeedbackError.set('');
+    const previous = this.feedbackFor(contentKey);
+    const next: ContentFeedback = { ...previous, ...patch };
+    if (patch.liked === true) next.disliked = false;
+    if (patch.disliked === true) next.liked = false;
+    this.contentFeedback.update(map => ({ ...map, [contentKey]: next }));
+    try {
+      const saved = await firstValueFrom(this.api.saveContentFeedback(contentKey, patch));
+      this.contentFeedback.update(map => ({ ...map, [contentKey]: saved }));
+    } catch (err) {
+      this.contentFeedback.update(map => ({ ...map, [contentKey]: previous }));
+      this.contentFeedbackError.set(this.safeMessage(err, 'No se pudo guardar la valoración.'));
+    }
+  }
+  openSimilarSuggestion(title: string, kind: 'movie' | 'series'): void {
+    if (!title) return;
+    this.clearDetail();
+    this.searchCatalogTitle(title, kind === 'series' ? 'series' : 'movie');
+  }
+  loadNotifications(force = false): void {
+    if (this.notificationsLoading() && !force) return;
+    this.notificationsLoading.set(true);
+    this.api.notifications().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: ({ notifications }) => {
+        this.notifications.set(Array.isArray(notifications) ? notifications : []);
+        this.notificationsError.set('');
+        this.notificationsLoading.set(false);
+      },
+      error: err => {
+        this.notificationsLoading.set(false);
+        this.notificationsError.set(this.safeMessage(err, 'No se pudieron cargar los avisos.'));
+      },
+    });
+  }
+  loadReminders(): void {
+    this.api.reminders().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: ({ reminders }) => this.reminders.set(Array.isArray(reminders) ? reminders : []),
+      error: () => undefined,
+    });
+  }
+  openNotifications(): void {
+    this.notificationsOpen.set(true);
+    this.notificationsError.set('');
+    this.loadNotifications(true);
+    this.loadReminders();
+  }
+  closeNotifications(): void { this.notificationsOpen.set(false); }
+  hasReminder(kind: 'series' | 'event', key: string): boolean {
+    return this.reminders().some(item => item.kind === kind && item.key === key);
+  }
+  async markNotificationRead(notification: AppNotification): Promise<void> {
+    if (notification.read || this.notificationBusy()) return;
+    this.notifications.update(items => items.map(item => item.id === notification.id ? { ...item, read: true } : item));
+    try { await firstValueFrom(this.api.markNotificationRead(notification.id)); }
+    catch { this.notifications.update(items => items.map(item => item.id === notification.id ? { ...item, read: false } : item)); }
+  }
+  async markAllNotificationsRead(): Promise<void> {
+    if (this.notificationBusy()) return;
+    this.notificationBusy.set('all');
+    const previous = this.notifications();
+    this.notifications.update(items => items.map(item => ({ ...item, read: true })));
+    try { await firstValueFrom(this.api.markAllNotificationsRead()); }
+    catch (err) {
+      this.notifications.set(previous);
+      this.notificationsError.set(this.safeMessage(err, 'No se pudieron marcar los avisos como leídos.'));
+    } finally { this.notificationBusy.set(''); }
+  }
+  async toggleReminder(kind: 'series' | 'event', key: string, title: string, detail: string): Promise<void> {
+    if (!this.runtimeSupports('notifications-and-reminders') || this.notificationBusy()) return;
+    this.notificationBusy.set(kind + ':' + key);
+    this.notificationsError.set('');
+    try {
+      if (this.hasReminder(kind, key)) {
+        await firstValueFrom(this.api.removeReminder(kind, key));
+        this.reminders.update(items => items.filter(item => !(item.kind === kind && item.key === key)));
+      } else {
+        const saved = await firstValueFrom(this.api.putReminder(kind, key, title, detail));
+        this.reminders.update(items => [...items.filter(item => !(item.kind === kind && item.key === key)), saved]);
+      }
+      this.loadNotifications(true);
+    } catch (err) {
+      this.notificationsError.set(this.safeMessage(err, 'No se pudo guardar el recordatorio.'));
+    } finally { this.notificationBusy.set(''); }
+  }
+  openNotification(notification: AppNotification): void {
+    void this.markNotificationRead(notification);
+    this.closeNotifications();
+    if (notification.targetKind === 'event') {
+      this.selectSection('events');
+      return;
+    }
+    if (notification.targetKind === 'series') {
+      const follow = this.seriesFollows().find(item => item.seriesId === notification.targetKey);
+      if (follow) { void this.openFollowedSeries(follow); return; }
+    }
+  }
+  requestSeriesReminder(seriesId: string, title: string, detail: string): void {
+    void this.toggleReminder('series', seriesId, title, detail);
+  }
+  private loadProgress(force = false): void {
+    if (!force && this.progressLoading() && this.progressRequest && !this.progressRequest.closed) return;
     this.progressRequest?.unsubscribe();
     if (this.progressArtworkRetryTimer) clearTimeout(this.progressArtworkRetryTimer);
     this.progressArtworkRetryTimer = undefined;
@@ -3094,6 +3408,7 @@ export class LibraryComponent implements OnInit {
     this.progress.set(payload.progress); this.progressError.set('');
     this.progressIntegrationStatus.set(payload.integrationStatus || null);
     this.progressIntegrationErrorCode.set(payload.integrationErrorCode || '');
+    this.tryRestorePendingFocus();
     const missingArtwork = payload.progress.some(entry => !entry.posterUrl && !entry.backdropUrl && !entry.imageUrl);
     if (!missingArtwork || this.progressArtworkRetried || this.destroyed) return;
     // The API fills missing Trakt artwork from TMDB right after responding.
@@ -3127,7 +3442,7 @@ export class LibraryComponent implements OnInit {
       : 'No se pudo sincronizar con Trakt';
     return `${reason}; se muestra el progreso local.`;
   }
-  retryProgress(): void { this.loadProgress(); }
+  retryProgress(): void { this.loadProgress(true); }
   loadFavorites(): void {
     this.favoritesRequest?.unsubscribe();
     this.favoritesLoading.set(true); this.favoritesError.set('');
@@ -3275,7 +3590,7 @@ export class LibraryComponent implements OnInit {
     }
     this.section.set('series');
     this.search.set(follow.title); this.searchDraft.set(follow.title);
-    this.categoryId.set(''); this.languageId.set(''); this.page.set(1); this.otherContent.set(false);
+    this.categoryId.set(''); this.languageId.set(''); this.catalogLanguageAuto = false; this.page.set(1); this.otherContent.set(false);
     this.viewState.discoveryMode.set(false); this.viewState.discoveryGenre.set(''); this.viewState.discoverySearch.set(''); this.viewState.discoverySearchDraft.set('');
     this.viewState.discoveryCursors.set([]); this.viewState.discoveryNextCursor.set(''); this.viewState.discoveryHasMore.set(false); this.viewState.discoveryPartial.set(false);
     this.notice.set('Busca la serie y elige una ficha.');
@@ -3371,8 +3686,11 @@ export class LibraryComponent implements OnInit {
     } finally { this.favoriteOpening.set(''); }
   }
   searchFavorite(favorite: Favorite): void {
+    this.searchCatalogTitle(favorite.title, favorite.kind === 'live' ? 'live' : favorite.kind === 'episode' ? 'series' : 'movie');
+  }
+  private searchCatalogTitle(title: string, section: 'live' | 'movie' | 'series'): void {
     if (!this.source()) {
-      this.notice.set('Conecta una fuente IPTV para buscar este favorito.');
+      this.notice.set('Conecta una fuente IPTV para buscar este título.');
       this.selectSection('home');
       return;
     }
@@ -3383,14 +3701,32 @@ export class LibraryComponent implements OnInit {
     this.itemsRequest?.unsubscribe();
     this.catalogWatch?.unsubscribe();
     this.categoriesLoading.set(false);
-    this.section.set(favorite.kind === 'live' ? 'live' : favorite.kind === 'episode' ? 'series' : 'movie');
-    this.search.set(favorite.title); this.searchDraft.set(favorite.title); this.categoryId.set(''); this.languageId.set(''); this.page.set(1);
+    this.section.set(section);
+    this.search.set(title); this.searchDraft.set(title); this.categoryId.set(''); this.languageId.set(''); this.catalogLanguageAuto = false; this.page.set(1);
     this.otherContent.set(false);
     this.viewState.discoveryMode.set(false); this.viewState.discoveryGenre.set(''); this.viewState.discoverySearch.set(''); this.viewState.discoverySearchDraft.set('');
     this.viewState.discoveryCursors.set([]); this.viewState.discoveryNextCursor.set(''); this.viewState.discoveryHasMore.set(false); this.viewState.discoveryPartial.set(false); this.viewState.discoveryStatus.set('ready');
     this.items.set([]); this.total.set(0);
     this.notice.set('Busca el título en el catálogo. Se abrirá únicamente si existe una coincidencia exacta.');
     void this.navigateCatalogRoute(false, true);
+  }
+  async openListEntry(item: UserListItem): Promise<void> {
+    const source = this.sources().find(candidate => candidate.id === item.sourceId);
+    if (source && item.itemId && (item.kind === 'movie' || item.kind === 'live' || item.kind === 'series')) {
+      try {
+        const catalogItem = await firstValueFrom(this.api.item(source.id, item.kind, item.itemId));
+        if (catalogItem.id !== item.itemId || catalogItem.kind !== item.kind || catalogItem.contentKey !== item.contentKey) throw new Error('LIST_ITEM_MISMATCH');
+        const target = item.kind === 'movie' ? await this.contentRoutes.movie(source, catalogItem)
+          : item.kind === 'live' ? await this.contentRoutes.item(source, catalogItem)
+          : await this.contentRoutes.series(source, catalogItem);
+        await this.router.navigateByUrl(target);
+        return;
+      } catch {
+        this.notice.set('El título original ya no está disponible. Se buscará en el catálogo.');
+      }
+    }
+    const section = item.kind === 'live' ? 'live' : item.kind === 'movie' ? 'movie' : 'series';
+    this.searchCatalogTitle(item.title, section);
   }
   favoriteImage(favorite: Favorite): string | undefined {
     if (favorite.posterUrl) return favorite.posterUrl;
@@ -3526,7 +3862,7 @@ export class LibraryComponent implements OnInit {
       next: state => {
         this.libraryStates.update(values => ({ ...values, [contentKey]: state }));
         this.libraryStateErrors.update(values => ({ ...values, [contentKey]: '' }));
-        this.loadProgress();
+        this.loadProgress(true);
       },
       error: err => {
         this.libraryActionErrors.update(values => ({ ...values, [contentKey]: this.safeMessage(err, `No se pudo guardar el estado de «${title}».`) }));
@@ -3596,6 +3932,42 @@ export class LibraryComponent implements OnInit {
     }
   }
 
+  async openProgressDetails(entry: Progress): Promise<void> {
+    if (!this.progressCanResumeExact(entry) || this.progressOpening()) return;
+    const key = this.progressKey(entry);
+    const requestUrl = this.router.url;
+    this.progressOpening.set(key);
+    this.progressActionError.set('');
+    try {
+      const destination = entry.destination!;
+      const source = this.sources().find(candidate => candidate.id === destination.sourceId);
+      if (!source) {
+        this.searchProgress(entry, 'La fuente original no está disponible. Elige otra fuente.');
+        return;
+      }
+
+      let target: string;
+      if (entry.kind === 'movie') {
+        const item = await firstValueFrom(this.api.item(source.id, 'movie', destination.itemId));
+        if (item.id !== destination.itemId || item.kind !== 'movie' || item.contentKey !== entry.contentKey) throw new Error('PROGRESS_DESTINATION_MISMATCH');
+        target = await this.contentRoutes.movie(source, item);
+      } else if (entry.kind === 'episode' && destination.seriesId && Number.isInteger(destination.season) && Number.isInteger(destination.episode)) {
+        const series = await firstValueFrom(this.api.item(source.id, 'series', destination.seriesId));
+        if (series.id !== destination.seriesId || series.kind !== 'series') throw new Error('PROGRESS_SERIES_MISMATCH');
+        target = await this.contentRoutes.series(source, series, destination.season);
+      } else {
+        throw new Error('PROGRESS_DESTINATION_UNAVAILABLE');
+      }
+      if (requestUrl !== this.router.url || this.progressOpening() !== key) return;
+      await this.router.navigateByUrl(target, { state: this.progressReturnState(source.id, this.progressFocusKey(entry)) });
+    } catch {
+      if (requestUrl !== this.router.url || this.progressOpening() !== key) return;
+      this.searchProgress(entry, 'No se pudo validar la referencia exacta. Busca el título y elige una versión disponible; no se abrió otro contenido.');
+    } finally {
+      if (this.progressOpening() === key) this.progressOpening.set('');
+    }
+  }
+
   private progressReturnState(sourceId: string, focusKey: string): Record<string, unknown> {
     const userId = this.auth.user()?.id;
     if (!userId) return {};
@@ -3647,6 +4019,7 @@ export class LibraryComponent implements OnInit {
     this.searchDraft.set(searchTitle);
     this.categoryId.set('');
     this.languageId.set('');
+    this.catalogLanguageAuto = false;
     this.page.set(1);
     this.error.set('');
     this.notice.set(`${message} Búsqueda preparada para “${searchTitle}”.`);
@@ -3747,7 +4120,7 @@ export class LibraryComponent implements OnInit {
   }
   showPosterFallback(event: Event, fallback?: string): void { const img = event.currentTarget as HTMLImageElement; if (fallback && img.dataset['fallbackTried'] !== 'true') { img.dataset['fallbackTried'] = 'true'; img.src = fallback; } else img.hidden = true; }
   hideBrokenImage(event: Event): void { (event.currentTarget as HTMLImageElement).hidden = true; }
-  kindName(kind: string): string { return kind === 'live' ? 'Directo' : kind === 'episode' ? 'Episodio' : 'Película'; }
+  kindName(kind: string): string { return kind === 'live' ? 'Directo' : kind === 'episode' ? 'Episodio' : kind === 'series' ? 'Serie' : 'Película'; }
   async logout(): Promise<void> { this.traktDeviceAuth.reset(); try { await this.auth.signOut(); } finally { void this.router.navigateByUrl('/login'); } }
   private safeMessage(err: unknown, fallback: string): string {
     return apiErrorMessage(err, fallback);
