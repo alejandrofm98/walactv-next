@@ -41,7 +41,7 @@ func TestUnifiedCatalogGroupingAndFilters(t *testing.T) {
 	_, err = pool.Exec(ctx, `CREATE TABLE source_catalog_state(source_id text,active_generation bigint);
  CREATE TABLE source_catalog_entries(source_id text,generation bigint,kind text,id text,title text,title_search text,category_id text,language text,extension text,content_key text,image_ciphertext bytea,release_year integer,tmdb_id bigint,imdb_id text);
  CREATE TABLE tmdb_item_resolutions(user_id text,source_id text,kind text,item_id text,fingerprint text,status text,external_ids_checked boolean,expires_at timestamptz,imdb_id text,canonical_year integer,canonical_id bigint);
- CREATE TABLE tmdb_metadata_cache(kind text,canonical_id bigint,language text,payload jsonb);
+ CREATE TABLE tmdb_metadata_cache(kind text,canonical_id bigint,language text,payload jsonb,fetched_at timestamptz,expires_at timestamptz);
  INSERT INTO source_catalog_state VALUES ('one',1),('other',1);
  INSERT INTO source_catalog_entries VALUES
  ('one',1,'movie','1','Film HD','film hd','a','es','mkv','key1',NULL,2020,NULL,NULL),
@@ -49,7 +49,7 @@ func TestUnifiedCatalogGroupingAndFilters(t *testing.T) {
  ('one',1,'movie','3','Film pending','film pending','a','es','mkv','key3',NULL,2020,NULL,NULL),
  ('one',1,'movie','4','Film stale','film stale','a','es','mkv','key4',NULL,2020,NULL,NULL),
  ('other',1,'movie','5','Film private','film private','a','es','mkv','key5',NULL,2020,NULL,NULL);
- INSERT INTO tmdb_metadata_cache VALUES ('movie',7,'es-ES','{"title":"Película","originalTitle":"Film","posterUrl":"https://image.tmdb.org/t/p/w500/fixture.jpg","rating":7.8,"genres":[{"id":28,"name":"Acción"}]}');`)
+ INSERT INTO tmdb_metadata_cache VALUES ('movie',7,'es-ES','{"title":"Película","originalTitle":"Film","posterUrl":"https://image.tmdb.org/t/p/w500/fixture.jpg","rating":7.8,"genres":[{"id":28,"name":"Acción"}]}',now(),now()+interval '1 day');`)
 	if err != nil {
 		t.Fatal(err)
 	}

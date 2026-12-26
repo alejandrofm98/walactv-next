@@ -4,6 +4,7 @@ import { firstValueFrom } from 'rxjs';
 import { ApiService } from './api.service';
 import { PlaybackStateService } from './playback-state.service';
 import { CatalogViewStateService } from './catalog-view-state.service';
+import { TraktDeviceAuthService } from './trakt-device-auth.service';
 import { User } from '../models';
 
 @Injectable({ providedIn: 'root' })
@@ -11,6 +12,7 @@ export class AuthService {
   private readonly api = inject(ApiService);
   private readonly playback = inject(PlaybackStateService);
   private readonly catalogView = inject(CatalogViewStateService);
+  private readonly traktDeviceAuth = inject(TraktDeviceAuthService);
   readonly user = signal<User | null>(null);
   private initialized?: Promise<boolean>;
 
@@ -25,6 +27,7 @@ export class AuthService {
         this.api.clearCsrf();
         this.playback.clear();
         this.catalogView.clearSession();
+        this.traktDeviceAuth.reset();
         return false;
       }
       // A transient network/5xx failure must not be cached as a permanent
@@ -50,6 +53,7 @@ export class AuthService {
       this.initialized = Promise.resolve(false);
       this.playback.clear();
       this.catalogView.clearSession();
+      this.traktDeviceAuth.reset();
     }
   }
 
@@ -59,5 +63,6 @@ export class AuthService {
     this.initialized = Promise.resolve(false);
     this.playback.clear();
     this.catalogView.clearSession();
+    this.traktDeviceAuth.reset();
   }
 }

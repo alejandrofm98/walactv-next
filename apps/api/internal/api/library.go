@@ -185,25 +185,37 @@ func (a *API) resolveEpisodeDestinations(ctx context.Context, userID string, con
 		// Episodes already queued by the automatic scanner can resolve their
 		// exact destination from the stable content key even before the source
 		// episode list is cached.
-		rows, err := a.cfg.DB.Query(ctx, `SELECT er.source_id,er.series_item_id,er.episode_item_id,er.season_number,er.episode_number,s.account_key
+		rows, err := a.cfg.DB.Query(ctx, `SELECT er.source_id,er.series_item_id,er.episode_item_id,er.season_number,er.episode_number,s.account_key,
+				parent.title,parent.release_year,parent.tmdb_id,parent.imdb_id,er.parent_fingerprint,r.canonical_year
 			FROM tmdb_episode_resolutions er
 			JOIN sources s ON s.id=er.source_id AND s.user_id=$1
-			JOIN source_catalog_state cs ON cs.source_id=er.source_id AND cs.active_generation=er.generation AND cs.active_generation>0
-			JOIN source_catalog_entries parent ON parent.source_id=er.source_id AND parent.generation=er.generation AND parent.kind='series' AND parent.id=er.series_item_id
+			JOIN source_catalog_state cs ON cs.source_id=er.source_id AND cs.active_generation>0
+			JOIN source_catalog_entries parent ON parent.source_id=er.source_id AND parent.generation=cs.active_generation AND parent.kind='series' AND parent.id=er.series_item_id
 			JOIN tmdb_item_resolutions r ON r.user_id=$1 AND r.source_id=er.source_id AND r.kind='series' AND r.item_id=er.series_item_id AND r.fingerprint=er.parent_fingerprint AND r.status='resolved' AND r.external_ids_checked=true AND r.canonical_id=er.tmdb_series_id AND r.expires_at>now()
-			JOIN source_automatic_identity_queue q ON q.source_id=er.source_id AND q.kind='series' AND q.item_id=er.series_item_id AND q.generation=er.generation AND q.state='complete'
+			JOIN source_automatic_identity_queue q ON q.source_id=er.source_id AND q.kind='series' AND q.item_id=er.series_item_id AND q.generation=cs.active_generation AND q.state='complete'
 			WHERE er.state<>'paused'
+				AND `+activeEpisodeResolutionCondition("er", "er.source_id", "er.series_item_id", "er.episode_item_id", "cs.active_generation")+`
 			ORDER BY er.source_id,er.series_item_id,er.season_number,er.episode_number,er.episode_item_id`, userID)
 		if err != nil {
 			return nil, err
 		}
 		for rows.Next() {
-			var sourceID, seriesID, episodeID, accountKey string
+			var sourceID, seriesID, episodeID, accountKey, parentTitle, parentFingerprint string
 			var season, episode int
-			if rows.Scan(&sourceID, &seriesID, &episodeID, &season, &episode, &accountKey) != nil {
+			var parentYear, canonicalYear *int
+			var parentTMDB *int64
+			var parentIMDB *string
+			if rows.Scan(&sourceID, &seriesID, &episodeID, &season, &episode, &accountKey,
+				&parentTitle, &parentYear, &parentTMDB, &parentIMDB, &parentFingerprint, &canonicalYear) != nil {
 				continue
 			}
 			if !numericID(seriesID) || !numericID(episodeID) || accountKey == "" {
+				continue
+			}
+			if metadataFingerprint(parentTitle, parentYear, parentTMDB, parentIMDB) != parentFingerprint {
+				continue
+			}
+			if parentYear != nil && canonicalYear != nil && *parentYear != *canonicalYear {
 				continue
 			}
 			key := stableContentKey(a.cfg.IdentityKey, accountKey, "episode", episodeID)
@@ -397,13 +409,17 @@ func (a *API) listProgress(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if err == nil {
-			local, err := a.localProgress(ctx, s.User.ID)
+			// Give the local merge its own budget derived from the request; the
+			// Trakt lookup above may have consumed most of the original deadline.
+			localCtx, localCancel := progressFallbackContext(r)
+			defer localCancel()
+			local, err := a.localProgress(localCtx, s.User.ID)
 			if err != nil {
 				writeError(w, http.StatusServiceUnavailable, "INTEGRATION_STORE_UNAVAILABLE", "No se pudo cargar el progreso local pendiente.")
 				return
 			}
 			items = mergeLocalTraktProgress(items, local)
-			items, err = a.enrichAndDedupeProgress(ctx, s.User.ID, items)
+			items, err = a.enrichAndDedupeProgress(localCtx, s.User.ID, items)
 			if err != nil {
 				writeError(w, http.StatusServiceUnavailable, "INTEGRATION_STORE_UNAVAILABLE", "No se pudo resolver el destino del progreso.")
 				return

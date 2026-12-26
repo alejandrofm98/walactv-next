@@ -216,12 +216,13 @@ func (a *API) updateSourceCredentials(w http.ResponseWriter, r *http.Request) {
 	a.private.forgetSourceLocked(sourceID)
 	updated.workContext = a.private.sourceWorkContextLocked(sourceID)
 	a.private.sources[sourceID] = &updated
+	view := updated.view()
 	a.private.mu.Unlock()
 	a.discovery.invalidateSource(sourceID)
 	a.versions.invalidateSource(sourceID)
 	releaseCatalog()
 	a.private.startCatalogSync(&updated)
-	writeJSON(w, http.StatusOK, updated.view())
+	writeJSON(w, http.StatusOK, view)
 }
 
 func (s *privateState) reserveCatalogSyncForCredentialChange(ctx context.Context, sourceID string) (func(), error) {

@@ -175,8 +175,20 @@ func (a *API) scheduleOneDueCatalog(ctx context.Context, sourceID, userID string
 		}
 	})
 	if !started && ctx.Err() == nil {
+		if a.private.catalogSyncRunning(sourceID) {
+			// A manual sync already owns this source; do not reschedule every
+			// minute while it is still running. Its claimed next_sync_at stays.
+			return
+		}
 		retryCtx, retryCancel := context.WithTimeout(ctx, 5*time.Second)
 		_, _ = a.cfg.DB.Exec(retryCtx, `UPDATE source_automatic_schedule SET next_sync_at=now()+interval '1 minute' WHERE source_id=$1`, sourceID)
 		retryCancel()
 	}
+}
+
+func (s *privateState) catalogSyncRunning(sourceID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, exists := s.catalogSync[sourceID]
+	return exists
 }

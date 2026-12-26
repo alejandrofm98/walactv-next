@@ -1,5 +1,10 @@
 /** Utilidades locales para resumir calidad y formato visible de un medio. */
 
+export function displayMediaTitle(title: string, kind: string): string {
+  if (kind !== 'live') return title;
+  return title.replace(/#{2,}/g, ' ').replace(/\s+/g, ' ').trim() || 'Canal sin nombre';
+}
+
 export function inferMediaQuality(...values: Array<string | null | undefined>): string {
   const text = values.filter(Boolean).join(' ').toLowerCase();
   if (!text) return '';

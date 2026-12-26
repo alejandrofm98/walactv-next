@@ -23,6 +23,7 @@ const (
 	guideMaxResponseBytes   = 512 << 10
 	guideMaxEntries         = 32
 	guideFallbackMaxEntries = 256
+	guideParseHardLimit     = 512
 	guideMaxBatchIds        = 24
 	guideMaxBatchUncached   = 8
 	guideBatchDeadline      = 8 * time.Second
@@ -628,7 +629,14 @@ func parseLiveGuideLimit(raw map[string]any, now time.Time, maxEntries int) live
 			return liveGuide{Status: "unavailable"}
 		}
 	}
-	if len(list) > maxEntries {
+	hardLimit := maxEntries * 2
+	if hardLimit < guideParseHardLimit {
+		hardLimit = guideParseHardLimit
+	}
+	if len(list) > hardLimit {
+		// Some panels ignore the requested limit. Accept a bounded oversized
+		// list and let resolveLiveGuide trim the output window; only clearly
+		// abusive payloads are rejected.
 		return liveGuide{Status: "unavailable"}
 	}
 	programs := make([]guideProgram, 0, len(list))

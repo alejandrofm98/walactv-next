@@ -1,7 +1,7 @@
 import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
-import { AccountPreferences, CatalogKind, CatalogLanguage, CatalogPage, CatalogStatus, Category, DiscoveryPage, Episode, Favorite, ItemVersionsPage, LibraryItemAction, LibraryItemState, LiveChannelNavigation, LiveGuide, MetadataResponse, Playback, PlaybackDiagnostic, PlaybackKind, Progress, ProgressResponse, RuntimeVersion, SeriesContinuation, SeriesFollow, Session, Source, TraktDeviceAuthorization, TraktDevicePoll, TraktStatus, TranscodePlayback, VodTracks } from '../models';
+import { AccountPreferences, AdminUser, CatalogKind, CatalogLanguage, CatalogPage, CatalogStatus, Category, DiscoveryPage, Episode, EpisodeSegments, Favorite, ItemVersionsPage, LibraryItemAction, LibraryItemState, LiveChannelNavigation, LiveGuide, MetadataResponse, Playback, PlaybackDiagnostic, PlaybackKind, Progress, ProgressResponse, RuntimeVersion, SeriesContinuation, SeriesFollow, Session, Source, TraktDeviceAuthorization, TraktDevicePoll, TraktStatus, TranscodePlayback, VodTracks } from '../models';
 
 const BASE = '/api/v1';
 
@@ -20,6 +20,10 @@ export class ApiService {
   }
   me(): Observable<Session> { return this.http.get<Session>(`${BASE}/auth/me`); }
   logout(): Observable<void> { return this.http.post<void>(`${BASE}/auth/logout`, {}, { headers: this.writeHeaders }); }
+  adminUsers(): Observable<{ users: AdminUser[] }> { return this.http.get<{ users: AdminUser[] }>(`${BASE}/admin/users`); }
+  resetAdminUserPassword(userId: string, password: string, passwordConfirm: string): Observable<void> {
+    return this.http.put<void>(`${BASE}/admin/users/${encodeURIComponent(userId)}/password`, { password, passwordConfirm }, { headers: this.writeHeaders });
+  }
   accountPreferences(): Observable<AccountPreferences> { return this.http.get<AccountPreferences>(`${BASE}/account/preferences`); }
   saveAccountLanguage(language: string): Observable<{ language: string }> {
     return this.http.put<{ language: string }>(`${BASE}/account/preferences`, { language }, { headers: this.writeHeaders });
@@ -93,6 +97,9 @@ export class ApiService {
   }
   episodes(sourceId: string, seriesId: string): Observable<{ episodes: Episode[] }> {
     return this.http.get<{ episodes: Episode[] }>(`${BASE}/sources/${encodeURIComponent(sourceId)}/series/${encodeURIComponent(seriesId)}/episodes`);
+  }
+  episodeSegments(sourceId: string, seriesId: string, episodeId: string): Observable<EpisodeSegments> {
+    return this.http.get<EpisodeSegments>(`${BASE}/sources/${encodeURIComponent(sourceId)}/series/${encodeURIComponent(seriesId)}/episodes/${encodeURIComponent(episodeId)}/segments`);
   }
   metadata(sourceId: string, kind: 'movie'|'series', itemId: string): Observable<MetadataResponse> {
     return this.http.get<MetadataResponse>(`${BASE}/sources/${encodeURIComponent(sourceId)}/items/${kind}/${encodeURIComponent(itemId)}/metadata`);

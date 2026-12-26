@@ -12,6 +12,16 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// activeEpisodeResolutionCondition accepts a verified episode mapping from an
+// earlier catalog generation when its series resolution still matches the
+// active series entry. M3U catalogs persist episodes per generation, so a
+// previous-generation mapping must still exist in the active generation;
+// Xtream episode lists are validated from the provider when playback or
+// resume requests them.
+func activeEpisodeResolutionCondition(erAlias, sourceExpr, seriesExpr, episodeExpr, activeGenerationExpr string) string {
+	return `(` + erAlias + `.generation=` + activeGenerationExpr + ` OR EXISTS (SELECT 1 FROM source_catalog_episodes sce WHERE sce.source_id=` + sourceExpr + ` AND sce.generation=` + activeGenerationExpr + ` AND sce.series_id=` + seriesExpr + ` AND sce.id=` + episodeExpr + `) OR NOT EXISTS (SELECT 1 FROM source_catalog_episodes sce WHERE sce.source_id=` + sourceExpr + `))`
+}
+
 type libraryProgressState struct {
 	watched    bool
 	hidden     bool
@@ -1193,10 +1203,12 @@ func (a *API) findReassociatedEpisode(ctx context.Context, userID string, series
 	// Verified episode identities queued by the automatic scanner can derive the
 	// same stable content key even before the episode list enters the cache.
 	var queuedEpisodeID string
-	if err := a.cfg.DB.QueryRow(ctx, `SELECT episode_item_id FROM tmdb_episode_resolutions
-		WHERE user_id=$1 AND source_id=$2 AND series_item_id=$3 AND generation=$4
-			AND parent_fingerprint=$5 AND season_number=$6 AND episode_number=$7 AND state<>'paused'
-		ORDER BY episode_item_id LIMIT 1`, userID, series.sourceID, series.seriesID, series.generation, series.fingerprint, season, episode).Scan(&queuedEpisodeID); err == nil {
+	if err := a.cfg.DB.QueryRow(ctx, `SELECT er.episode_item_id FROM tmdb_episode_resolutions er
+		JOIN source_catalog_state cs ON cs.source_id=er.source_id AND cs.active_generation>0
+		WHERE er.user_id=$1 AND er.source_id=$2 AND er.series_item_id=$3
+			AND er.parent_fingerprint=$4 AND er.season_number=$5 AND er.episode_number=$6 AND er.state<>'paused'
+			AND `+activeEpisodeResolutionCondition("er", "er.source_id", "er.series_item_id", "er.episode_item_id", "cs.active_generation")+`
+		ORDER BY er.episode_item_id LIMIT 1`, userID, series.sourceID, series.seriesID, series.fingerprint, season, episode).Scan(&queuedEpisodeID); err == nil {
 		if numericID(queuedEpisodeID) && series.accountKey != "" && len(a.cfg.IdentityKey) > 0 {
 			contentKey = stableContentKey(a.cfg.IdentityKey, series.accountKey, "episode", queuedEpisodeID)
 			return map[string]any{"sourceId": series.sourceID, "itemId": queuedEpisodeID, "seriesId": series.seriesID, "season": season, "episode": episode}, contentKey, true
@@ -1245,13 +1257,15 @@ func (a *API) reassociateStaleProgress(ctx context.Context, userID string, items
 			if newKey == "" || newKey == oldKey {
 				continue
 			}
+			if !a.reassociateProgressKey(ctx, userID, oldKey, newKey, ready) {
+				continue
+			}
 			item["contentKey"] = newKey
 			item["_originalContentKey"] = oldKey
 			if nonEmptyProgressString(item, "progressId") == "local:"+oldKey {
 				item["progressId"] = "local:" + newKey
 			}
 			destinations[kind+"\x00"+newKey] = dest
-			a.reassociateProgressKey(ctx, userID, oldKey, newKey, ready)
 			continue
 		}
 		series, identity, found := a.findProgressSeriesReassociation(ctx, userID, target)
@@ -1269,13 +1283,15 @@ func (a *API) reassociateStaleProgress(ctx context.Context, userID string, items
 		if !ok || newKey == "" || newKey == oldKey {
 			continue
 		}
+		if !a.reassociateProgressKey(ctx, userID, oldKey, newKey, series.sourceStatus == "ready") {
+			continue
+		}
 		item["contentKey"] = newKey
 		item["_originalContentKey"] = oldKey
 		if nonEmptyProgressString(item, "progressId") == "local:"+oldKey {
 			item["progressId"] = "local:" + newKey
 		}
 		destinations[kind+"\x00"+newKey] = dest
-		a.reassociateProgressKey(ctx, userID, oldKey, newKey, series.sourceStatus == "ready")
 	}
 }
 
@@ -1309,54 +1325,54 @@ func migrateProgressLibraryState(ctx context.Context, tx pgx.Tx, userID, oldKey,
 // pending outbox or active playback can still write the old key. If a current
 // row already owns the target key, the stale row is removed only when the
 // catalog is ready and the current row is at least as recent.
-func (a *API) reassociateProgressKey(ctx context.Context, userID, oldKey, newKey string, sourceReady bool) {
+func (a *API) reassociateProgressKey(ctx context.Context, userID, oldKey, newKey string, sourceReady bool) bool {
 	if a.cfg.DB == nil || oldKey == "" || newKey == "" || oldKey == newKey || a.progressPlaybackActive(userID, oldKey) {
-		return
+		return false
 	}
 	tx, err := a.cfg.DB.Begin(ctx)
 	if err != nil {
-		return
+		return false
 	}
 	defer tx.Rollback(context.Background())
 	var oldUpdated time.Time
 	var oldStatus string
 	if err := tx.QueryRow(ctx, `SELECT updated_at,trakt_sync_status FROM progress WHERE user_id=$1 AND content_key=$2 FOR UPDATE`, userID, oldKey).Scan(&oldUpdated, &oldStatus); err != nil {
-		return
+		return false
 	}
-	if oldStatus == "pending" || oldStatus == "failed" {
-		return
-	}
-	if !sourceReady {
-		return
+	if oldStatus == "pending" || oldStatus == "failed" || !sourceReady {
+		return false
 	}
 	var queued bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM trakt_scrobble_outbox WHERE user_id=$1 AND content_key=$2)
 		OR EXISTS(SELECT 1 FROM trakt_library_action_outbox WHERE user_id=$1 AND content_key=$2)`, userID, oldKey).Scan(&queued); err != nil || queued {
-		return
+		return false
 	}
 	var targetUpdated time.Time
 	err = tx.QueryRow(ctx, `SELECT updated_at FROM progress WHERE user_id=$1 AND content_key=$2 FOR UPDATE`, userID, newKey).Scan(&targetUpdated)
 	switch {
 	case err == nil:
-		if !sourceReady || targetUpdated.Before(oldUpdated) {
-			return
+		if targetUpdated.Before(oldUpdated) {
+			return false
 		}
 		if err := migrateProgressLibraryState(ctx, tx, userID, oldKey, newKey); err != nil {
-			return
+			return false
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM progress WHERE user_id=$1 AND content_key=$2`, userID, oldKey); err != nil {
-			return
+			return false
 		}
 	case errors.Is(err, pgx.ErrNoRows):
 		if err := migrateProgressLibraryState(ctx, tx, userID, oldKey, newKey); err != nil {
-			return
+			return false
 		}
 		tag, err := tx.Exec(ctx, `UPDATE progress SET content_key=$3 WHERE user_id=$1 AND content_key=$2 AND trakt_sync_status NOT IN ('pending','failed')`, userID, oldKey, newKey)
 		if err != nil || tag.RowsAffected() != 1 {
-			return
+			return false
 		}
 	default:
-		return
+		return false
 	}
-	_ = tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return false
+	}
+	return true
 }

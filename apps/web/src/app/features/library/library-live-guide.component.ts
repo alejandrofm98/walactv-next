@@ -23,15 +23,21 @@ export class LibraryLiveGuideComponent {
 
   readonly hourWidth = HOUR_WIDTH;
   readonly trackWidth = HOUR_WIDTH * WINDOW_HOURS;
-  readonly windowStart: number;
-  readonly windowEnd: number;
 
-  private readonly now = Date.now();
   private readonly scroller = viewChild<ElementRef<HTMLElement>>('scroller');
   private readonly sentinel = viewChild<ElementRef<HTMLElement>>('sentinel');
   private readonly timeFormatter = new Intl.DateTimeFormat('es-ES', { hour: '2-digit', minute: '2-digit' });
   private readonly dayFormatter = new Intl.DateTimeFormat('es-ES', { weekday: 'short', day: 'numeric' });
   private scrolledToNow = false;
+
+  readonly currentNow = computed(() => this.host.liveClock());
+  readonly windowStart = computed(() => {
+    const base = new Date(this.currentNow());
+    base.setMinutes(0, 0, 0);
+    base.setHours(base.getHours() + WINDOW_START_OFFSET_HOURS);
+    return base.getTime();
+  });
+  readonly windowEnd = computed(() => this.windowStart() + WINDOW_HOURS * 3600000);
 
   readonly visibleLive = computed(() => this.host.visibleCatalogItems().filter(item => item.kind === 'live'));
   readonly missingCount = computed(() => this.visibleLive().filter(item => !this.host.liveGuideFor(item)).length);
@@ -42,33 +48,36 @@ export class LibraryLiveGuideComponent {
 
   readonly hours = computed<GuideHour[]>(() => {
     const values: GuideHour[] = [];
+    const start = this.windowStart();
     for (let index = 0; index <= WINDOW_HOURS; index++) {
-      const time = this.windowStart + index * 3600000;
+      const time = start + index * 3600000;
       values.push({ time, label: this.hourLabel(new Date(time)), left: index * HOUR_WIDTH });
     }
     return values;
   });
 
   readonly nowLeft = computed<number | null>(() => {
-    if (this.now < this.windowStart || this.now > this.windowEnd) return null;
-    return (this.now - this.windowStart) / (this.windowEnd - this.windowStart) * this.trackWidth;
+    const now = this.currentNow(), start = this.windowStart(), end = this.windowEnd();
+    if (now < start || now > end) return null;
+    return (now - start) / (end - start) * this.trackWidth;
   });
 
-  readonly windowLabel = computed(() => `${this.timeFormatter.format(new Date(this.windowStart))} – ${this.timeFormatter.format(new Date(this.windowEnd))}`);
+  readonly windowLabel = computed(() => `${this.timeFormatter.format(new Date(this.windowStart()))} – ${this.timeFormatter.format(new Date(this.windowEnd()))}`);
 
   readonly rows = computed<GuideRow[]>(() => {
     const rows: GuideRow[] = [];
-    const span = this.windowEnd - this.windowStart;
+    const now = this.currentNow(), start = this.windowStart(), end = this.windowEnd();
+    const span = end - start;
     for (const item of this.visibleLive()) {
       const programs = this.programsFor(item);
       if (!programs.length) continue;
       const blocks: GuideBlock[] = [];
       programs.forEach((program, index) => {
         const starts = Date.parse(program.startsAt), ends = Date.parse(program.endsAt);
-        if (!Number.isFinite(starts) || !Number.isFinite(ends) || ends <= starts || ends <= this.windowStart || starts >= this.windowEnd) return;
-        const clippedStart = Math.max(starts, this.windowStart);
-        const clippedEnd = Math.min(ends, this.windowEnd);
-        const left = (clippedStart - this.windowStart) / span * this.trackWidth;
+        if (!Number.isFinite(starts) || !Number.isFinite(ends) || ends <= starts || ends <= start || starts >= end) return;
+        const clippedStart = Math.max(starts, start);
+        const clippedEnd = Math.min(ends, end);
+        const left = (clippedStart - start) / span * this.trackWidth;
         const width = Math.max(22, (clippedEnd - clippedStart) / span * this.trackWidth - 2);
         blocks.push({
           key: `${item.id}:${index}:${starts}`,
@@ -76,8 +85,8 @@ export class LibraryLiveGuideComponent {
           left,
           width,
           time: this.programTime(program),
-          current: starts <= this.now && this.now < ends,
-          past: ends <= this.now,
+          current: starts <= now && now < ends,
+          past: ends <= now,
         });
       });
       if (blocks.length) rows.push({ item, blocks });
@@ -86,12 +95,6 @@ export class LibraryLiveGuideComponent {
   });
 
   constructor() {
-    const base = new Date(this.now);
-    base.setMinutes(0, 0, 0);
-    base.setHours(base.getHours() + WINDOW_START_OFFSET_HOURS);
-    this.windowStart = base.getTime();
-    this.windowEnd = this.windowStart + WINDOW_HOURS * 3600000;
-
     effect(() => {
       const rows = this.rows();
       const scroller = this.scroller()?.nativeElement;

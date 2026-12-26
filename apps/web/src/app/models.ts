@@ -4,6 +4,7 @@ export type LibraryKind = PlaybackKind;
 export type LibrarySection = CatalogKind | 'home' | 'favorites' | 'settings';
 
 export interface User { id: string; username: string; role: string; }
+export interface AdminUser { id: string; username: string; createdAt: string; }
 export interface Session { user: User; csrfToken: string; }
 export interface AccountLanguageOption { code: string; name: string; catalogLanguage: string; }
 export interface AccountPreferences { language: string; languages: AccountLanguageOption[]; progressSource: 'trakt'|'local'; }
@@ -21,6 +22,8 @@ export interface CatalogLanguage { id: string; name: string; }
 export interface CatalogStatus { status: 'empty' | 'syncing' | 'ready' | 'error'; updatedAt?: string; lastSucceededAt?: string; nextSyncAt?: string; errorCode?: string; counts: Record<CatalogKind, number>; }
 export interface Episode { id: string; title: string; season: number; episode: number; containerExtension: string; contentKey?: string; externalId?: string; }
 export interface Playback { id: string; url: string; format: 'hls' | 'file'; title: string; contentKey: string; identityKeys?: string[]; expiresAt: string; }
+export interface PlaybackSegment { startSeconds: number; endSeconds: number; }
+export interface EpisodeSegments { status: 'ready' | 'empty' | 'unavailable'; intro?: PlaybackSegment; recap?: PlaybackSegment; outro?: PlaybackSegment; postCredits?: PlaybackSegment; }
 export interface VodTrack { id: string; type: 'audio' | 'subtitle'; language?: string; label: string; codec?: string; selectable: boolean; unavailable?: string; }
 export interface VodTrackVideoInfo { codec?: string; width?: number; height?: number; frameRate?: number; }
 export interface VodTracks { status: 'complete' | 'partial' | 'unavailable'; revision?: string; tracks: VodTrack[]; video?: VodTrackVideoInfo; reason?: string; }

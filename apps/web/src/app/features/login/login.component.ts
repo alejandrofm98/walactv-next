@@ -39,6 +39,7 @@ import { ContentRoutes } from '../../core/content-routes';
           </div>
           @if (capsLockActive()) { <p class="caps-lock-warning" role="status">Bloq Mayús está activado.</p> }
           @if (error()) { <div class="form-error" role="alert">{{ error() }}</div> }
+          @if (notice()) { <div class="form-notice" role="status">{{ notice() }}</div> }
           <button class="button-primary login-submit" type="submit" [disabled]="busy()">
             {{ busy() ? 'Entrando…' : 'Entrar' }} <svg aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg>
           </button>
@@ -182,6 +183,7 @@ import { ContentRoutes } from '../../core/content-routes';
     .password-visibility svg { width: 19px; height: 19px; }
     .caps-lock-warning { margin: 8px 0 0; color: var(--color-accent); font-size: 0.75rem; line-height: 1.4; }
     .login-card .form-error { margin-top: 14px; }
+    .login-card .form-notice { margin-top: 14px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--color-success) 34%, transparent); border-radius: 10px; background: color-mix(in srgb, var(--color-success) 10%, transparent); color: var(--color-success); font-size: 0.8125rem; line-height: 1.45; }
     .login-submit { width: 100%; min-height: 46px; margin-top: 22px; justify-content: center; gap: 8px; }
     .login-submit svg { width: 17px; height: 17px; }
     .login-help { margin: 20px 0 0; padding-top: 14px; border-top: 1px solid var(--color-line); color: var(--color-text-muted); font-size: 0.75rem; line-height: 1.5; text-align: center; }
@@ -221,6 +223,17 @@ export class LoginComponent {
   readonly error = signal('');
   readonly passwordVisible = signal(false);
   readonly capsLockActive = signal(false);
+  readonly notice = signal('');
+
+  constructor() {
+    if (typeof window !== 'undefined') {
+      const state = window.history.state as { loginNotice?: unknown } | null;
+      if (typeof state?.loginNotice === 'string' && state.loginNotice.trim()) {
+        this.notice.set(state.loginNotice.trim().slice(0, 240));
+        window.history.replaceState({ ...window.history.state, loginNotice: undefined }, '');
+      }
+    }
+  }
 
   togglePasswordVisibility(): void {
     this.passwordVisible.update(visible => !visible);

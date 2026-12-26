@@ -2,6 +2,7 @@ import { Injectable, inject, signal } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { ApiService } from './api.service';
+import { apiErrorMessage } from './api-error';
 import { TraktDeviceAuthorization, TraktDevicePoll } from '../models';
 
 export interface TraktDeviceAuthOutcome { status: TraktDevicePoll['status']; at: number; }
@@ -142,10 +143,6 @@ export class TraktDeviceAuthService {
   }
 
   private errorMessage(error: unknown, fallback: string): string {
-    if (typeof error === 'object' && error !== null && 'error' in error) {
-      const body = (error as { error?: { error?: { message?: string } } }).error;
-      return body?.error?.message || fallback;
-    }
-    return fallback;
+    return apiErrorMessage(error, fallback);
   }
 }

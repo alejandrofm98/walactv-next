@@ -2,6 +2,7 @@ package api
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -87,11 +88,13 @@ func (a *API) createPlayback(w http.ResponseWriter, r *http.Request) {
 	sess := requestSession(r)
 	src, ok, err := a.private.sourceFor(r.Context(), sess, input.SourceID)
 	if !ok {
-		if err != nil {
+		if errors.Is(err, errSourceSessionRevoked) {
+			writeError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Se requiere iniciar sesión.")
+		} else if err != nil {
 			writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "No se pudo cargar la fuente.")
-			return
+		} else {
+			writeError(w, 404, "NOT_FOUND", "No se encontró la fuente.")
 		}
-		writeError(w, 404, "NOT_FOUND", "No se encontró la fuente.")
 		return
 	}
 	if err := a.private.ensureSourceActive(r.Context(), src); err != nil {
@@ -427,6 +430,12 @@ func (a *API) proxyMedia(w http.ResponseWriter, r *http.Request) {
 	resp, err := requestMediaWithRetry(client, req)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {
+			// The incoming client request was cancelled (nothing can be sent).
+			// If only the server-side playback context was cancelled, close the
+			// response explicitly instead of leaving an implicit empty 200.
+			if r.Context().Err() == nil {
+				writeError(w, http.StatusServiceUnavailable, "PLAYBACK_CLOSED", "La reproducción ya no está activa.")
+			}
 			return
 		}
 		cause := attempt.getCause()
@@ -463,13 +472,6 @@ func (a *API) proxyMedia(w http.ResponseWriter, r *http.Request) {
 		}
 		a.private.mu.Unlock()
 	}
-	copyMediaHeaders(w.Header(), resp.Header)
-	if w.Header().Get("Content-Type") == "" {
-		w.Header().Set("Content-Type", a.mediaContentType(upstream, ""))
-	}
-	if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
-		w.Header().Set("Content-Length", "0")
-	}
 	var stream io.Reader = resp.Body
 	if p.Format == "hls" && r.Method == http.MethodGet && resp.StatusCode == http.StatusOK {
 		manifestReader := bufio.NewReaderSize(resp.Body, 1024)
@@ -477,6 +479,9 @@ func (a *API) proxyMedia(w http.ResponseWriter, r *http.Request) {
 		stream = manifestReader
 		isManifest := strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "mpegurl") || strings.HasSuffix(strings.ToLower(u.Path), ".m3u8") || isHLSManifestPrefix(prefix)
 		if isManifest {
+			// Do not copy upstream manifest headers until the body has been
+			// validated and rewritten: an error response must not inherit the
+			// upstream Content-Length, ETag, Content-Range or Content-Type.
 			body, err := io.ReadAll(io.LimitReader(manifestReader, (5<<20)+1))
 			if err != nil {
 				a.setPlaybackDiagnostic(p, diagnosticGeneration, classifyMediaError(err), 0, resourceType)
@@ -488,7 +493,9 @@ func (a *API) proxyMedia(w http.ResponseWriter, r *http.Request) {
 				writeError(w, 502, "UPSTREAM_ERROR", "La solicitud al proveedor ha fallado.")
 				return
 			}
-			manifestText := strings.TrimSpace(strings.TrimPrefix(string(body), "\ufeff"))
+			body = bytes.TrimPrefix(body, []byte{0xef, 0xbb, 0xbf})
+			body = bytes.TrimLeft(body, " \t\r\n")
+			manifestText := strings.TrimSpace(string(body))
 			if !strings.HasPrefix(manifestText, "#EXTM3U") {
 				a.setPlaybackDiagnostic(p, diagnosticGeneration, diagnosticInvalidResponse, 0, resourceType)
 				writeError(w, 502, "UPSTREAM_ERROR", "La solicitud al proveedor ha fallado.")
@@ -515,6 +522,13 @@ func (a *API) proxyMedia(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write(rewritten)
 			return
 		}
+	}
+	copyMediaHeaders(w.Header(), resp.Header)
+	if w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", a.mediaContentType(upstream, ""))
+	}
+	if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
+		w.Header().Set("Content-Length", "0")
 	}
 	w.WriteHeader(resp.StatusCode)
 	if r.Method == http.MethodHead || resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {

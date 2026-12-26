@@ -59,7 +59,7 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 18px;
+  padding: 18px 18px 62px;
   background: oklch(5% 0.004 264 / 0.82);
   color: var(--color-text-soft);
   text-align: center;
@@ -100,7 +100,7 @@
 
 .mv-controls {
   position: absolute;
-  z-index: 2;
+  z-index: 4;
   right: 0;
   bottom: 0;
   left: 0;

@@ -37,6 +37,7 @@
 }
 .search-head-icon { display: grid; place-items: center; flex: 0 0 auto; color: var(--color-accent); }
 .search-head-icon svg { width: 20px; height: 20px; }
+.search-head:focus-within { border-color: var(--color-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 16%, transparent); }
 .search-input {
   flex: 1;
   min-width: 0;

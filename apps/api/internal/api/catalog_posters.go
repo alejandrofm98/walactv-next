@@ -24,6 +24,7 @@ func (a *API) applyCachedPosters(ctx context.Context, userID, sourceID, kind str
  JOIN tmdb_metadata_cache m ON m.kind=r.kind AND m.canonical_id=r.canonical_id AND m.language='es-ES'
  WHERE s.source_id=$1 AND e.kind=$3 AND e.id=ANY($4::text[])
  AND r.status='resolved' AND r.expires_at>now() AND r.fingerprint=`+unifiedFingerprintSQL+`
+ AND m.fetched_at>now()-interval '30 days'
  AND (e.release_year IS NULL OR r.canonical_year IS NULL OR e.release_year=r.canonical_year)
  AND (e.imdb_id IS NULL OR r.imdb_id IS NULL OR e.imdb_id=r.imdb_id)`, sourceID, userID, kind, ids)
 	if err == nil {

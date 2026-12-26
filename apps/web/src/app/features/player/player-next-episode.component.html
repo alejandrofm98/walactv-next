@@ -1,7 +1,7 @@
         @if (host.nextEpisodeStatus() && host.nextEpisodeStatus() !== 'dismissed') {
           <section #nextEpisodeOffer class="next-episode-offer" tabindex="-1" aria-live="polite" aria-labelledby="next-episode-heading">
             <div class="next-episode-copy">
-              <p class="eyebrow">Episodio finalizado</p>
+              <p class="eyebrow">{{ host.inOutroOffer() ? 'Créditos finales' : 'Episodio finalizado' }}</p>
               @if (host.nextEpisodeStatus() === 'ready' && host.nextEpisode(); as episode) {
                 <h2 id="next-episode-heading">Siguiente episodio</h2>
                 <p class="next-episode-title">T{{ episode.season }} · E{{ episode.episode }} — {{ episode.title }}</p>

@@ -230,6 +230,11 @@ func (s *privateState) saveCatalog(ctx context.Context, src *source, key string,
 // favorites and viewing progress can resolve exact episode content keys
 // without expanding every cached series payload on each request.
 func (s *privateState) saveEpisodeDestinationIndex(ctx context.Context, src *source, data catalogData, expires time.Time) error {
+	tx, err := s.cfg.DB.Begin(ctx)
+	if err != nil {
+		return errSourceStore
+	}
+	defer tx.Rollback(context.Background())
 	for seriesID, episodes := range data.episodes {
 		if !numericID(seriesID) {
 			continue
@@ -255,13 +260,15 @@ func (s *privateState) saveEpisodeDestinationIndex(ctx context.Context, src *sou
 			seasons = append(seasons, episode.Season)
 			numbers = append(numbers, episode.Episode)
 		}
+		// Always remove the previous index for this series, including when the
+		// new episode list is empty, so stale destinations cannot survive.
+		if _, err := tx.Exec(ctx, `DELETE FROM source_catalogs WHERE source_id=$1 AND catalog_key LIKE 'episode-key:%' AND payload->>'seriesId'=$2`, src.ID, seriesID); err != nil {
+			return errSourceStore
+		}
 		if len(keys) == 0 {
 			continue
 		}
-		if _, err := s.cfg.DB.Exec(ctx, `DELETE FROM source_catalogs WHERE source_id=$1 AND catalog_key LIKE 'episode-key:%' AND payload->>'seriesId'=$2`, src.ID, seriesID); err != nil {
-			return errSourceStore
-		}
-		if _, err := s.cfg.DB.Exec(ctx, `INSERT INTO source_catalogs(source_id,catalog_key,payload,expires_at)
+		if _, err := tx.Exec(ctx, `INSERT INTO source_catalogs(source_id,catalog_key,payload,expires_at)
 			SELECT $1,'episode-key:'||v.content_key,
 				jsonb_build_object('contentKey',v.content_key,'seriesId',$6::text,'itemId',v.item_id,'season',v.season,'episode',v.episode),
 				$7
@@ -271,6 +278,9 @@ func (s *privateState) saveEpisodeDestinationIndex(ctx context.Context, src *sou
 			src.ID, keys, itemIDs, seasons, numbers, seriesID, expires); err != nil {
 			return errSourceStore
 		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return errSourceStore
 	}
 	return nil
 }

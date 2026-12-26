@@ -71,8 +71,11 @@ func (a *API) lookupMediaArtwork(ctx context.Context, userID string, refs []medi
 		JOIN source_catalog_state cs ON cs.source_id=s.id AND cs.active_generation>0
 		JOIN source_catalog_entries e ON e.source_id=s.id AND e.generation=cs.active_generation AND e.kind=req.kind AND e.id=req.item_id
 		LEFT JOIN tmdb_item_resolutions r ON r.user_id=s.user_id AND r.source_id=s.id AND r.kind=e.kind AND r.item_id=e.id
-			AND r.status='resolved' AND r.expires_at>now()
-		LEFT JOIN tmdb_metadata_cache m ON m.kind=e.kind AND m.canonical_id=r.canonical_id AND m.language='es-ES'`,
+			AND r.status='resolved' AND r.expires_at>now() AND r.fingerprint=`+unifiedFingerprintSQL+`
+			AND (e.release_year IS NULL OR r.canonical_year IS NULL OR e.release_year=r.canonical_year)
+			AND (e.imdb_id IS NULL OR r.imdb_id IS NULL OR e.imdb_id=r.imdb_id)
+		LEFT JOIN tmdb_metadata_cache m ON m.kind=e.kind AND m.canonical_id=r.canonical_id AND m.language='es-ES'
+			AND m.fetched_at>now()-interval '30 days'`,
 		userID, sourceIDs, kinds, itemIDs)
 	if err != nil {
 		return out
@@ -167,7 +170,8 @@ func (a *API) lookupIdentityArtwork(ctx context.Context, kinds []string, ids []i
 		)
 		SELECT req.kind, req.canonical_id, COALESCE(m.payload->>'posterUrl',''), COALESCE(m.payload->>'backdropUrl','')
 		FROM requested req
-		JOIN tmdb_metadata_cache m ON m.kind=req.kind AND m.canonical_id=req.canonical_id AND m.language='es-ES'`, uniqueKinds, uniqueIDs)
+		JOIN tmdb_metadata_cache m ON m.kind=req.kind AND m.canonical_id=req.canonical_id AND m.language='es-ES'
+			AND m.fetched_at>now()-interval '30 days'`, uniqueKinds, uniqueIDs)
 	if err == nil {
 		for rows.Next() {
 			var kind, poster, backdrop string
@@ -196,6 +200,9 @@ func (a *API) lookupIdentityArtwork(ctx context.Context, kinds []string, ids []i
 	}
 	if len(missing) == 0 || a.metadata == nil || strings.TrimSpace(a.cfg.TMDBToken) == "" {
 		return out
+	}
+	if len(missing) > 32 {
+		missing = missing[:32]
 	}
 	// Keep the progress response snappy. Successful lookups are cached in
 	// tmdb_metadata_cache for subsequent requests.

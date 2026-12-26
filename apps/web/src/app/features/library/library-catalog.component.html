@@ -115,6 +115,9 @@
   @if (host.error()) {
     <div class="inline-error" role="alert">{{ host.error() }} <button (click)="host.retryContent()">Reintentar</button><a routerLink="/" [state]="host.contentNavigationState()">Volver a Inicio</a></div>
   }
+  @if (host.favoriteActionError()) {
+    <div class="inline-error" role="alert">{{ host.favoriteActionError() }} <button type="button" (click)="host.favoriteActionError.set('')">Cerrar</button></div>
+  }
 
   @if (host.busy()) {
     <div class="loading-grid" [class.live-loading-grid]="host.section() === 'live'" aria-hidden="true">

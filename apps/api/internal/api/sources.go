@@ -443,12 +443,13 @@ func (a *API) createSource(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	a.private.sources[id] = created
+	view := created.view()
 	a.private.mu.Unlock()
 	a.private.storeMu.Unlock()
 	if a.cfg.DB != nil {
 		a.private.startCatalogSync(created)
 	}
-	writeJSON(w, http.StatusCreated, created.view())
+	writeJSON(w, http.StatusCreated, view)
 }
 
 func (a *API) updateSourceMaxConnections(w http.ResponseWriter, r *http.Request) {
@@ -518,8 +519,9 @@ func (a *API) updateSourceMaxConnections(w http.ResponseWriter, r *http.Request)
 		a.private.sources[id] = src
 	}
 	src.MaxConnections = input.MaxConnections
+	view := src.view()
 	a.private.mu.Unlock()
-	writeJSON(w, http.StatusOK, src.view())
+	writeJSON(w, http.StatusOK, view)
 }
 
 func (a *API) deleteSource(w http.ResponseWriter, r *http.Request) {

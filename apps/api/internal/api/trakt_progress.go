@@ -401,8 +401,9 @@ JOIN sources s ON s.id=r.source_id AND s.user_id=$1
 JOIN source_catalog_state cs ON cs.source_id=s.id AND cs.active_generation>0
 JOIN source_catalog_entries e ON e.source_id=r.source_id AND e.generation=cs.active_generation AND e.kind='series' AND e.id=r.item_id
 JOIN tmdb_episode_resolutions ep ON ep.user_id=$1 AND ep.source_id=r.source_id AND ep.series_item_id=r.item_id
-	AND ep.parent_fingerprint=r.fingerprint AND ep.tmdb_series_id=r.canonical_id AND ep.generation=cs.active_generation
+	AND ep.parent_fingerprint=r.fingerprint AND ep.tmdb_series_id=r.canonical_id
 	AND ep.season_number=$4 AND ep.episode_number=$5 AND ep.state<>'paused'
+	AND `+activeEpisodeResolutionCondition("ep", "r.source_id", "r.item_id", "ep.episode_item_id", "cs.active_generation")+`
 ORDER BY CASE e.language WHEN 'es-es' THEN 0 WHEN 'es-419' THEN 1 WHEN 'es' THEN 2 WHEN 'und' THEN 3 ELSE 4 END,e.title_search,e.id
 LIMIT 100`, userID, ids.IMDb, ids.TMDB, season, episode)
 	if err != nil {

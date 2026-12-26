@@ -426,6 +426,50 @@
 .playback-surface.controls-hidden:fullscreen,
 .playback-surface.controls-hidden.css-fullscreen { cursor: none; }
 
+/* En móvil vertical, sin bloqueo de orientación disponible, gira el contenido
+   del reproductor para que el vídeo se vea entero en horizontal. */
+@media (orientation: portrait) and (pointer: coarse) {
+  .playback-surface.rotated-fullscreen:fullscreen .video-shell,
+  .playback-surface.rotated-fullscreen.css-fullscreen .video-shell {
+    position: absolute !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 100dvh !important;
+    height: 100vw !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    max-width: none !important;
+    max-height: none !important;
+    transform-origin: top left !important;
+    transform: translateX(100vw) rotate(90deg) !important;
+  }
+  .playback-surface.rotated-fullscreen:fullscreen .vod-overlay-title,
+  .playback-surface.rotated-fullscreen.css-fullscreen .vod-overlay-title {
+    position: absolute !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: auto !important;
+    width: 100dvh !important;
+    min-height: 0 !important;
+    padding-left: max(14px, env(safe-area-inset-top, 0px)) !important;
+    padding-right: max(14px, env(safe-area-inset-bottom, 0px)) !important;
+    transform-origin: top left !important;
+    transform: translateX(100vw) rotate(90deg) !important;
+  }
+  .playback-surface.rotated-fullscreen:fullscreen .live-video-controls,
+  .playback-surface.rotated-fullscreen.css-fullscreen .live-video-controls {
+    padding-left: max(12px, env(safe-area-inset-top, 0px)) !important;
+    padding-right: max(12px, env(safe-area-inset-bottom, 0px)) !important;
+  }
+  .playback-surface.rotated-fullscreen:fullscreen .video-shell video,
+  .playback-surface.rotated-fullscreen.css-fullscreen .video-shell video {
+    width: 100% !important;
+    height: 100% !important;
+    max-width: 100% !important;
+    max-height: 100% !important;
+  }
+}
+
 @media (max-width: 760px) {
   .player-content { width: calc(100% - 28px); padding: 18px 0 32px; }
 
@@ -520,6 +564,30 @@
 .live-video-controls input { accent-color: var(--color-accent); }
 .vod-player-page { background: #070709; }
 .vod-player-page .video-shell { border-color: rgba(255, 255, 255, 0.1); border-radius: 16px; background: #000; }
+
+.segment-skip-action {
+  position: absolute;
+  right: clamp(12px, 2.4vw, 24px);
+  bottom: calc(110px + env(safe-area-inset-bottom, 0px));
+  z-index: 5;
+  min-height: 44px;
+  padding: 0 18px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  font-weight: 650;
+  line-height: 1.2;
+  cursor: pointer;
+  box-shadow: 0 12px 30px oklch(0% 0 0 / 0.35);
+  transition: background-color 0.18s var(--ease-out), color 0.18s var(--ease-out), opacity 0.18s var(--ease-out);
+}
+.segment-skip-action:hover:not(:disabled) { background: var(--color-accent-strong); }
+.segment-skip-action:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.segment-skip-action:disabled { opacity: 0.55; cursor: wait; }
+
 .vod-player-page .vod-overlay-title { background: linear-gradient(180deg, rgba(5, 6, 8, 0.82), transparent); padding: 10px 14px; }
 .vod-player-page .vod-heading-back { border-color: rgba(255, 255, 255, 0.18); background: rgba(8, 8, 10, 0.48); border-radius: 50%; min-height: 44px; padding: 0 14px 0 10px; font-size: 0.8125rem; font-weight: 550; }
 .vod-player-page .vod-heading-back:hover { border-color: rgba(255, 255, 255, 0.32); background: rgba(20, 20, 24, 0.72); color: #fff; }
@@ -542,4 +610,9 @@
   .live-player-page .video-shell { border-radius: 14px; }
   .vod-player-page .vod-overlay-title h1 { font-size: 1.3rem; }
   .vod-player-page .vod-heading-back { padding: 0 11px 0 8px; }
+  .segment-skip-action { right: 12px; bottom: calc(100px + env(safe-area-inset-bottom, 0px)); padding: 0 15px; font-size: 0.8125rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .segment-skip-action { transition: none; }
 }

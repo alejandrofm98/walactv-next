@@ -5,6 +5,7 @@ import { ActivatedRoute, NavigationEnd, Router, RouterLink, UrlTree } from '@ang
 import { Subscription, catchError, concat, filter, firstValueFrom, forkJoin, map, of, switchMap, takeWhile, timer, toArray } from 'rxjs';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ApiService } from '../../core/api.service';
+import { apiErrorMessage } from '../../core/api-error';
 import { AuthService } from '../../core/auth.service';
 import { CatalogNavigationContext, CatalogViewStateService } from '../../core/catalog-view-state.service';
 import { ContentRoutes } from '../../core/content-routes';
@@ -18,8 +19,8 @@ import { LibraryDetailComponent } from './library-detail.component';
 import { LibrarySearchComponent } from './library-search.component';
 import { LibraryCategoriesComponent } from './library-categories.component';
 import { LibraryHomeLanguagesComponent } from './library-home-languages.component';
-import { inferMediaQuality } from '../../core/media-info';
-import { AccountLanguageOption, CatalogItem, CatalogKind, CatalogLanguage, CatalogStatus, Category, DiscoveryPage, Episode, Favorite, LibraryItemAction, LibraryItemState, LibrarySection, LiveGuide, LiveGuideProgram, MetadataResponse, PlaybackKind, Progress, ProgressResponse, RuntimeVersion, SeriesContinuation, SeriesFollow, Source, SpanishMetadata, TraktStatus } from '../../models';
+import { displayMediaTitle, inferMediaQuality } from '../../core/media-info';
+import { AccountLanguageOption, AdminUser, CatalogItem, CatalogKind, CatalogLanguage, CatalogStatus, Category, DiscoveryPage, Episode, Favorite, LibraryItemAction, LibraryItemState, LibrarySection, LiveGuide, LiveGuideProgram, MetadataResponse, PlaybackKind, Progress, ProgressResponse, RuntimeVersion, SeriesContinuation, SeriesFollow, Source, SpanishMetadata, TraktStatus } from '../../models';
 
 const SECTIONS: { id: LibrarySection; label: string; shortLabel?: string; glyph: string; group: string }[] = [
   { id: 'home', label: 'Inicio', glyph: 'home', group: 'Explorar' },
@@ -202,7 +203,6 @@ export class LibraryComponent implements OnInit {
   readonly runtimeCompatibilityError = signal('');
   readonly runtimeVersionChecked = signal(false);
   readonly catalogNavigationNotice = signal('');
-  readonly catalogFiltersOpen = signal(false);
   readonly catalogRecoveryAvailable = signal(false);
   readonly confirmDeleteSource = signal(false);
   readonly categories = this.viewState.categories;
@@ -255,7 +255,7 @@ export class LibraryComponent implements OnInit {
   readonly searchDraft = signal('');
   readonly catalogResultLabel = computed(() => {
     if (this.busy()) return 'Cargando…';
-    if (this.error()) return 'Sin resultados';
+    if (this.error()) return 'No disponible';
     const pageCount = this.items().length;
     if (this.viewState.discoveryMode()) return `${pageCount.toLocaleString('es-ES')} ${pageCount === 1 ? 'título' : 'títulos'}`;
     if (this.total() < 0) return `${pageCount.toLocaleString('es-ES')} ${pageCount === 1 ? 'entrada' : 'entradas'}`;
@@ -289,7 +289,6 @@ export class LibraryComponent implements OnInit {
   readonly libraryActionBusyKeys = signal<Record<string, boolean>>({});
   readonly libraryActionErrors = signal<Record<string, string>>({});
   readonly pendingLibraryAction = signal<PendingLibraryAction | null>(null);
-  readonly progressSource = signal<'trakt'|'local'>('local');
   readonly progressPreference = signal<'trakt'|'local'|null>(null);
   readonly progressPreferenceDraft = signal<'trakt'|'local'|null>(null);
   readonly progressSourceSaving = signal(false);
@@ -309,6 +308,33 @@ export class LibraryComponent implements OnInit {
   readonly traktBusy = signal(false);
   readonly traktChecking = this.traktDeviceAuth.checking;
   readonly traktError = this.traktDeviceAuth.error;
+  readonly adminUsers = signal<AdminUser[]>([]);
+  readonly adminUsersLoading = signal(false);
+  readonly adminUsersLoaded = signal(false);
+  readonly adminUsersError = signal('');
+  readonly adminUserId = signal('');
+  readonly adminPassword = signal('');
+  readonly adminPasswordConfirm = signal('');
+  readonly adminBusy = signal(false);
+  readonly adminError = signal('');
+  readonly adminNotice = signal('');
+  readonly adminConfirmOpen = signal(false);
+  readonly adminValidationError = computed(() => {
+    const password = this.adminPassword();
+    const confirmation = this.adminPasswordConfirm();
+    if (!password && !confirmation) return '';
+    const bytes = new TextEncoder().encode(password).length;
+    if (password && bytes < 12) return 'La contraseña debe tener al menos 12 caracteres (12 bytes).';
+    if (bytes > 72) return 'La contraseña no puede superar 72 bytes.';
+    if (confirmation && password !== confirmation) return 'Las contraseñas no coinciden.';
+    return '';
+  });
+  readonly adminCanSubmit = computed(() => {
+    const password = this.adminPassword();
+    if (!this.adminUserId() || !password || password !== this.adminPasswordConfirm() || this.adminBusy()) return false;
+    const bytes = new TextEncoder().encode(password).length;
+    return bytes >= 12 && bytes <= 72;
+  });
   readonly detailFor = signal<CatalogItem | null>(null);
   readonly detailVersions = signal<CatalogItem[]>([]);
   readonly versionPreference = signal<VersionPreference | null>(null);
@@ -360,6 +386,9 @@ export class LibraryComponent implements OnInit {
   private resolvedRouteKey = '';
   private detailTrigger: HTMLElement | null = null;
   private detailScrollStyles: { body: string; root: string } | null = null;
+  private catalogLinkScrollY: number | null = null;
+  private detailReturnScrollY: number | null = null;
+  private pendingCatalogScrollY: number | null = null;
   private libraryConfirmTrigger: HTMLElement | null = null;
   private deleteTrigger: HTMLElement | null = null;
   private pendingFocusKey: string | null = null;
@@ -367,6 +396,8 @@ export class LibraryComponent implements OnInit {
   private pendingCatalogNeedsLoad = false;
   private catalogNavigationGeneration = 0;
   private lastAppliedCatalogRoute = '';
+  private loadedCatalogSection = '';
+  private loadedCatalogSourceId = '';
   private destroyed = false;
   private verifiedCatalogOriginRoute = '';
   private checkingCatalogOriginRoute = '';
@@ -490,6 +521,7 @@ export class LibraryComponent implements OnInit {
         this.loadLibrary();
         this.loadTraktStatus();
         this.loadAccountPreferences(() => this.loadSources());
+        if (this.section() === 'settings') this.loadAdminUsers();
       },
       error: () => {
         this.runtimeVersionChecked.set(true);
@@ -641,7 +673,7 @@ export class LibraryComponent implements OnInit {
     const valid = value
       .filter((item): item is string => typeof item === 'string')
       .map(item => item.trim().toLowerCase())
-      .filter(item => /^(?:[a-z]{2}|es-es|es-419|und)$/.test(item));
+      .filter(item => item.length <= 35 && /^(?:[a-z]{2,3}(?:-[a-z0-9]{2,8})*|und)$/.test(item));
     return [...new Set(valid)].slice(0, 12);
   }
 
@@ -681,7 +713,7 @@ export class LibraryComponent implements OnInit {
     this.homeLanguageSelection.set(normalized);
     const userId = this.auth.user()?.id;
     if (userId) this.storage.writeJson(this.homeLanguageStorageKey(userId), normalized);
-    this.closeHomeLanguagePicker(false);
+    this.closeHomeLanguagePicker(true);
     if (!unchanged && this.section() === 'home' && this.source()) this.loadHome(true, false);
   }
 
@@ -717,22 +749,6 @@ export class LibraryComponent implements OnInit {
     return this.homeText(kind === 'movie' ? 'movie' : 'seriesSingular');
   }
 
-  homeLanguageName(id: string): string {
-    const normalized = id.trim().replaceAll('_', '-').toLowerCase();
-    if (normalized === 'es') return this.accountLanguage() === 'en-US' ? 'Spanish (unspecified)' : 'Español (sin especificar)';
-    const known: Record<string, string> = {
-      und: 'unknown', 'es-es': 'spanishSpain', 'es-419': 'latinSpanish', en: 'english',
-    };
-    const key = known[normalized];
-    if (key === 'unknown') return this.accountLanguage() === 'en-US' ? 'Unspecified language' : 'Idioma no especificado';
-    if (key) return this.homeText(key);
-    try {
-      const language = new Intl.DisplayNames([this.accountLanguage()], { type: 'language' }).of(normalized);
-      if (language && language.toLowerCase() !== normalized) return language;
-    } catch { /* A provider may use an unrecognized language tag. */ }
-    return this.accountLanguage() === 'en-US' ? 'Unidentified language' : `Idioma no identificado (${normalized})`;
-  }
-
   homeRecommendationTitle(row: HomeRecommendationRow): string {
     if (row.id === 'cinemeta-movies') return this.homeText('popularMovies');
     if (row.id === 'cinemeta-series') return this.homeText('popularSeries');
@@ -740,11 +756,6 @@ export class LibraryComponent implements OnInit {
     return row.title;
   }
 
-  homeRecommendationKicker(row: HomeRecommendationRow): string {
-    if (row.id.startsWith('cinemeta-')) return this.homeText('cinemetaAvailable');
-    if (row.id.startsWith('year-')) return this.homeText('yearReleases');
-    return this.homeText('providerCategory');
-  }
   homeItemCategory(item: CatalogItem): string {
     const genre = (item.genres || []).map(value => value.replace(/\s+/g, ' ').trim()).find(Boolean);
     if (genre) return HOME_GENRE_NAMES[genre.toLocaleLowerCase()] || genre;
@@ -967,6 +978,7 @@ export class LibraryComponent implements OnInit {
     if (isPendingNavigation && !pendingNeedsLoad) return;
     if (routeSection === 'settings') {
       this.loadTraktStatus();
+      this.loadAdminUsers();
     }
     if (this.source() && routeSection === 'home') this.loadHome();
     else if (this.source() && routeSection && ['live', 'movie', 'series'].includes(routeSection)) this.loadCatalog();
@@ -1031,11 +1043,25 @@ export class LibraryComponent implements OnInit {
     return context ? { catalogContext: context } : {};
   }
 
+  detailPlaybackNavigationState(): Record<string, unknown> {
+    return { ...this.contentNavigationState(), returnToDetail: true };
+  }
+
   rememberCatalogContext(event: MouseEvent, focusKey: string): void {
     const target = event.currentTarget as HTMLAnchorElement;
     if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || !target?.href) return;
+    this.catalogLinkScrollY = window.scrollY;
     const state = this.contentNavigationState(focusKey);
     window.history.replaceState({ ...window.history.state, ...state }, '', window.location.href);
+  }
+
+  private restorePendingCatalogScroll(): void {
+    const top = this.pendingCatalogScrollY;
+    if (top === null) return;
+    this.pendingCatalogScrollY = null;
+    this.focusAfterRender(() => {
+      if (!this.destroyed) window.scrollTo({ top, left: 0, behavior: 'auto' });
+    });
   }
 
   private restoreFocusKey(key?: string): void {
@@ -1120,8 +1146,7 @@ export class LibraryComponent implements OnInit {
 
   initials(): string { return (this.auth.user()?.username || 'W').slice(0, 2).toUpperCase(); }
   displayTitle(title: string, kind: CatalogKind | PlaybackKind): string {
-    if (kind !== 'live') return title;
-    return title.replace(/#{2,}/g, ' ').replace(/\s+/g, ' ').trim() || 'Canal sin nombre';
+    return displayMediaTitle(title, kind);
   }
 
   qualityLabel(item: CatalogItem): string { return inferMediaQuality(item.title); }
@@ -1220,9 +1245,11 @@ export class LibraryComponent implements OnInit {
 
   chooseCategoryFromBrowser(id: string): void {
     const current = this.categoryId();
-    this.closeCategoryBrowser(false);
-    if (id === current) return;
-    this.chooseCategory(id);
+    const trigger = this.categoryBrowserTrigger;
+    this.categoryBrowserOpen.set(false);
+    this.categoryBrowserTrigger = null;
+    if (id !== current) this.chooseCategory(id);
+    if (trigger) this.restoreFocus(trigger);
   }
 
   @HostListener('document:keydown', ['$event'])
@@ -1262,6 +1289,7 @@ export class LibraryComponent implements OnInit {
   async openSearchResult(item: CatalogItem): Promise<void> {
     const source = this.source();
     if (!source) return;
+    this.catalogLinkScrollY = window.scrollY;
     this.closeGlobalSearch(false);
     if (item.kind === 'live') this.rememberLiveRecent(item);
     try {
@@ -1275,7 +1303,6 @@ export class LibraryComponent implements OnInit {
   openCatalogSearch(section: 'live' | 'movie' | 'series', query: string): void {
     const text = query.trim().slice(0, 150);
     this.closeGlobalSearch(false);
-    this.catalogFiltersOpen.set(false);
     this.clearLiveGuide();
     if (this.searchTimer) { clearTimeout(this.searchTimer); this.searchTimer = undefined; }
     this.cancelSavedLiveChannels();
@@ -1357,14 +1384,14 @@ export class LibraryComponent implements OnInit {
 
   private loadSelectedSection(): void {
     const section = this.section();
-    if (section === 'settings') this.loadTraktStatus();
+    if (section === 'settings') { this.loadTraktStatus(); this.loadAdminUsers(); }
     if (section === 'home' && this.source()) this.loadHome();
     else if (['live', 'movie', 'series'].includes(section) && this.source()) this.loadCatalog();
     else if (section === 'favorites') this.loadFavorites();
   }
 
   selectSection(section: LibrarySection): void {
-    this.catalogFiltersOpen.set(false);
+    this.favoriteActionError.set('');
     this.clearLiveGuide();
     if (this.liveGuideTimer) { clearTimeout(this.liveGuideTimer); this.liveGuideTimer = undefined; }
     this.liveGuidePending.clear();
@@ -1392,6 +1419,68 @@ export class LibraryComponent implements OnInit {
     this.catalogNavigationNotice.set('');
     this.catalogRecoveryAvailable.set(false);
     void this.navigateCatalogRoute(false, true);
+  }
+
+  loadAdminUsers(force = false): void {
+    if (this.auth.user()?.role !== 'admin' || !this.runtimeSupports('admin-users')) return;
+    if (this.adminUsersLoading() || (!force && this.adminUsersLoaded())) return;
+    this.adminUsersLoading.set(true);
+    this.adminUsersError.set('');
+    this.api.adminUsers().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: ({ users }) => {
+        this.adminUsers.set(users);
+        this.adminUsersLoaded.set(true);
+        this.adminUsersLoading.set(false);
+        if (this.adminUserId() && !users.some(user => user.id === this.adminUserId())) this.adminUserId.set('');
+      },
+      error: err => {
+        this.adminUsersLoading.set(false);
+        this.adminUsersError.set(this.safeMessage(err, 'No se pudieron cargar las cuentas.'));
+      },
+    });
+  }
+
+  chooseAdminUser(id: string): void { this.adminUserId.set(id); this.adminError.set(''); this.adminNotice.set(''); }
+  setAdminPassword(value: string): void { this.adminPassword.set(value); this.adminError.set(''); this.adminNotice.set(''); }
+  setAdminPasswordConfirm(value: string): void { this.adminPasswordConfirm.set(value); this.adminError.set(''); this.adminNotice.set(''); }
+
+  adminResetMessage(): string {
+    const user = this.adminUsers().find(candidate => candidate.id === this.adminUserId());
+    if (!user) return '';
+    return user.id === this.auth.user()?.id
+      ? `Se restablecerá la contraseña de «${user.username}» y se cerrarán todas sus sesiones, incluida la actual. Tendrás que iniciar sesión de nuevo.`
+      : `Se restablecerá la contraseña de «${user.username}» y se cerrarán todas sus sesiones abiertas.`;
+  }
+
+  askAdminReset(): void {
+    if (!this.adminCanSubmit()) return;
+    this.adminConfirmOpen.set(true);
+  }
+
+  cancelAdminReset(): void { this.adminConfirmOpen.set(false); }
+
+  confirmAdminReset(): void {
+    const target = this.adminUsers().find(candidate => candidate.id === this.adminUserId());
+    const password = this.adminPassword(), confirmation = this.adminPasswordConfirm();
+    this.adminConfirmOpen.set(false);
+    if (!target || !this.adminCanSubmit()) return;
+    this.adminBusy.set(true); this.adminError.set(''); this.adminNotice.set('');
+    this.api.resetAdminUserPassword(target.id, password, confirmation).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: () => {
+        this.adminBusy.set(false);
+        this.adminPassword.set(''); this.adminPasswordConfirm.set('');
+        if (target.id === this.auth.user()?.id) {
+          this.auth.expire();
+          void this.router.navigateByUrl('/login', { state: { loginNotice: 'Contraseña actualizada. Inicia sesión con la nueva contraseña.' } });
+          return;
+        }
+        this.adminNotice.set(`Contraseña de «${target.username}» actualizada. Se cerraron sus sesiones.`);
+      },
+      error: err => {
+        this.adminBusy.set(false);
+        this.adminError.set(this.safeMessage(err, 'No se pudo restablecer la contraseña.'));
+      },
+    });
   }
 
   loadTraktStatus(refresh = false): void {
@@ -1458,11 +1547,6 @@ export class LibraryComponent implements OnInit {
       case 'none': return 'sin errores conocidos';
       default: return 'sin observación disponible';
     }
-  }
-
-  formatTraktDate(value: string): string {
-    const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? 'fecha no disponible' : date.toLocaleString('es-ES', { dateStyle: 'medium', timeStyle: 'short' });
   }
 
   private setTraktDisconnectedStatus(): void {
@@ -1841,6 +1925,14 @@ export class LibraryComponent implements OnInit {
   loadCatalog(): void {
     const source = this.source(), section = this.section();
     if (!source || !['live','movie','series'].includes(section)) return;
+    if (this.loadedCatalogSourceId !== source.id || this.loadedCatalogSection !== section) {
+      // Never paint entries from the previous section/source under a new
+      // heading while the catalog status and facets are loading.
+      this.loadedCatalogSourceId = source.id;
+      this.loadedCatalogSection = section;
+      this.items.set([]); this.total.set(0); this.categories.set([]);
+      this.busy.set(true);
+    }
     this.error.set('');
     this.categoryRequest?.unsubscribe(); this.itemsRequest?.unsubscribe(); this.catalogWatch?.unsubscribe(); this.categoriesLoading.set(false);
     this.catalogWatch = this.api.catalogStatus(source.id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
@@ -1852,7 +1944,7 @@ export class LibraryComponent implements OnInit {
           if (status.status === 'error') this.error.set('Falló la sincronización. Se conserva la última copia.');
           this.loadCatalogFacets(source.id, section as CatalogKind);
         }
-      }, error: err => this.error.set(this.safeMessage(err, 'No se pudo consultar el estado del catálogo.')),
+      }, error: err => { this.busy.set(false); this.error.set(this.safeMessage(err, 'No se pudo consultar el estado del catálogo.')); },
     });
   }
 
@@ -1915,47 +2007,24 @@ export class LibraryComponent implements OnInit {
         if (selectedLanguage && !languages.languages.some(language => language.id === selectedLanguage)) {
           this.languageId.set('');
           this.categoryId.set('');
+          this.categories.set([]);
           this.catalogNavigationNotice.set('Idioma no disponible; se omitió. Filtros conservados.');
+          // Let the canonical URL navigation trigger the single reload of
+          // status/facets/items for the corrected filter.
+          void this.navigateCatalogRoute(true, true);
+          return;
+        }
+        this.categories.set(categories.categories);
+        if (this.categoryId() && !categories.categories.some(category => category.id === this.categoryId())) {
+          this.categoryId.set('');
+          this.catalogNavigationNotice.set('Categoría no disponible; se omitió. Filtros conservados.');
           void this.navigateCatalogRoute(true);
-          this.loadCategoriesForLanguage(sourceId, type, '');
-        } else {
-          this.categories.set(categories.categories);
-          if (this.categoryId() && !categories.categories.some(category => category.id === this.categoryId())) {
-            this.categoryId.set('');
-            this.catalogNavigationNotice.set('Categoría no disponible; se omitió. Filtros conservados.');
-            void this.navigateCatalogRoute(true);
-          }
         }
         this.loadItems();
       }, error: err => {
         if (generation !== this.facetGeneration || this.source()?.id !== sourceId || this.section() !== type) return;
         this.categoriesLoading.set(false); this.items.set([]); this.total.set(0);
         this.error.set(this.safeMessage(err, 'No se pudieron cargar los filtros.')); this.busy.set(false);
-      },
-    });
-  }
-
-  private loadCategoriesForLanguage(sourceId: string, type: CatalogKind, language: string): void {
-    this.categoryRequest?.unsubscribe();
-    this.categories.set([]);
-    this.categoriesLoading.set(true);
-    this.categoryRequest = this.api.categories(sourceId, type, language).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-      next: result => {
-        if (this.source()?.id !== sourceId || this.section() !== type || this.languageId() !== language) return;
-        this.categories.set(result.categories);
-        if (this.categoryId() && !result.categories.some(category => category.id === this.categoryId())) {
-          this.categoryId.set('');
-          void this.navigateCatalogRoute(true);
-        }
-        this.categoriesLoading.set(false);
-        this.loadItems();
-      },
-      error: err => {
-        if (this.source()?.id !== sourceId || this.section() !== type || this.languageId() !== language) return;
-        this.categoriesLoading.set(false);
-        this.items.set([]); this.total.set(0);
-        this.busy.set(false);
-        this.error.set(this.safeMessage(err, 'No se pudieron cargar las categorías de este idioma.'));
       },
     });
   }
@@ -1985,6 +2054,7 @@ export class LibraryComponent implements OnInit {
         this.catalogRecoveryAvailable.set(false);
         if (section === 'live') this.prefetchVisibleLiveGuides(result.items);
         this.tryRestorePendingFocus();
+        this.restorePendingCatalogScroll();
         const resolvedSource = this.source();
         if (resolvedSource) {
           void Promise.all(result.items.map(async item => [item.kind + ':' + item.id, await this.contentRoutes.item(resolvedSource, item)] as const)).then(entries => {
@@ -1992,7 +2062,7 @@ export class LibraryComponent implements OnInit {
           }).catch(() => undefined);
         }
       },
-      error: err => { this.items.set([]); this.total.set(0); this.error.set(this.safeMessage(err, 'No se pudo cargar el catálogo.')); this.busy.set(false); },
+      error: err => { this.pendingCatalogScrollY = null; this.items.set([]); this.total.set(0); this.error.set(this.safeMessage(err, 'No se pudo cargar el catálogo.')); this.busy.set(false); },
     });
   }
 
@@ -2068,7 +2138,6 @@ export class LibraryComponent implements OnInit {
 
   setCatalogMode(mode: 'library' | 'explore'): void {
     if (this.section() !== 'movie' && this.section() !== 'series') return;
-    this.catalogFiltersOpen.set(false);
     this.commitSearchDraft();
     const exploring = mode === 'explore';
     this.viewState.discoveryMode.set(exploring);
@@ -2094,10 +2163,6 @@ export class LibraryComponent implements OnInit {
   activeCatalogFilterCount(): number {
     return Number(!!this.languageId()) + Number(!!this.categoryId())
       + Number(this.viewState.discoveryMode() && !!this.viewState.discoveryGenre());
-  }
-
-  discoveryGenreName(): string {
-    return this.discoveryGenres.find(genre => genre.id === this.viewState.discoveryGenre())?.label || 'Género';
   }
 
   clearCatalogFilters(): void {
@@ -2186,7 +2251,7 @@ export class LibraryComponent implements OnInit {
     this.liveSavedRequest?.unsubscribe();
     this.busy.set(true); this.error.set(''); this.items.set([]);
     this.otherHasMore.set(expectedView === 'favorites' && uniqueIds.length > ids.length);
-    if (!ids.length) { this.total.set(0); this.busy.set(false); return; }
+    if (!ids.length) { this.total.set(0); this.busy.set(false); this.restorePendingCatalogScroll(); return; }
     const isCurrent = () => generation === this.liveRequestGeneration && this.source()?.id === sourceId && this.section() === expectedSection
       && this.section() === 'live' && this.liveView() === expectedView && this.categoryId() === expectedCategory
       && this.languageId() === expectedLanguage && this.search() === expectedSearch && this.page() === expectedPage
@@ -2199,12 +2264,13 @@ export class LibraryComponent implements OnInit {
         const matches = values.filter((item): item is CatalogItem => !!item && item.kind === 'live')
           .filter(item => (!expectedCategory || item.categoryId === expectedCategory) && (!expectedLanguage || item.language === expectedLanguage) && (!query || item.title.toLocaleLowerCase().includes(query)));
         this.items.set(matches); this.total.set(matches.length); this.busy.set(false);
+        this.restorePendingCatalogScroll();
         this.prefetchVisibleLiveGuides(matches);
         const source = this.source();
         if (source?.id === sourceId) void Promise.all(matches.map(async item => [item.kind + ':' + item.id, await this.contentRoutes.item(source, item)] as const)).then(entries => {
           if (isCurrent()) this.contentUrls.update(urls => ({ ...urls, ...Object.fromEntries(entries) }));
         }).catch(() => undefined);
-      }, error: () => { if (isCurrent()) { this.items.set([]); this.error.set('No se pudieron recuperar los canales guardados.'); this.busy.set(false); } },
+      }, error: () => { if (isCurrent()) { this.pendingCatalogScrollY = null; this.items.set([]); this.error.set('No se pudieron recuperar los canales guardados.'); this.busy.set(false); } },
     });
   }
 
@@ -2213,18 +2279,6 @@ export class LibraryComponent implements OnInit {
     return match?.[1] || null;
   }
 
-  toggleCatalogFilters(): void { this.catalogFiltersOpen.update(open => !open); }
-  closeCatalogFilters(): void { this.catalogFiltersOpen.set(false); }
-
-  toggleDiscovery(): void {
-    this.commitSearchDraft();
-    this.catalogFiltersOpen.set(false);
-    const enabled = !this.viewState.discoveryMode();
-    this.viewState.discoveryMode.set(enabled);
-    this.viewState.discoveryCursors.set([]); this.viewState.discoveryNextCursor.set(''); this.viewState.discoveryHasMore.set(false); this.viewState.discoveryGenre.set(''); this.viewState.discoverySearchDraft.set(''); this.viewState.discoverySearch.set('');
-    this.page.set(1); this.items.set([]); this.total.set(0); this.error.set('');
-    void this.navigateCatalogRoute(false, true);
-  }
   onDiscoverySearch(value: string): void { this.viewState.discoverySearchDraft.set(value.slice(0, 150)); }
   submitDiscoverySearch(): void { this.search.set(''); this.searchDraft.set(''); this.viewState.discoverySearch.set(this.viewState.discoverySearchDraft().slice(0,150)); this.viewState.discoveryCursors.set([]); this.viewState.discoveryNextCursor.set(''); this.viewState.discoveryHasMore.set(false); this.page.set(1); this.items.set([]); void this.navigateCatalogRoute(true, true); }
   chooseDiscoveryGenre(value: string): void { this.commitSearchDraft(); this.viewState.discoveryGenre.set(value); this.viewState.discoveryCursors.set([]); this.viewState.discoveryNextCursor.set(''); this.viewState.discoveryHasMore.set(false); this.page.set(1); this.items.set([]); void this.navigateCatalogRoute(false, true); }
@@ -2233,10 +2287,6 @@ export class LibraryComponent implements OnInit {
     const currentPage = this.page();
     const cursor = this.viewState.discoveryNextCursor();
     this.viewState.discoveryCursors.update(values => values[currentPage] === cursor ? values : [...values.slice(0,currentPage), cursor]); this.page.set(currentPage + 1); void this.navigateCatalogRoute(false, true);
-  }
-  previousDiscovery(): void {
-    const page = this.page(); if (page <= 1) return;
-    this.page.set(page - 1); void this.navigateCatalogRoute(false, true);
   }
   private loadDiscovery(cursor: string): void {
     const source = this.source(), section = this.section();
@@ -2254,6 +2304,7 @@ export class LibraryComponent implements OnInit {
         this.catalogRecoveryAvailable.set(false);
         this.items.set(result.items); this.total.set(result.items.length); this.busy.set(false);
         this.tryRestorePendingFocus();
+        this.restorePendingCatalogScroll();
         if (expectedPage === 1) this.viewState.discoveryCursors.update(values => values[0] === (result.cursor || cursor) ? values : [result.cursor || cursor]);
         this.viewState.discoveryNextCursor.set(result.nextCursor || ''); this.viewState.discoveryHasMore.set(result.hasMore); this.viewState.discoveryPartial.set(result.partial); this.viewState.discoveryStatus.set(result.status);
         if (result.status === 'restart_required') {
@@ -2270,6 +2321,7 @@ export class LibraryComponent implements OnInit {
         if (resolvedSource) void Promise.all(result.items.map(async item => [item.kind + ':' + item.id, await this.contentRoutes.item(resolvedSource, item)] as const)).then(entries => { if (this.source()?.id === resolvedSource.id) this.contentUrls.update(urls => ({ ...urls, ...Object.fromEntries(entries) })); }).catch(() => undefined);
       }, error: err => {
         if (this.source()?.id !== expectedSource || this.section() !== expectedSection) return;
+        this.pendingCatalogScrollY = null;
         this.busy.set(false);
         this.items.set([]);
         this.viewState.discoveryStatus.set('unavailable');
@@ -2282,6 +2334,11 @@ export class LibraryComponent implements OnInit {
   }
 
   private presentDetail(item: CatalogItem, trigger: HTMLElement | null = null): void {
+    if (this.catalogLinkScrollY !== null) {
+      this.detailReturnScrollY = this.catalogLinkScrollY;
+      this.catalogLinkScrollY = null;
+    }
+    this.favoriteActionError.set('');
     this.lockDetailScroll();
     this.versionSelectionGeneration++;
     this.loadVersionPreference();
@@ -2440,14 +2497,6 @@ export class LibraryComponent implements OnInit {
     return preference !== null && this.matchesVersionPreference(item, preference);
   }
 
-  versionPreferenceLabel(): string {
-    const preference = this.versionPreference();
-    if (!preference) return '';
-    const language = this.languageName(preference.language);
-    const resolution = preference.resolution ? ` · ${preference.resolution}` : '';
-    return `${language}${resolution}`;
-  }
-
   private versionResolution(item: CatalogItem): string | null {
     const match = /(?:^|[^a-z0-9])(8k|4k|2k|7680|4320|2160|1440|1080|720|576|540|480|360|240)(p|i)?(?:[^a-z0-9]|$)/i.exec(item.title);
     if (!match) return null;
@@ -2545,10 +2594,10 @@ export class LibraryComponent implements OnInit {
     const item = this.detailFor();
     if (item?.kind === 'series') {
       this.loadSeasonMetadata(item, season);
-      void this.navigateToSeason(item, season);
+      void this.navigateToSeason(item, season, true);
     }
   }
-  private async navigateToSeason(item: CatalogItem, season: number, replaceUrl = false): Promise<void> {
+  private async navigateToSeason(item: CatalogItem, season: number, replaceUrl = true): Promise<void> {
     const source = this.source(); if (!source) return;
     const destination = await this.contentRoutes.series(source, item, season);
     if (this.source()?.id === source.id && this.detailFor()?.id === item.id) await this.router.navigateByUrl(destination, { replaceUrl, state: this.contentNavigationState() });
@@ -2575,16 +2624,6 @@ export class LibraryComponent implements OnInit {
     this.metadataSeasonRequest?.unsubscribe(); this.metadataSeason.set({ status: 'loading' });
     this.metadataSeasonRequest = this.api.seasonMetadata(source.id, item.id, season).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({ next: value => { if (this.source()?.id === source.id && this.routeRef()?.id === item.id && this.detailFor()?.id === item.id && this.selectedSeason() === season) this.metadataSeason.set(value); }, error: () => { if (this.source()?.id === source.id && this.detailFor()?.id === item.id && this.selectedSeason() === season) this.metadataSeason.set({ status: 'unavailable' }); } });
   }
-  metadataStatusText(): string {
-    const value = this.metadata();
-    if (!value || value.status === 'loading') return 'Cargando metadatos…';
-    if (value.status === 'ready') return '';
-    if (value.status === 'stale') return 'Metadatos · copia guardada';
-    if (value.status === 'unresolved') return 'Sin coincidencia TMDB.';
-    if (value.status === 'ambiguous') return 'Varias coincidencias TMDB.';
-    if (value.status === 'disabled') return 'TMDB desactivado.';
-    return 'Metadatos no disponibles.';
-  }
   metadataEpisodeTitle(episode: Episode): string { return this.metadataSeason()?.season?.episodes?.find(item => item.number === episode.episode)?.name || episode.title; }
   metadataEpisodeStill(episode: Episode): string { return this.metadataSeason()?.season?.episodes?.find(item => item.number === episode.episode)?.stillUrl || ''; }
   metadataGenreText(): string { return this.metadata()?.metadata?.genres?.map(genre => genre.name).join(' · ') || ''; }
@@ -2610,9 +2649,9 @@ export class LibraryComponent implements OnInit {
     if (!dialog) return;
     if (event.key === 'Escape') {
       event.preventDefault(); event.stopPropagation();
+      if (kind === 'detail') { this.closeDetail(); return; }
       if (this.busy()) return;
-      if (kind === 'detail') this.closeDetail();
-      else if (kind === 'delete') this.closeDeleteConfirmation();
+      if (kind === 'delete') this.closeDeleteConfirmation();
       else this.cancelLibraryAction();
       return;
     }
@@ -2627,14 +2666,18 @@ export class LibraryComponent implements OnInit {
   }
   private clearDetail(): void {
     this.restoreDetailScroll();
+    this.detailReturnScrollY = null;
+    this.catalogLinkScrollY = null;
+    this.favoriteActionError.set('');
     this.routeResolveGeneration++;
     this.versionSelectionGeneration++;
     this.episodesRequest?.unsubscribe(); this.metadataRequest?.unsubscribe(); this.metadataSeasonRequest?.unsubscribe(); this.versionsRequest?.unsubscribe(); this.versionsCursorValue = ''; this.detailVersions.set([]); this.versionsLoading.set(false); this.versionsHasMore.set(false); this.versionsPartial.set(false); this.versionsError.set(''); this.episodesLoading.set(false); this.detailFor.set(null); this.episodesFor.set(null); this.episodes.set([]); this.selectedSeason.set(null); this.metadata.set(null); this.metadataSeason.set(null); this.detailTrigger = null;
   }
   async closeDetail(restoreFocus = true): Promise<void> {
-    if (restoreFocus && this.busy()) return;
     const historyContext = (window.history.state as { catalogContext?: { focusKey?: string } })?.catalogContext;
     const trigger = this.detailTrigger; this.detailTrigger = null;
+    const returnScroll = this.detailReturnScrollY;
+    this.pendingCatalogScrollY = returnScroll !== null && returnScroll > 0 ? returnScroll : null;
     const currentUrl = this.router.url;
     const returningToCatalog = /^\/(?:sources\/[^/]+\/(?:movies|series)\/[^/]+|peliculas\/[^/]+|series\/[^/]+)/.test(this.router.url);
     this.clearDetail();
@@ -2804,6 +2847,7 @@ export class LibraryComponent implements OnInit {
             this.contentUrls.update(urls => ({ ...urls, ...Object.fromEntries(entries) }));
             this.homeRecommendations.set(allRows);
             this.tryRestorePendingFocus();
+            this.restorePendingCatalogScroll();
             this.homeLoadedSourceId = source.id;
             this.homeLoadedAt = recommendationFailures > 0 && freshRows.length === 0 ? 0 : Date.now();
             this.homeLoadedLanguage = languageKey;
@@ -2817,6 +2861,7 @@ export class LibraryComponent implements OnInit {
             if (generation !== this.homeRequestGeneration || this.source()?.id !== source.id) return;
             this.homeRecommendations.set(allRows);
             this.tryRestorePendingFocus();
+            this.restorePendingCatalogScroll();
             this.homeLoadedSourceId = source.id;
             this.homeLoadedAt = recommendationFailures > 0 && freshRows.length === 0 ? 0 : Date.now();
             this.homeLoadedLanguage = languageKey;
@@ -2834,6 +2879,7 @@ export class LibraryComponent implements OnInit {
       },
       error: () => {
         if (generation !== this.homeRequestGeneration || this.source()?.id !== source.id) return;
+        this.pendingCatalogScrollY = null;
         this.homeLoadedSourceId = null; this.homeLoadedAt = 0; this.homeLoadingSourceId = null; this.homeLoading.set(false);
         this.homeLoadError.set('Comprueba la conexión.');
       },
@@ -2888,7 +2934,7 @@ export class LibraryComponent implements OnInit {
     });
   }
   private applyProgressPayload(payload: ProgressResponse): void {
-    this.progress.set(payload.progress); this.progressSource.set(payload.source || 'local'); this.progressError.set('');
+    this.progress.set(payload.progress); this.progressError.set('');
     this.progressIntegrationStatus.set(payload.integrationStatus || null);
     this.progressIntegrationErrorCode.set(payload.integrationErrorCode || '');
     const missingArtwork = payload.progress.some(entry => !entry.posterUrl && !entry.backdropUrl && !entry.imageUrl);
@@ -2902,7 +2948,6 @@ export class LibraryComponent implements OnInit {
       this.api.progress().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
         next: payload => {
           this.progress.set(payload.progress);
-          this.progressSource.set(payload.source || 'local');
           this.progressIntegrationStatus.set(payload.integrationStatus || null);
           this.progressIntegrationErrorCode.set(payload.integrationErrorCode || '');
         },
@@ -3224,7 +3269,7 @@ export class LibraryComponent implements OnInit {
     this.setFavoriteBusy([contentKey], true);
     this.api.addFavorite(contentKey, item.title, item.kind).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: () => { this.notice.set('Añadido a Mi lista.'); this.loadFavorites(); },
-      error: err => { this.favoriteActionError.set(this.safeMessage(err, 'No se pudo guardar el favorito.')); this.error.set(this.favoriteActionError()); },
+      error: err => { this.favoriteActionError.set(this.safeMessage(err, 'No se pudo guardar el favorito.')); },
       complete: () => this.setFavoriteBusy([contentKey], false),
     });
   }
@@ -3237,7 +3282,7 @@ export class LibraryComponent implements OnInit {
     this.setFavoriteBusy([contentKey], true);
     this.api.addFavorite(contentKey, episode.title, 'episode').pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: () => { this.notice.set('Episodio añadido a Mi lista.'); this.loadFavorites(); },
-      error: err => { this.favoriteActionError.set(this.safeMessage(err, 'No se pudo guardar el favorito.')); this.error.set(this.favoriteActionError()); },
+      error: err => { this.favoriteActionError.set(this.safeMessage(err, 'No se pudo guardar el favorito.')); },
       complete: () => this.setFavoriteBusy([contentKey], false),
     });
   }
@@ -3251,7 +3296,7 @@ export class LibraryComponent implements OnInit {
         this.notice.set('Quitado de Mi lista.');
         if (this.section() === 'live' && this.liveView() === 'favorites') this.loadItems();
       },
-      error: err => { this.favoriteActionError.set(this.safeMessage(err, 'No se pudo actualizar Mi lista.')); this.error.set(this.favoriteActionError()); },
+      error: err => { this.favoriteActionError.set(this.safeMessage(err, 'No se pudo actualizar Mi lista.')); },
       complete: () => this.setFavoriteBusy([favorite.contentKey], false),
     });
   }
@@ -3454,7 +3499,6 @@ export class LibraryComponent implements OnInit {
     if (entry.durationSeconds > 0) return Math.min(100, Math.max(0, entry.positionSeconds / entry.durationSeconds * 100));
     return Math.min(100, Math.max(0, entry.progressPercent || 0));
   }
-  progressRoundedPercent(entry: Progress): number { return Math.round(this.progressPercent(entry)); }
   progressPercentText(entry: Progress): string {
     const value = this.progressPercent(entry);
     return value > 0 && value < 1 ? '<1%' : `${Math.round(value)}%`;
@@ -3507,7 +3551,6 @@ export class LibraryComponent implements OnInit {
     return undefined;
   }
   formatTime(seconds: number): string { const s = Math.max(0, Math.floor(seconds)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2,'0')}`; }
-  formatDate(value: string): string { return new Intl.DateTimeFormat('es-ES', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)); }
   statusCount(status: CatalogStatus): number { return status.counts.live + status.counts.movie + status.counts.series; }
   categoryName(id: string): string { return this.categories().find(category => category.id === id)?.name || 'Sin categoría'; }
   languageName(id: string): string {
@@ -3532,10 +3575,6 @@ export class LibraryComponent implements OnInit {
   kindName(kind: string): string { return kind === 'live' ? 'Directo' : kind === 'episode' ? 'Episodio' : 'Película'; }
   async logout(): Promise<void> { this.traktDeviceAuth.reset(); try { await this.auth.signOut(); } finally { void this.router.navigateByUrl('/login'); } }
   private safeMessage(err: unknown, fallback: string): string {
-    if (typeof err === 'object' && err !== null && 'error' in err) {
-      const body = (err as { error?: { error?: { message?: string } } }).error;
-      return body?.error?.message || fallback;
-    }
-    return fallback;
+    return apiErrorMessage(err, fallback);
   }
 }

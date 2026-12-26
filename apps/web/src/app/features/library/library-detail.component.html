@@ -43,7 +43,7 @@
           }
           <div class="detail-actions">
             @if (host.detailFor()?.kind === 'movie' && host.source()) {
-              <a class="detail-play lime-button" [routerLink]="host.movieUrl()" [state]="host.contentNavigationState()"><svg aria-hidden="true"><use href="/icons.svg#play"/></svg> Reproducir película</a>
+              <a class="detail-play lime-button" [routerLink]="host.movieUrl()" [state]="host.detailPlaybackNavigationState()"><svg aria-hidden="true"><use href="/icons.svg#play"/></svg> Reproducir película</a>
             }
             @if (host.detailFor(); as detailItem) {
               @if (detailItem.kind === 'series' && host.source()) {
@@ -61,6 +61,7 @@
       </header>
 
       <div class="detail-copy">
+        @if (host.favoriteActionError()) { <p class="inline-error" role="alert">{{ host.favoriteActionError() }}</p> }
         @if (host.detailFor()?.kind === 'movie' && host.metadata()?.metadata?.overview; as overview) {
           @if (overview.length > 260) {
             <details class="detail-overview-disclosure" open><summary>Sinopsis</summary><p class="metadata-overview">{{ overview }}</p></details>
@@ -117,7 +118,7 @@
               <div class="episode-list">
                 @for (ep of host.filteredEpisodes(); track ep.id) {
                   <div class="episode-row">
-                    <a class="episode-main" [routerLink]="host.episodeUrl(ep)" [state]="host.contentNavigationState()">
+                    <a class="episode-main" [routerLink]="host.episodeUrl(ep)" [state]="host.detailPlaybackNavigationState()">
                       <span class="episode-thumb" aria-hidden="true">
                         @if (host.metadataEpisodeStill(ep); as still) { <img [src]="still" alt="" loading="lazy" decoding="async" (error)="host.hideBrokenImage($event)"> }
                         <span class="episode-thumb-fallback"><b>T{{ ep.season }}</b><small>E{{ ep.episode }}</small></span>
@@ -169,7 +170,7 @@
           @if (host.metadata()?.metadata?.genres?.length) { <p class="metadata-detail-line"><b>Géneros</b><span>{{ host.metadataGenreText() }}</span></p> }
           @if (host.metadata()?.metadata?.credits?.length) { <p class="metadata-detail-line"><b>Reparto y equipo</b><span>{{ host.metadataCreditText() }}</span></p> }
           <div class="detail-facts">
-            <span><small>Categoría</small><b>{{ host.categoryName(host.detailFor()?.categoryId || '') }}</b></span>
+            <span><small>Categoría</small><b>{{ host.detailFor()?.categoryName || host.categoryName(host.detailFor()?.categoryId || '') }}</b></span>
             <span><small>Idioma</small><b>{{ host.languageName(host.detailFor()?.language || 'und') }}</b></span>
             @if (host.metadata()?.metadata?.year) { <span><small>Año</small><b>{{ host.metadata()?.metadata?.year }}</b></span> }
             @if (host.metadata()?.metadata?.runtime) { <span><small>Duración</small><b>{{ host.metadata()?.metadata?.runtime }} min</b></span> }

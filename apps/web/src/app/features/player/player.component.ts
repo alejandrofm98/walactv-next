@@ -7,7 +7,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import type Hls from 'hls.js';
 import { ApiService } from '../../core/api.service';
 import { PlaybackStateService } from '../../core/playback-state.service';
-import type { CatalogItem, CatalogKind, Episode, LiveChannelNavigation, Playback, PlaybackKind, Source, TranscodePlayback, VodTrack, VodTracks } from '../../models';
+import type { CatalogItem, CatalogKind, Episode, EpisodeSegments, LiveChannelNavigation, Playback, PlaybackKind, PlaybackSegment, Source, TranscodePlayback, VodTrack, VodTracks } from '../../models';
 import { ContentRoutes } from '../../core/content-routes';
 import { AuthService } from '../../core/auth.service';
 import { PlayerTimers } from '../../core/player-timers';
@@ -15,7 +15,7 @@ import { ConfirmDialogComponent } from '../../shared/confirm-dialog.component';
 import { PlayerLiveChannelsComponent } from './player-live-channels.component';
 import { PlayerControlsComponent } from './player-controls.component';
 import { PlayerNextEpisodeComponent } from './player-next-episode.component';
-import { formatMediaCodec, inferMediaQuality, normalizeFrameRate } from '../../core/media-info';
+import { displayMediaTitle, formatMediaCodec, inferMediaQuality, normalizeFrameRate } from '../../core/media-info';
 
 type NativeAudioTrack = { language: string; label: string; enabled: boolean };
 type NativeAudioTrackList = { length: number; [index: number]: NativeAudioTrack; addEventListener(type: string, listener: () => void): void; removeEventListener(type: string, listener: () => void): void };
@@ -67,6 +67,10 @@ type WebkitFullscreenVideo = HTMLVideoElement & {
   webkitExitFullscreen?: () => void;
   webkitDisplayingFullscreen?: boolean;
 };
+type LandscapeScreenOrientation = ScreenOrientation & {
+  lock?: (orientation: 'landscape') => Promise<void>;
+};
+type SegmentMarkerStyle = { leftPercent: number; widthPercent: number };
 
 @Component({
   selector: 'wtv-player',
@@ -93,6 +97,43 @@ export class PlayerComponent implements OnInit, OnDestroy {
   readonly nextEpisode = signal<Episode | null>(null);
   readonly nextEpisodeStatus = signal<''|'loading'|'ready'|'finished'|'ambiguous'|'unavailable'|'error'|'save_failed'|'dismissed'>('');
   readonly nextEpisodeBusy = signal(false);
+  readonly episodeSegments = signal<EpisodeSegments | null>(null);
+  readonly introSegment = computed(() => this.episodeSegments()?.intro ?? null);
+  readonly outroSegment = computed(() => this.episodeSegments()?.outro ?? null);
+  readonly nativeDurationValue = signal(0);
+  readonly timelineDuration = computed(() => this.transcoding() ? this.transcodeDuration() : this.nativeDurationValue());
+  readonly activeIntroSkip = computed<PlaybackSegment | null>(() => {
+    if (this.playbackState.kind() !== 'episode' || this.failed() || this.loading() || this.needsTap() || this.naturalEndState()) return null;
+    const intro = this.introSegment();
+    if (!intro) return null;
+    const position = this.shownPosition();
+    if (position < intro.startSeconds || position >= intro.endSeconds) return null;
+    const duration = this.timelineDuration();
+    return duration > 0 && position >= duration ? null : intro;
+  });
+  readonly showOutroNextAction = computed(() => {
+    if (this.playbackState.kind() !== 'episode' || this.failed() || this.loading() || this.naturalEndState()) return false;
+    const outro = this.outroSegment();
+    if (!outro || this.shownPosition() < outro.startSeconds) return false;
+    return this.nextEpisodeStatus() === 'ready' && !!this.nextEpisode();
+  });
+  readonly inOutroOffer = computed(() => {
+    if (this.playbackState.kind() !== 'episode' || this.naturalEndState()) return false;
+    const outro = this.outroSegment();
+    return !!outro && this.shownPosition() >= outro.startSeconds && this.nextEpisodeStatus() === 'ready';
+  });
+  readonly introMarker = computed<SegmentMarkerStyle | null>(() => this.markerFor(this.introSegment()));
+  readonly outroMarker = computed<SegmentMarkerStyle | null>(() => this.markerFor(this.outroSegment()));
+  readonly segmentSummary = computed(() => {
+    const duration = this.timelineDuration();
+    if (duration <= 0) return '';
+    const parts: string[] = [];
+    const intro = this.introSegment();
+    if (intro && this.markerFor(intro)) parts.push(`intro ${this.formatTime(intro.startSeconds)}–${this.formatTime(intro.endSeconds)}`);
+    const outro = this.outroSegment();
+    if (outro && this.markerFor(outro)) parts.push(`créditos ${this.formatTime(outro.startSeconds)}–${this.formatTime(outro.endSeconds)}`);
+    return parts.length ? `Marcas: ${parts.join('; ')}.` : '';
+  });
   readonly naturalEndState = signal(false);
   readonly heartbeatWarning = signal(false);
   readonly liveStateLabel = signal('Conectando');
@@ -175,6 +216,9 @@ export class PlayerComponent implements OnInit, OnDestroy {
   private liveChannelGeneration = 0;
   private liveChannelNavigationGeneration = 0;
   readonly cssFullscreen = signal(false);
+  readonly rotatedFullscreen = signal(false);
+  private fullscreenOrientationActive = false;
+  private orientationLockRequest = 0;
   private progressSave: Promise<void> = Promise.resolve();
   private progressSequence = 0;
   private heartbeatInFlight = false;
@@ -213,6 +257,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
   private routeGeneration = 0;
   private routeKey = '';
   private routeObservedUrl = '';
+  private historyExitPending = false;
   private selectionPendingKey = '';
   private pendingSelection?: { sourceId: string; kind: CatalogKind; itemId: string; episodeId: string | null };
   private sourceLookupFailed = false;
@@ -230,10 +275,16 @@ export class PlayerComponent implements OnInit, OnDestroy {
   private naturalEndSavedPlaybackId = '';
   private shouldFocusNextOffer = false;
   private nextEpisodeContext?: { playbackId: string; routeGeneration: number; routeUrl: string; sourceId: string; seriesId: string; episodeId: string };
+  private segmentsRequestGeneration = 0;
+  private outroOfferPlaybackId = '';
 
   displayPlaybackTitle(title: string, kind: PlaybackKind): string {
-    if (kind !== 'live') return title;
-    return title.replace(/#{2,}/g, ' ').replace(/\s+/g, ' ').trim() || 'Canal sin nombre';
+    return displayMediaTitle(title, kind);
+  }
+
+  @HostListener('document:fullscreenchange')
+  onDocumentFullscreenChange(): void {
+    this.syncFullscreen();
   }
 
   @HostListener('document:click', ['$event'])
@@ -547,12 +598,15 @@ export class PlayerComponent implements OnInit, OnDestroy {
     this.failed.set(false); this.loading.set(true); this.needsTap.set(false); this.allowExplicitTranscode.set(false);
     this.naturalEndState.set(false); this.nextEpisode.set(null); this.nextEpisodeStatus.set(''); this.nextEpisodeBusy.set(false);
     this.naturalEndPlaybackId = ''; this.naturalEndSavedPlaybackId = ''; this.nextEpisodeContext = undefined;
+    this.nativeDurationValue.set(0);
+    this.resetEpisodeSegments();
     this.sourcePlayback = playback;
     if (this.playbackState.kind() === 'live') this.loadLiveChannelNavigation();
+    if (this.playbackState.kind() === 'episode') this.loadEpisodeSegments(playback);
     void this.initializePlayback(playback);
     if (this.playbackState.kind() !== 'live') {
       this.timers.setInterval('heartbeat', () => this.sendHeartbeat(playback.id), 5_000);
-      this.timers.setInterval('progress', () => { void this.saveProgress(); }, 15_000);
+      this.ensureProgressTimer();
     } else {
       this.timers.setInterval('heartbeat', () => this.sendHeartbeat(playback.id), 5_000);
       this.timers.setInterval('watchdog', () => this.superviseLiveProgress(playback.id), 2_000);
@@ -875,8 +929,15 @@ export class PlayerComponent implements OnInit, OnDestroy {
   }
 
   private returnContext(sourceId: string): Record<string, unknown> {
-    const context = (window.history.state as { catalogContext?: { userId?: string; sourceId?: string | null } })?.catalogContext;
-    return context && context.userId === this.auth.user()?.id && context.sourceId === sourceId ? { catalogContext: context } : {};
+    const state = window.history.state as { catalogContext?: { userId?: string; sourceId?: string | null }; returnToDetail?: unknown } | null;
+    const context = state?.catalogContext;
+    const out: Record<string, unknown> = context && context.userId === this.auth.user()?.id && context.sourceId === sourceId ? { catalogContext: context } : {};
+    if (state?.returnToDetail === true) out['returnToDetail'] = true;
+    return out;
+  }
+
+  private returnToDetailFromHistory(): boolean {
+    return (window.history.state as { returnToDetail?: unknown } | null)?.returnToDetail === true;
   }
 
   private showUnavailable(detail: string): void {
@@ -974,6 +1035,87 @@ export class PlayerComponent implements OnInit, OnDestroy {
     const target = Number((event.target as HTMLInputElement).value);
     this.timelinePreview.set(null);
     this.seekTo(target);
+  }
+  private resetEpisodeSegments(): void {
+    this.segmentsRequestGeneration++;
+    this.episodeSegments.set(null);
+    this.outroOfferPlaybackId = '';
+  }
+  private validSegment(segment?: PlaybackSegment | null): PlaybackSegment | null {
+    if (!segment) return null;
+    const { startSeconds, endSeconds } = segment;
+    if (!Number.isFinite(startSeconds) || !Number.isFinite(endSeconds) || startSeconds < 0 || endSeconds <= startSeconds) return null;
+    return { startSeconds, endSeconds };
+  }
+  private loadEpisodeSegments(playback: Playback): void {
+    const kind = this.playbackState.kind();
+    const sourceId = this.playbackState.sourceId();
+    const seriesId = this.playbackState.seriesId();
+    const episodeId = this.playbackState.itemId();
+    if (kind !== 'episode' || !sourceId || !seriesId || !episodeId) return;
+    const generation = ++this.segmentsRequestGeneration;
+    this.api.episodeSegments(sourceId, seriesId, episodeId).pipe(timeout({ first: 5_000 }), takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: segments => {
+        if (generation !== this.segmentsRequestGeneration || this.playback()?.id !== playback.id || this.closing) return;
+        if (!segments || segments.status !== 'ready') return;
+        const intro = this.validSegment(segments.intro);
+        const outro = this.validSegment(segments.outro);
+        if (!intro && !outro) return;
+        this.episodeSegments.set({ ...segments, intro: intro ?? undefined, outro: outro ?? undefined });
+        this.maybeOfferNextEpisodeAtOutro();
+      },
+      error: () => { /* optional enhancement: keep playback untouched */ },
+    });
+  }
+  private markerFor(segment: PlaybackSegment | null | undefined): SegmentMarkerStyle | null {
+    const duration = this.timelineDuration();
+    if (!segment || duration <= 0) return null;
+    const start = Math.max(0, Math.min(duration, segment.startSeconds));
+    const end = Math.max(start, Math.min(duration, segment.endSeconds));
+    if (end <= start) return null;
+    const left = Math.min(99.2, Math.max(0, (start / duration) * 100));
+    const width = Math.max(0.8, Math.min(100 - left, ((end - start) / duration) * 100));
+    return { leftPercent: Math.round(left * 100) / 100, widthPercent: Math.round(width * 100) / 100 };
+  }
+  skipIntro(segment: PlaybackSegment | null = this.activeIntroSkip()): void {
+    if (!segment || this.transcodeBusy() || this.failed() || this.naturalEndState()) return;
+    const duration = this.seekDuration();
+    let target = segment.endSeconds;
+    if (!Number.isFinite(target) || target <= 0) return;
+    if (duration > 0) target = Math.min(target, Math.max(0, duration - 0.25));
+    if (target <= this.logicalPosition() + 0.05) return;
+    this.seekTo(target);
+    this.revealControls();
+  }
+  private maybeOfferNextEpisodeAtOutro(): void {
+    const playback = this.playback();
+    const outro = this.outroSegment();
+    if (!playback || !outro || this.playbackState.kind() !== 'episode' || this.failed() || this.loading() || this.closing || this.naturalEndState()) return;
+    if (this.outroOfferPlaybackId === playback.id) return;
+    if (this.logicalPosition() < outro.startSeconds) return;
+    const sourceId = this.playbackState.sourceId();
+    const seriesId = this.playbackState.seriesId();
+    const episodeId = this.playbackState.itemId();
+    if (!sourceId || !seriesId || !episodeId) return;
+    this.outroOfferPlaybackId = playback.id;
+    if (this.nextEpisodeStatus()) return;
+    const context = { playbackId: playback.id, routeGeneration: this.routeGeneration, routeUrl: this.router.url, sourceId, seriesId, episodeId };
+    this.nextEpisodeContext = context;
+    void this.prefetchNextEpisodeAtOutro(context);
+  }
+  private async prefetchNextEpisodeAtOutro(context: { playbackId: string; routeGeneration: number; routeUrl: string; sourceId: string; seriesId: string; episodeId: string }): Promise<void> {
+    try {
+      const result = await firstValueFrom(this.api.seriesContinuation(context.sourceId, context.seriesId, context.episodeId));
+      if (!this.isCurrentNextEpisodeContext(context) || this.naturalEndState() || this.closing) return;
+      if (this.nextEpisodeStatus() === 'dismissed' || this.nextEpisodeBusy()) return;
+      if (result?.status === 'ready' && result.episode) {
+        this.nextEpisode.set(result.episode);
+        this.nextEpisodeStatus.set('ready');
+      } else {
+        this.nextEpisode.set(null);
+        this.nextEpisodeStatus.set('');
+      }
+    } catch { /* keep the natural end offer as fallback */ }
   }
   skipSeconds(delta: number): void {
     if (this.playbackState.kind() === 'live' || !Number.isFinite(delta) || this.failed() || this.naturalEndState()) return;
@@ -1229,7 +1371,9 @@ export class PlayerComponent implements OnInit, OnDestroy {
     this.loading.set(false);
     this.updateMediaInfoFromVideo();
     const video = this.videoRef?.nativeElement;
-    if (!video || !Number.isFinite(video.duration) || video.duration <= 0) return;
+    const nativeDuration = video && Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+    this.nativeDurationValue.set(nativeDuration);
+    if (!video || nativeDuration <= 0) return;
     let resumeAt = this.playbackState.resumePosition();
     if (resumeAt <= 0) {
       const percent = this.playbackState.resumePercent();
@@ -1434,10 +1578,45 @@ export class PlayerComponent implements OnInit, OnDestroy {
     }
   }
 
+  private screenOrientation(): LandscapeScreenOrientation | undefined {
+    if (typeof screen === 'undefined') return undefined;
+    return screen.orientation as LandscapeScreenOrientation | undefined;
+  }
+
+  private syncFullscreenOrientation(active: boolean): void {
+    if (active === this.fullscreenOrientationActive) return;
+    this.fullscreenOrientationActive = active;
+    const request = ++this.orientationLockRequest;
+    const orientation = this.screenOrientation();
+    if (!active) {
+      this.rotatedFullscreen.set(false);
+      try { orientation?.unlock?.(); } catch { /* restore default orientation when possible */ }
+      return;
+    }
+    this.rotatedFullscreen.set(false);
+    const lock = orientation?.lock;
+    if (!orientation || typeof lock !== 'function') {
+      this.rotatedFullscreen.set(true);
+      return;
+    }
+    try {
+      void Promise.resolve(lock.call(orientation, 'landscape')).then(() => {
+        if (request !== this.orientationLockRequest || !this.fullscreenOrientationActive) {
+          try { orientation.unlock?.(); } catch { /* fullscreen already exited */ }
+        }
+      }, () => {
+        if (request === this.orientationLockRequest && this.fullscreenOrientationActive) this.rotatedFullscreen.set(true);
+      });
+    } catch {
+      if (request === this.orientationLockRequest && this.fullscreenOrientationActive) this.rotatedFullscreen.set(true);
+    }
+  }
+
   private async leaveFullscreen(): Promise<void> {
     const video = this.videoRef?.nativeElement as WebkitFullscreenVideo | undefined;
+    if (this.cssFullscreen()) this.cssFullscreen.set(false);
     try {
-      if (document.fullscreenElement === this.playerSurfaceRef?.nativeElement) await document.exitFullscreen();
+      if (document.fullscreenElement) await document.exitFullscreen();
       else if (video?.webkitDisplayingFullscreen) video.webkitExitFullscreen?.();
     } catch { /* keep the completed playback and offer usable if fullscreen cannot be dismissed */ }
     this.syncFullscreen();
@@ -1460,12 +1639,17 @@ export class PlayerComponent implements OnInit, OnDestroy {
     const video = this.videoRef?.nativeElement as WebkitFullscreenVideo | undefined;
     const nativeVideoFullscreen = !!video && (document.fullscreenElement === video || video.webkitDisplayingFullscreen === true);
     this.nativeFullscreen.set(nativeVideoFullscreen);
-    this.fullscreen.set(this.cssFullscreen() || (!!surface && document.fullscreenElement === surface) || nativeVideoFullscreen);
+    const fullscreenActive = this.cssFullscreen() || (!!surface && document.fullscreenElement === surface) || nativeVideoFullscreen;
+    this.fullscreen.set(fullscreenActive);
+    this.syncFullscreenOrientation(fullscreenActive);
   }
 
   setWebkitFullscreen(active: boolean): void {
     this.nativeFullscreen.set(active);
-    this.fullscreen.set(active);
+    const surface = this.playerSurfaceRef?.nativeElement;
+    const fullscreenActive = active || this.cssFullscreen() || (!!surface && document.fullscreenElement === surface);
+    this.fullscreen.set(fullscreenActive);
+    this.syncFullscreenOrientation(fullscreenActive);
   }
   onMediaError(): void {
     const video = this.videoRef?.nativeElement;
@@ -1497,6 +1681,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
     }
     if (!this.transcoding() && video && this.playbackState.resumePosition() > 0 && video.currentTime >= this.playbackState.resumePosition() - 1) this.playbackState.resumePosition.set(0);
     this.shownPosition.set(this.logicalPosition());
+    this.maybeOfferNextEpisodeAtOutro();
   }
 
   onWaiting(): void {
@@ -1590,9 +1775,19 @@ export class PlayerComponent implements OnInit, OnDestroy {
   onEnded(): void {
     const playback = this.playback();
     if (!playback || this.naturalEndPlaybackId === playback.id) return;
+    const kind = this.playbackState.kind();
+    if (kind === 'live') {
+      // Some live streams emit ended when the upstream drops the connection.
+      // Reuse the bounded recovery path and reload the stream (autoplay) so a
+      // paused/ended media element actually resumes.
+      this.userPausedLive = false;
+      this.recoverLiveStream('ended', 'ended');
+      return;
+    }
     this.naturalEndPlaybackId = playback.id;
     this.naturalEndState.set(true);
-    const kind = this.playbackState.kind();
+    this.timers.clearInterval('progress');
+    this.stopSubtitlePolling();
     if (kind === 'episode') {
       const surface = this.playerSurfaceRef?.nativeElement;
       this.shouldFocusNextOffer = document.fullscreenElement === surface || this.nativeFullscreen() || !!surface?.contains(document.activeElement);
@@ -1681,11 +1876,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
     this.nextEpisodeBusy.set(true);
     try {
       if (this.naturalEndSavedPlaybackId !== context.playbackId) {
-        const playback = this.playback();
-        if (!playback || playback.id !== context.playbackId) return;
-        await firstValueFrom(this.api.setLibraryItemState(playback.contentKey, 'watched'));
-        if (!this.isCurrentNextEpisodeContext(context)) return;
-        this.naturalEndSavedPlaybackId = context.playbackId;
+        if (!await this.finalizeEpisodeBeforeNext(context)) return;
       }
       await this.resolveNextEpisode(context);
     } catch {
@@ -1701,10 +1892,36 @@ export class PlayerComponent implements OnInit, OnDestroy {
     this.nextEpisodeStatus.set('dismissed');
   }
 
+  private async finalizeEpisodeBeforeNext(context: { playbackId: string; routeGeneration: number; routeUrl: string }): Promise<boolean> {
+    const playback = this.playback();
+    if (!playback || playback.id !== context.playbackId) return false;
+    this.timers.clearInterval('progress');
+    await this.saveProgress(true);
+    if (this.closing || this.playback()?.id !== context.playbackId) return false;
+    if (this.traktScrobbleState === 'playing' || this.traktScrobbleState === 'paused') {
+      this.traktScrobbleState = 'stopped';
+      await this.reportTraktEvent('stop');
+    }
+    if (!this.isCurrentNextEpisodeContext(context)) return false;
+    try {
+      const state = await firstValueFrom(this.api.setLibraryItemState(playback.contentKey, 'watched'));
+      if (!this.isCurrentNextEpisodeContext(context)) return false;
+      this.naturalEndSavedPlaybackId = context.playbackId;
+      if (state.syncStatus === 'pending') this.traktSyncWarning.set('Marcado como visto localmente. El historial de Trakt está pendiente.');
+      else if (state.syncStatus === 'failed') this.traktSyncWarning.set('Marcado como visto localmente, pero Trakt no pudo sincronizarlo.');
+      return true;
+    } catch {
+      this.finalProgressConfirmed = false;
+      if (this.isCurrentNextEpisodeContext(context)) this.nextEpisodeStatus.set('save_failed');
+      this.ensureProgressTimer();
+      return false;
+    }
+  }
+
   async playNextEpisode(): Promise<void> {
     const context = this.nextEpisodeContext;
     const candidate = this.nextEpisode();
-    if (!context || !candidate || this.naturalEndSavedPlaybackId !== context.playbackId || this.nextEpisodeStatus() !== 'ready' || this.nextEpisodeBusy() || !this.isCurrentNextEpisodeContext(context)) return;
+    if (!context || !candidate || this.nextEpisodeStatus() !== 'ready' || this.nextEpisodeBusy() || !this.isCurrentNextEpisodeContext(context)) return;
     this.nextEpisodeBusy.set(true);
     try {
       const sourceResult = await firstValueFrom(this.api.sources());
@@ -1722,7 +1939,10 @@ export class PlayerComponent implements OnInit, OnDestroy {
       if (!episode) throw new Error('episode changed');
       const destination = await this.contentRoutes.episode(source, series, episode, episode.season);
       if (!this.isCurrentNextEpisodeContext(context)) return;
-      const navigated = await this.router.navigateByUrl(destination, { state: this.returnContext(source.id) });
+      if (this.naturalEndSavedPlaybackId !== context.playbackId) {
+        if (!await this.finalizeEpisodeBeforeNext(context)) return;
+      }
+      const navigated = await this.router.navigateByUrl(destination, { replaceUrl: true, state: this.returnContext(source.id) });
       if (!navigated && this.isCurrentNextEpisodeContext(context)) {
         this.traktSyncWarning.set('No se pudo cerrar la reproducción actual. Vuelve a intentarlo antes de abrir otro episodio.');
       }
@@ -1737,10 +1957,31 @@ export class PlayerComponent implements OnInit, OnDestroy {
   }
 
   async play(): Promise<void> {
-    if (this.naturalEndState()) return;
     const video = this.videoRef?.nativeElement; if (!video) return;
     const playbackId = this.playback()?.id;
     if (!playbackId) return;
+    if (this.naturalEndState()) {
+      if (this.playbackState.kind() === 'live') return;
+      // Replaying after the end is an explicit new start from 0. Clear the
+      // ended state and the next-episode offer; timers resume with playback.
+      this.naturalEndState.set(false);
+      this.naturalEndPlaybackId = '';
+      this.naturalEndSavedPlaybackId = '';
+      this.finalProgressConfirmed = false;
+      this.nextEpisode.set(null);
+      this.nextEpisodeStatus.set('dismissed');
+      this.timelinePreview.set(null);
+      this.shownPosition.set(0);
+      this.playbackState.resumePosition.set(0);
+      this.ensureProgressTimer();
+      if (this.transcoding()) {
+        this.startTranscode(true, 0, undefined, true);
+        return;
+      }
+      if (Number.isFinite(video.duration)) {
+        try { video.currentTime = 0; } catch { /* metadata may not allow seeking yet */ }
+      }
+    }
     if (this.recoverLongPause()) return;
     try { await video.play(); if (this.playback()?.id === playbackId) this.needsTap.set(false); }
     catch { if (this.playback()?.id === playbackId) this.needsTap.set(true); }
@@ -1793,6 +2034,13 @@ export class PlayerComponent implements OnInit, OnDestroy {
     const routeKind = String(data['contentKind'] || '');
     const legacy = data['legacy'] === true;
     const kind = routeKind as CatalogKind;
+    if (kind !== 'live' && this.returnToDetailFromHistory()) {
+      if (this.historyExitPending) return;
+      this.historyExitPending = true;
+      setTimeout(() => { this.historyExitPending = false; }, 1_200);
+      window.history.back();
+      return;
+    }
     const ref = legacy ? null : this.contentRoutes.parseRef(params.get(kind === 'series' ? 'seriesRef' : 'itemRef'));
     const episodeRef = legacy ? null : this.contentRoutes.parseEpisodeRef(params.get('episodeRef'));
     const itemId = legacy ? params.get('itemId') : ref?.id;
@@ -1905,6 +2153,8 @@ export class PlayerComponent implements OnInit, OnDestroy {
     this.sourcePlayback = undefined;
     this.activeSeason = undefined;
     this.activeEpisodeNumber = undefined;
+    this.resetEpisodeSegments();
+    this.nativeDurationValue.set(0);
     this.transcoding.set(false); this.transcodeBusy.set(false); this.transcodeRequested = false;
     this.activeManifest = undefined; this.transcodeGeneration = ''; this.pausedAt = undefined; this.transcodeTask = undefined;
     this.failed.set(false); this.loading.set(false); this.closing = false;
@@ -2740,6 +2990,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
     this.failureTitle.set(title);
     this.failureDetail.set(fallback);
     this.allowExplicitTranscode.set(false);
+    if (this.playbackState.kind() === 'live') this.liveStateLabel.set('Sin señal');
     this.failed.set(true); this.loading.set(false);
     const playback = this.playback();
     if (!playback || this.diagnosticRequestedAttempt === attempt) return;
@@ -2856,6 +3107,10 @@ export class PlayerComponent implements OnInit, OnDestroy {
     this.stopPlaybackTimers();
     this.detachMedia();
   }
+  private ensureProgressTimer(): void {
+    if (this.playbackState.kind() === 'live' || this.timers.hasInterval('progress')) return;
+    this.timers.setInterval('progress', () => { void this.saveProgress(); }, 15_000);
+  }
   private stopPlaybackTimers(): void {
     this.timers.clearAll();
     this.heartbeatRequest?.unsubscribe();
@@ -2896,6 +3151,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
   ngOnDestroy(): void {
     this.routeGeneration++;
     this.resolveConfirmation(false);
+    this.syncFullscreenOrientation(false);
     this.timers.clearAll();
     this.clearSubtitleCues();
     if (!this.closing) { this.saveProgress(true); this.releaseMedia(); }

@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -282,6 +284,162 @@ func TestResolveEpisodeDestinationsUsesQueuedEpisodeIdentity(t *testing.T) {
 	destination := destinations[key]
 	if destination == nil || destination["sourceId"] != sourceID || destination["itemId"] != "778899" || destination["seriesId"] != "13563" || destination["season"] != 2 || destination["episode"] != 6 {
 		t.Fatalf("unexpected queued episode destination: %#v", destination)
+	}
+}
+
+func TestStaleGenerationEpisodeResolutionsStillResumeWhenActiveSeriesMatches(t *testing.T) {
+	f := newTraktPreferencesFixture(t)
+	ctx := context.Background()
+	sourceID := "source-stale-episode-generation"
+	seedProgressTestCatalog(t, f, sourceID)
+	if _, err := f.pool.Exec(ctx, `UPDATE source_catalog_state SET active_generation=2 WHERE source_id=$1`, sourceID); err != nil {
+		t.Fatal(err)
+	}
+	seriesTitle := "ES - Dexter (2006) (US)"
+	year := 2006
+	tmdb := int64(1405)
+	imdb := "tt0773262"
+	fingerprint := metadataFingerprint(seriesTitle, &year, &tmdb, nil)
+	if _, err := f.pool.Exec(ctx, `INSERT INTO source_catalog_entries(source_id,generation,kind,id,title,title_search,category_id,language,extension,content_key,release_year,tmdb_id)
+		VALUES($1,2,'series','32849',$2,'es dexter 2006 us','cat','es-es','',$3,2006,1405)`, sourceID, seriesTitle, strings.Repeat("e", 64)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO source_automatic_identity_queue(source_id,kind,item_id,generation,title,release_year,tmdb_id,state,next_attempt_at)
+		VALUES($1,'series','32849',2,$2,2006,1405,'complete',now()+interval '1 hour')`, sourceID, seriesTitle); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO tmdb_item_resolutions(user_id,source_id,kind,item_id,fingerprint,status,canonical_id,checked_at,expires_at,imdb_id,canonical_year,search_key,external_ids_checked)
+		VALUES($1,$2,'series','32849',$3,'resolved',1405,now(),now()+interval '1 hour',$4,2006,'v2:dexter',true)`, f.userID, sourceID, fingerprint, imdb); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO tmdb_episode_resolutions(user_id,source_id,series_item_id,episode_item_id,fingerprint,parent_fingerprint,generation,tmdb_series_id,season_number,episode_number,state,automatic_content_fingerprint)
+		VALUES($1,$2,'32849','1375358','ep-fp',$3,1,1405,1,2,'resolved','auto-fp')`, f.userID, sourceID, fingerprint); err != nil {
+		t.Fatal(err)
+	}
+	key := stableContentKey(f.api.cfg.IdentityKey, "fixture-account", "episode", "1375358")
+	match, err := f.api.matchTraktEpisodeProgress(ctx, f.userID, traktProgressIDs{IMDb: imdb, TMDB: tmdb}, 1, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if match.identity == nil || match.contentKey != key || match.title != seriesTitle {
+		t.Fatalf("stale-generation Trakt episode did not match: %#v", match)
+	}
+	destinations, err := f.api.resolveEpisodeDestinations(ctx, f.userID, []string{key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	destination := destinations[key]
+	if destination == nil || destination["sourceId"] != sourceID || destination["itemId"] != "1375358" || destination["seriesId"] != "32849" || destination["season"] != 1 || destination["episode"] != 2 {
+		t.Fatalf("stale-generation queued episode destination = %#v", destination)
+	}
+	series := &seriesReassociationCandidate{sourceID: sourceID, seriesID: "32849", generation: 2, fingerprint: fingerprint, accountKey: "fixture-account"}
+	reassociated, reassociatedKey, ok := f.api.findReassociatedEpisode(ctx, f.userID, series, progressIdentityTarget{season: 1, episode: 2})
+	if !ok || reassociatedKey != key || reassociated["itemId"] != "1375358" {
+		t.Fatalf("stale-generation reassociation failed: %#v %q %t", reassociated, reassociatedKey, ok)
+	}
+	remote := map[string]any{
+		"progressId": "episode:imdb:tt0773262:s01e02", "contentKey": match.contentKey,
+		"title": "Dexter · T01E02 · Crocodile", "catalogTitle": match.searchTitle, "kind": "episode",
+		"resolutionStatus": "exact", "identityKeys": []string{"imdb:tt0773262:s01e02", "tmdb:1405:s01e02"},
+		"positionSeconds": 0.0, "durationSeconds": 0.0, "progressPercent": 38.3,
+		"updatedAt": time.Now().UTC(), "_updatedAtKnown": true,
+	}
+	items, err := f.api.enrichAndDedupeProgress(ctx, f.userID, []map[string]any{remote})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0]["resolutionStatus"] != "exact" || items[0]["destination"] == nil {
+		t.Fatalf("stale-generation progress did not resolve exact: %#v", items)
+	}
+	// M3U catalogs persist episodes per generation. Once episode rows exist,
+	// a stale mapping is only usable when that episode is still active.
+	if _, err := f.pool.Exec(ctx, `INSERT INTO source_catalog_episodes(source_id,generation,series_id,id,title,season,episode,extension,content_key)
+		VALUES($1,1,'32849','999999','Old episode',1,2,'mp4',$2)`, sourceID, strings.Repeat("f", 64)); err != nil {
+		t.Fatal(err)
+	}
+	match, err = f.api.matchTraktEpisodeProgress(ctx, f.userID, traktProgressIDs{IMDb: imdb, TMDB: tmdb}, 1, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if match.identity != nil {
+		t.Fatalf("stale M3U episode mapping matched without an active episode: %#v", match)
+	}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO source_catalog_episodes(source_id,generation,series_id,id,title,season,episode,extension,content_key)
+		VALUES($1,2,'32849','1375358','Piloto',1,2,'mp4',$2)`, sourceID, key); err != nil {
+		t.Fatal(err)
+	}
+	match, err = f.api.matchTraktEpisodeProgress(ctx, f.userID, traktProgressIDs{IMDb: imdb, TMDB: tmdb}, 1, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if match.identity == nil || match.contentKey != key {
+		t.Fatalf("stale M3U episode mapping did not match its active episode: %#v", match)
+	}
+}
+
+func TestStaleGenerationAutomaticEpisodeClaimAndAttachment(t *testing.T) {
+	f := newTraktPreferencesFixture(t)
+	ctx := context.Background()
+	sourceID := "source-stale-auto-episode"
+	seedProgressTestCatalog(t, f, sourceID)
+	if _, err := f.pool.Exec(ctx, `UPDATE source_catalog_state SET active_generation=2 WHERE source_id=$1`, sourceID); err != nil {
+		t.Fatal(err)
+	}
+	seriesTitle := "ES - Dexter (2006) (US)"
+	year := 2006
+	tmdb := int64(1405)
+	parent := metadataFingerprint(seriesTitle, &year, &tmdb, nil)
+	if _, err := f.pool.Exec(ctx, `INSERT INTO source_catalog_entries(source_id,generation,kind,id,title,title_search,category_id,language,extension,content_key,release_year,tmdb_id)
+		VALUES($1,2,'series','32849',$2,'es dexter 2006 us','cat','es-es','',$3,2006,1405)`, sourceID, seriesTitle, strings.Repeat("e", 64)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO source_automatic_identity_queue(source_id,kind,item_id,generation,title,release_year,tmdb_id,state,next_attempt_at)
+		VALUES($1,'series','32849',2,$2,2006,1405,'complete',now()+interval '1 hour')`, sourceID, seriesTitle); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO tmdb_item_resolutions(user_id,source_id,kind,item_id,fingerprint,status,canonical_id,checked_at,expires_at,imdb_id,canonical_year,search_key,external_ids_checked)
+		VALUES($1,$2,'series','32849',$3,'resolved',1405,now(),now()+interval '1 hour','tt0773262',2006,'v2:dexter',true)`, f.userID, sourceID, parent); err != nil {
+		t.Fatal(err)
+	}
+	episodeTitle := "Piloto"
+	episodeID := "1375358"
+	stable := episodeIdentityFingerprint(episodeTitle, parent, episodeID, 0, 1, 2)
+	if _, err := f.pool.Exec(ctx, `INSERT INTO tmdb_episode_resolutions(user_id,source_id,series_item_id,episode_item_id,fingerprint,parent_fingerprint,generation,tmdb_series_id,season_number,episode_number,state,automatic_content_fingerprint,automatic_next_attempt_at)
+		VALUES($1,$2,'32849',$3,'old-fingerprint',$4,1,1405,1,2,'pending',$5,now())`, f.userID, sourceID, episodeID, parent, stable); err != nil {
+		t.Fatal(err)
+	}
+	f.api.metadata.cfg.TMDBToken = "fixture"
+	f.api.metadata.client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "api.themoviedb.org" && r.URL.Path == "/3/tv/1405/season/1/episode/2/external_ids" {
+			return jsonResponse(200, `{"id":987,"imdb_id":"tt1111111"}`), nil
+		}
+		return nil, fmt.Errorf("unexpected metadata request: %s", r.URL.Path)
+	})}
+	claim, err := f.api.claimAutomaticEpisode(ctx)
+	if err != nil {
+		t.Fatalf("stale-generation automatic episode claim: %v", err)
+	}
+	if claim.episodeID != episodeID || claim.generation != 2 || claim.fingerprint != "old-fingerprint" {
+		t.Fatalf("unexpected claim: %#v", claim)
+	}
+	if err = f.api.automaticEpisodeGuard(ctx, claim); err != nil {
+		t.Fatalf("claim guard rejected active series mapping: %v", err)
+	}
+	if err = f.api.processAutomaticEpisode(ctx, claim); err != nil {
+		t.Fatalf("automatic episode mapping failed across generations: %v", err)
+	}
+	var state, imdb, fingerprint string
+	var generation int64
+	if err = f.pool.QueryRow(ctx, `SELECT state,COALESCE(imdb_id,''),fingerprint,generation FROM tmdb_episode_resolutions WHERE user_id=$1 AND source_id=$2 AND series_item_id='32849' AND episode_item_id=$3`, f.userID, sourceID, episodeID).Scan(&state, &imdb, &fingerprint, &generation); err != nil {
+		t.Fatal(err)
+	}
+	if state != "resolved" || imdb != "tt1111111" || fingerprint != "old-fingerprint" || generation != 2 {
+		t.Fatalf("unexpected persisted episode identity: state=%s imdb=%s fingerprint=%s generation=%d", state, imdb, fingerprint, generation)
+	}
+	episodes := []Episode{{ID: episodeID, Title: episodeTitle, Season: 1, Episode: 2}}
+	f.api.attachAutomaticEpisodeIdentities(ctx, f.userID, sourceID, "32849", episodes)
+	if episodes[0].ExternalID != "tt1111111" {
+		t.Fatalf("episode external id was not attached with a generation-independent automatic fingerprint: %q", episodes[0].ExternalID)
 	}
 }
 

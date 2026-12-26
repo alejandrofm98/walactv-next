@@ -164,7 +164,18 @@ func (a *API) getIdentityEnrichment(w http.ResponseWriter, r *http.Request) {
 	job.UpdatedAt = updated
 	if kind == "series" {
 		var coverage episodeIdentityCoverage
-		if e := a.cfg.DB.QueryRow(r.Context(), `SELECT count(*),count(*) FILTER(WHERE state='pending'),count(*) FILTER(WHERE state='resolved' AND imdb_id IS NOT NULL),count(*) FILTER(WHERE state='resolved' AND imdb_id IS NULL),count(*) FILTER(WHERE state='unresolved'),count(*) FILTER(WHERE state='paused') FROM tmdb_episode_resolutions WHERE user_id=$1 AND source_id=$2 AND generation=(SELECT active_generation FROM source_catalog_state WHERE source_id=$2)`, sess.User.ID, id).Scan(&coverage.Total, &coverage.Queued, &coverage.Linked, &coverage.WithoutIMDb, &coverage.Unresolved, &coverage.Paused); e == nil {
+		if e := a.cfg.DB.QueryRow(r.Context(), `SELECT count(*),
+			count(*) FILTER(WHERE er.state='pending'),
+			count(*) FILTER(WHERE er.state='resolved' AND er.imdb_id IS NOT NULL),
+			count(*) FILTER(WHERE er.state='resolved' AND er.imdb_id IS NULL),
+			count(*) FILTER(WHERE er.state='unresolved'),
+			count(*) FILTER(WHERE er.state='paused')
+		FROM tmdb_episode_resolutions er
+		JOIN source_catalog_state cs ON cs.source_id=er.source_id AND cs.active_generation>0
+		JOIN source_catalog_entries e ON e.source_id=er.source_id AND e.generation=cs.active_generation AND e.kind='series' AND e.id=er.series_item_id
+		WHERE er.user_id=$1 AND er.source_id=$2
+		AND er.parent_fingerprint=`+unifiedFingerprintSQL+`
+		AND `+activeEpisodeResolutionCondition("er", "er.source_id", "er.series_item_id", "er.episode_item_id", "cs.active_generation"), sess.User.ID, id).Scan(&coverage.Total, &coverage.Queued, &coverage.Linked, &coverage.WithoutIMDb, &coverage.Unresolved, &coverage.Paused); e == nil {
 			job.Episodes = &coverage
 		}
 	}

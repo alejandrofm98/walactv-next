@@ -188,6 +188,38 @@ func TestVODAssetsAreBoundToOwnerAndActiveGeneration(t *testing.T) {
 	}
 }
 
+func TestRootExtensionUsesURIPathNotQuery(t *testing.T) {
+	p := &playback{RootAsset: "root", Assets: map[string]string{"root": "https://provider.example/vod/movie.mkv?token=secret"}}
+	if got := p.RootExtension(); got != "mkv" {
+		t.Fatalf("RootExtension() = %q, want mkv", got)
+	}
+	p.Assets["root"] = "https://provider.example/vod/movie.avi?token=secret"
+	if got := p.RootExtension(); got != "avi" {
+		t.Fatalf("RootExtension() = %q, want avi", got)
+	}
+}
+
+func TestCancelVODTranscodeWithoutJobKeepsDirectMediaActive(t *testing.T) {
+	a := testAPI(nil)
+	mediaCtx, mediaCancel := context.WithCancel(context.Background())
+	defer mediaCancel()
+	p := &playback{ID: "playback-a", UserID: "owner", Ctx: context.Background(), MediaCtx: mediaCtx, MediaCancel: mediaCancel}
+	a.private.playbacks[p.ID] = p
+	r := sessionRequest(http.MethodDelete, "/api/v1/playbacks/playback-a/transcode", "owner", nil)
+	r.SetPathValue("id", p.ID)
+	w := httptest.NewRecorder()
+	a.cancelVODTranscode(w, r)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("cancel without job returned %d: %s", w.Code, w.Body.String())
+	}
+	if mediaCtx.Err() != nil {
+		t.Fatal("cancel without an active conversion revoked the direct media context")
+	}
+	if p.VOD != nil {
+		t.Fatal("cancel without job changed playback VOD state")
+	}
+}
+
 func TestConcurrentVODCancelDuringPreparationIsSafe(t *testing.T) {
 	a := testAPI(nil)
 	ctx, cancel := context.WithCancel(context.Background())

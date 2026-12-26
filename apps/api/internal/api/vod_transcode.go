@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -372,24 +373,30 @@ func (a *API) cancelVODTranscode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	job := p.VOD
-	if job != nil {
-		job.stop()
+	if job == nil {
+		// Cancelling when no conversion exists must not revoke the active direct
+		// media context.
+		a.private.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	job.stop()
+	a.private.mu.Unlock()
+	select {
+	case <-job.done:
+	case <-time.After(3 * time.Second):
+		writeError(w, http.StatusGatewayTimeout, "TRANSCODER_CLOSING", "La conversión todavía se está cerrando")
+		return
+	}
+	a.private.mu.Lock()
+	needsRestore := a.private.playbacks[id] == p && p.VOD == job
+	if needsRestore {
+		p.VOD = nil
 	}
 	a.private.mu.Unlock()
-	if job != nil {
-		select {
-		case <-job.done:
-		case <-time.After(3 * time.Second):
-			writeError(w, http.StatusGatewayTimeout, "TRANSCODER_CLOSING", "La conversión todavía se está cerrando")
-			return
-		}
-		a.private.mu.Lock()
-		if a.private.playbacks[id] == p && p.VOD == job {
-			p.VOD = nil
-		}
-		a.private.mu.Unlock()
+	if needsRestore {
+		a.restoreDirectMedia(p)
 	}
-	a.restoreDirectMedia(p)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -618,7 +625,8 @@ func (a *API) startVODProcess(p *playback, job *vodJob) error {
 					return
 				}
 				if now.Sub(time.Unix(0, job.lastUse.Load())) > vodIdleLimit {
-					job.failed.Store(true)
+					// Idle cleanup after a successful conversion is not a
+					// transcoder failure; leave the diagnostic untouched.
 					job.cancel()
 					if !processDone {
 						<-wait
@@ -635,9 +643,17 @@ func (p *playback) RootExtension() string {
 	if p == nil {
 		return "mp4"
 	}
-	for _, ext := range []string{"mkv", "mp4", "avi", "ts"} {
-		if strings.HasSuffix(strings.ToLower(p.Assets[p.RootAsset]), "."+ext) {
-			return ext
+	raw := p.Assets[p.RootAsset]
+	ext := ""
+	if parsed, err := url.Parse(raw); err == nil {
+		ext = strings.ToLower(path.Ext(parsed.Path))
+	}
+	if ext == "" {
+		ext = strings.ToLower(path.Ext(raw))
+	}
+	for _, candidate := range []string{".mkv", ".mp4", ".avi", ".ts"} {
+		if ext == candidate {
+			return strings.TrimPrefix(candidate, ".")
 		}
 	}
 	return "mp4"

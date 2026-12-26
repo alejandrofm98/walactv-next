@@ -8,10 +8,10 @@
     <article class="integration-card language-preference-card">
       <div class="integration-heading">
         <span class="language-mark" aria-hidden="true"><svg><use href="/icons.svg#globe"/></svg></span>
-        <div><h2>Idioma</h2><p>Idioma de la interfaz y de los metadatos.</p></div>
+        <div><h2>Idioma</h2><p>Idioma de la portada, recomendaciones y metadatos.</p></div>
       </div>
       <div class="settings-field">
-        <label class="language-preference-label" for="account-language">Idioma de la cuenta</label>
+        <label class="language-preference-label" for="account-language">Idioma de la portada y los metadatos</label>
         <select id="account-language" class="language-preference-select" [ngModel]="host.languageDraft()" (ngModelChange)="host.chooseAccountLanguage($event)" [disabled]="host.languageLoading() || host.languageSaving()">
           @for (language of host.accountLanguages(); track language.code) { <option [value]="language.code">{{ language.name }}</option> }
         </select>
@@ -153,5 +153,42 @@
         <div class="session-copy"><strong>{{ host.auth.user()?.username }}</strong><small>Sesión iniciada en este dispositivo</small></div>
       </div>
     </article>
+
+    @if (host.auth.user()?.role === 'admin' && host.runtimeSupports('admin-users')) {
+      <article class="integration-card admin-users-card">
+        <div class="integration-heading">
+          <span class="language-mark" aria-hidden="true"><svg><use href="/icons.svg#shield"/></svg></span>
+          <div><h2>Administración de cuentas</h2><p>Restablece la contraseña de una cuenta existente.</p></div>
+        </div>
+        @if (host.adminUsersLoading() && !host.adminUsers().length) {
+          <p class="settings-copy" role="status">Cargando cuentas…</p>
+        } @else if (host.adminUsersError()) {
+          <p class="inline-error" role="alert">{{ host.adminUsersError() }} <button type="button" class="text-action" (click)="host.loadAdminUsers(true)">Reintentar</button></p>
+        } @else {
+          <div class="settings-field">
+            <label class="language-preference-label" for="admin-user-select">Cuenta</label>
+            <select id="admin-user-select" class="language-preference-select" [ngModel]="host.adminUserId()" (ngModelChange)="host.chooseAdminUser($event)" [disabled]="host.adminBusy()">
+              <option value="">Selecciona una cuenta</option>
+              @for (user of host.adminUsers(); track user.id) { <option [value]="user.id">{{ user.username }}{{ user.id === host.auth.user()?.id ? ' (tu cuenta)' : '' }}</option> }
+            </select>
+          </div>
+          <div class="settings-field">
+            <label class="language-preference-label" for="admin-new-password">Nueva contraseña</label>
+            <input id="admin-new-password" class="admin-password-input" type="password" autocomplete="new-password" spellcheck="false" maxlength="128" [ngModel]="host.adminPassword()" (ngModelChange)="host.setAdminPassword($event)" [disabled]="host.adminBusy()">
+          </div>
+          <div class="settings-field">
+            <label class="language-preference-label" for="admin-confirm-password">Repite la contraseña</label>
+            <input id="admin-confirm-password" class="admin-password-input" type="password" autocomplete="new-password" spellcheck="false" maxlength="128" [ngModel]="host.adminPasswordConfirm()" (ngModelChange)="host.setAdminPasswordConfirm($event)" [disabled]="host.adminBusy()">
+          </div>
+          <p class="source-connections-help">Entre 12 y 72 bytes. Al restablecerla se cierran las sesiones abiertas de esa cuenta.</p>
+          @if (host.adminValidationError()) { <p class="inline-error" role="alert">{{ host.adminValidationError() }}</p> }
+          @if (host.adminError()) { <p class="inline-error" role="alert">{{ host.adminError() }}</p> }
+          @if (host.adminNotice()) { <p class="language-save-status" role="status">{{ host.adminNotice() }}</p> }
+          <button class="lime-button settings-action" type="button" [disabled]="!host.adminCanSubmit()" (click)="host.askAdminReset()">{{ host.adminBusy() ? 'Restableciendo…' : 'Restablecer contraseña' }}</button>
+        }
+      </article>
+    }
   </div>
+
+  <wtv-confirm-dialog [open]="host.adminConfirmOpen()" title="¿Restablecer la contraseña?" [message]="host.adminResetMessage()" confirmLabel="Restablecer" cancelLabel="Cancelar" (confirmed)="host.confirmAdminReset()" (cancelled)="host.cancelAdminReset()" />
 </section>

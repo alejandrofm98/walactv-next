@@ -11,6 +11,33 @@ import (
 	"time"
 )
 
+func TestParseLiveGuideAcceptsOversizedPanelResponseAndTrimsPrograms(t *testing.T) {
+	base := time.Now().Add(-time.Hour).Truncate(time.Minute)
+	list := make([]any, 0, 60)
+	for index := 0; index < 60; index++ {
+		start := base.Add(time.Duration(index) * 10 * time.Minute).Unix()
+		list = append(list, map[string]any{
+			"title":           fmt.Sprintf("Programa %d", index),
+			"start_timestamp": fmt.Sprint(start),
+			"stop_timestamp":  fmt.Sprint(start + 600),
+		})
+	}
+	guide := parseLiveGuide(map[string]any{"epg_listings": list}, time.Now())
+	if guide.Status != "ready" || guide.Current == nil {
+		t.Fatalf("oversized guide was rejected instead of trimmed: %#v", guide)
+	}
+	if len(guide.Programs) == 0 || len(guide.Programs) > guideMaxEntries {
+		t.Fatalf("oversized guide programs not capped: %d", len(guide.Programs))
+	}
+	tooMany := make([]any, guideParseHardLimit+1)
+	for index := range tooMany {
+		tooMany[index] = list[0]
+	}
+	if rejected := parseLiveGuide(map[string]any{"epg_listings": tooMany}, time.Now()); rejected.Status != "unavailable" {
+		t.Fatalf("abusive guide size was not rejected: %#v", rejected.Status)
+	}
+}
+
 func TestLiveGuideFallsBackToSimpleDataTableAndCapsPrograms(t *testing.T) {
 	var shortCalls, tableCalls atomic.Int32
 	base := time.Now().Add(-2 * time.Hour).Truncate(time.Hour)

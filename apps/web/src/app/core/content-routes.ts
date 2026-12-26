@@ -238,12 +238,14 @@ export class ContentRoutes {
     if (decodedParts[0] === 'sources' && decodedParts.length === 6 && decodedParts[2] === 'series' && decodedParts[4] === 'episodes') {
       ok = /^[A-Za-z0-9._-]{1,128}$/.test(decodedParts[1]) && ContentRoutes.idPattern.test(decodedParts[3]) && ContentRoutes.idPattern.test(decodedParts[5]);
     }
+    if (decodedParts[0] === 'multivista' && decodedParts.length === 1) ok = true;
     if (decodedParts.length === 1 && decodedParts[0] === 'player') ok = true;
     if (!ok || /^\/(?:login)(?:[/?#]|$)/i.test(path)) return '/';
     const params = new URLSearchParams(query);
     const keys: string[] = [];
     params.forEach((_value, key) => keys.push(key));
     if (new Set(keys).size !== keys.length) return '/';
+    if (decodedParts[0] === 'multivista' && keys.length) return '/';
     if (catalogRoute) {
       const allowedCatalogKeys = new Set(['o', 'buscar', 'idioma', 'categoria', 'pagina', 'modo', 'genero', 'busquedaDescubrimiento', 'vista']);
       if (keys.some(key => !allowedCatalogKeys.has(key))) return '/';
@@ -262,7 +264,7 @@ export class ContentRoutes {
       const season = params.get('temporada') || '';
       if (!/^[0-9]{1,6}$/.test(season)) return '/';
     } else if (keys.includes('temporada')) return '/';
-    if (decodedParts[0] !== 'sources' && decodedParts[0] !== 'player') {
+    if (decodedParts[0] !== 'sources' && decodedParts[0] !== 'player' && decodedParts[0] !== 'multivista') {
       if (!this.validOrigin(params.get('o'))) return '/';
     } else if (decodedParts[0] === 'player' && keys.length) return '/';
     return value;

@@ -1239,6 +1239,39 @@ func TestMediaProxyHandlesHeadAndUnsatisfiedRange(t *testing.T) {
 	}
 }
 
+func TestManifestValidationFailureDoesNotLeakUpstreamHeaders(t *testing.T) {
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		headers := http.Header{
+			"Content-Type":   []string{"application/vnd.apple.mpegurl"},
+			"Content-Length": []string{"4096"},
+			"Content-Range":  []string{"bytes 0-4095/4096"},
+			"Etag":           []string{`"upstream-etag"`},
+			"Last-Modified":  []string{"Wed, 21 Oct 2015 07:28:00 GMT"},
+		}
+		return &http.Response{StatusCode: 200, Header: headers, Body: io.NopCloser(strings.NewReader("not an hls manifest"))}, nil
+	})}
+	a := testAPI(client)
+	src := &source{ID: "s", UserID: "member", ExpiresAt: time.Now().Add(time.Hour)}
+	p := &playback{ID: "p", UserID: "member", SourceID: "s", ExpiresAt: time.Now().Add(time.Minute), Format: "hls", RootAsset: "manifest", Assets: map[string]string{"manifest": "https://provider.example/playlist"}, AssetByURL: map[string]string{}, AssetUsed: map[string]time.Time{}, Ctx: context.Background()}
+	a.private.sources[src.ID], a.private.playbacks[p.ID] = src, p
+	req := sessionRequest(http.MethodGet, "/api/v1/media/p/manifest", "member", nil)
+	req.SetPathValue("playback", "p")
+	req.SetPathValue("asset", "manifest")
+	w := httptest.NewRecorder()
+	a.proxyMedia(w, req)
+	if w.Code != http.StatusBadGateway {
+		t.Fatalf("invalid manifest status = %d, want 502: %s", w.Code, w.Body.String())
+	}
+	for _, header := range []string{"Content-Length", "Content-Range", "Etag", "Last-Modified"} {
+		if got := w.Header().Get(header); got != "" {
+			t.Errorf("invalid manifest error leaked upstream %s=%q", header, got)
+		}
+	}
+	if got := w.Header().Get("Content-Type"); strings.Contains(got, "mpegurl") {
+		t.Errorf("invalid manifest error kept upstream content type %q", got)
+	}
+}
+
 func TestExtensionlessGenericMIMEManifestIsRewrittenAndSegmentsStream(t *testing.T) {
 	const providerURI = "https://provider.example/movie/u/provider-password/1.ts"
 	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
@@ -1257,8 +1290,8 @@ func TestExtensionlessGenericMIMEManifestIsRewrittenAndSegmentsStream(t *testing
 	manifestReq.SetPathValue("asset", "manifest")
 	manifestW := httptest.NewRecorder()
 	a.proxyMedia(manifestW, manifestReq)
-	if manifestW.Code != 200 || strings.Contains(manifestW.Body.String(), providerURI) || !strings.Contains(manifestW.Body.String(), "/api/v1/media/p/") || !strings.Contains(manifestW.Body.String(), "#EXTM3U") {
-		t.Fatalf("extensionless playlist leaked provider URI or failed to rewrite: %d %s", manifestW.Code, manifestW.Body.String())
+	if manifestW.Code != 200 || strings.Contains(manifestW.Body.String(), providerURI) || !strings.Contains(manifestW.Body.String(), "/api/v1/media/p/") || !strings.HasPrefix(manifestW.Body.String(), "#EXTM3U") {
+		t.Fatalf("extensionless playlist leaked provider URI or failed to rewrite: %d %q", manifestW.Code, manifestW.Body.String())
 	}
 	segmentReq := sessionRequest(http.MethodGet, "/api/v1/media/p/segment", "member", nil)
 	segmentReq.SetPathValue("playback", "p")

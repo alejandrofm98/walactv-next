@@ -47,6 +47,7 @@ type API struct {
 	private          *privateState
 	loginAttempts    loginAttemptLimiter
 	metadata         *metadataService
+	segments         *introDBService
 	discovery        *cinemetaService
 	versions         *iptvVersionsService
 	identityMu       sync.Mutex
@@ -80,6 +81,7 @@ const apiContractVersion = 1
 var apiContractCapabilities = []string{
 	"admin-users",
 	"cinemeta-discovery",
+	"episode-segments",
 	"external-epg",
 	"library-item-state",
 	"live-channel-navigation",
@@ -133,6 +135,7 @@ func New(cfg Config) *API {
 		_, _ = cfg.DB.Exec(context.Background(), `UPDATE tmdb_episode_resolutions SET automatic_lease_token=NULL,automatic_lease_expires_at=NULL,automatic_next_attempt_at=LEAST(automatic_next_attempt_at,now()) WHERE automatic_lease_token IS NOT NULL`)
 	}
 	a.metadata = newMetadataService(cfg)
+	a.segments = newIntroDBService(cfg)
 	a.traktClient = cfg.HTTPClient
 	a.traktHealth = newTraktHealthCache()
 	if a.traktClient == nil {
@@ -337,6 +340,7 @@ func (a *API) routes() {
 	a.mux.Handle("GET /api/v1/sources/{id}/live/{itemId}/neighbors", a.auth(http.HandlerFunc(a.getLiveChannelNavigation)))
 	a.mux.Handle("GET /api/v1/sources/{id}/items/{kind}/{itemId}/versions", a.auth(http.HandlerFunc(a.getItemVersions)))
 	a.mux.Handle("GET /api/v1/sources/{id}/series/{seriesId}/episodes", a.auth(http.HandlerFunc(a.getEpisodes)))
+	a.mux.Handle("GET /api/v1/sources/{id}/series/{seriesId}/episodes/{episodeId}/segments", a.auth(http.HandlerFunc(a.getEpisodeSegments)))
 	a.mux.Handle("GET /api/v1/sources/{id}/series/{seriesId}/continuation", a.auth(http.HandlerFunc(a.getSeriesContinuation)))
 	a.mux.Handle("GET /api/v1/sources/{id}/items/{kind}/{itemId}/metadata", a.auth(http.HandlerFunc(a.getOnDemandMetadata)))
 	a.mux.Handle("GET /api/v1/sources/{id}/items/{kind}/{itemId}/metadata/recommendation", a.auth(http.HandlerFunc(a.getOnDemandRecommendationMetadata)))
@@ -525,6 +529,11 @@ func (a *API) auth(next http.Handler) http.Handler {
 		s.CSRF = csrfToken(a.cfg.SessionSecret, cookie.Value)
 		s.Token = cookie.Value
 		s.Absolute = absolute
+		if w.Header().Get("Cache-Control") == "" {
+			// Authenticated responses carry private state; resources that need
+			// a different policy (images, media) set their own header explicitly.
+			w.Header().Set("Cache-Control", "private, no-store")
+		}
 		r = r.WithContext(context.WithValue(r.Context(), sessionKey, s))
 		next.ServeHTTP(w, r)
 	})
