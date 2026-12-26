@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -74,6 +75,33 @@ func TestParseM3UPlaylistAndClassification(t *testing.T) {
 	movie, _ := classifyM3UEntry(entries[2])
 	if movie.Year == nil || *movie.Year != 1999 {
 		t.Fatalf("movie year was not extracted: %+v", movie)
+	}
+}
+
+func TestParseM3UStructuredIdentityAttributes(t *testing.T) {
+	playlist := `#EXTM3U
+#EXTINF:-1 tvg-id="tt0133093" tmdb_id="603" group-title="Películas",Matrix (1999)
+https://provider.example/movie/matrix.mp4
+#EXTINF:-1 tvg-id="channel-id" tmdb="1405" group-title="Series",Mi Serie S01E01 (2020)
+https://provider.example/series/mi-serie/t1e1.mp4
+`
+	var entries []m3uEntry
+	if err := parseM3UPlaylist(context.Background(), strings.NewReader(playlist), 10, func(entry m3uEntry) error {
+		entries = append(entries, entry)
+		return nil
+	}); err != nil {
+		t.Fatalf("parse structured M3U fixture: %v", err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("entries=%d", len(entries))
+	}
+	movieTMDB, movieIMDb := m3uStructuredIDs(entries[0])
+	if movieTMDB == nil || *movieTMDB != 603 || movieIMDb == nil || *movieIMDb != "tt0133093" {
+		t.Fatalf("movie IDs = %v %v", movieTMDB, movieIMDb)
+	}
+	seriesTMDB, seriesIMDb := m3uStructuredIDs(entries[1])
+	if seriesTMDB == nil || *seriesTMDB != 1405 || seriesIMDb != nil {
+		t.Fatalf("series IDs = %v %v", seriesTMDB, seriesIMDb)
 	}
 }
 
@@ -161,6 +189,116 @@ func TestCreateM3USourceValidatesPlaylistAndHidesURL(t *testing.T) {
 	bad.createSource(badW, badReq)
 	if badW.Code != http.StatusBadGateway || strings.Contains(badW.Body.String(), "private-token") || strings.Contains(badW.Body.String(), "provider.example") {
 		t.Fatalf("invalid M3U source response was not sanitized: %d %s", badW.Code, badW.Body.String())
+	}
+}
+
+func TestM3UMaxConnectionsCreateAndUpdate(t *testing.T) {
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host != "provider.example" {
+			t.Fatalf("unexpected playlist request host")
+		}
+		return m3uResponse(m3uFixture), nil
+	})}
+	a := New(Config{Origin: "https://app.example", SessionSecret: []byte(strings.Repeat("s", 32)), IdentityKey: []byte(strings.Repeat("k", 32)), EncryptionKey: []byte(strings.Repeat("e", 32)), AllowedHosts: []string{"provider.example"}, HTTPClient: client, DisableBackgroundWorkers: true})
+
+	create := sessionRequest(http.MethodPost, "/api/v1/sources", "member-a", strings.NewReader(`{"sourceType":"m3u","playlistUrl":"https://provider.example/list.m3u8","maxConnections":4}`))
+	created := httptest.NewRecorder()
+	a.createSource(created, create)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("M3U creation with maxConnections failed: %d %s", created.Code, created.Body.String())
+	}
+	var view SourceView
+	if err := json.Unmarshal(created.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.Kind != sourceKindM3U || view.MaxConnections != 4 {
+		t.Fatalf("unexpected M3U source view: %+v", view)
+	}
+	a.private.mu.Lock()
+	stored := a.private.sources[view.ID]
+	storedMax := 0
+	if stored != nil {
+		storedMax = stored.MaxConnections
+	}
+	a.private.mu.Unlock()
+	if storedMax != 4 {
+		t.Fatalf("M3U maxConnections was not stored: %d", storedMax)
+	}
+
+	invalidCreate := sessionRequest(http.MethodPost, "/api/v1/sources", "member-a", strings.NewReader(`{"sourceType":"m3u","playlistUrl":"https://provider.example/list.m3u8","maxConnections":65}`))
+	invalidCreated := httptest.NewRecorder()
+	a.createSource(invalidCreated, invalidCreate)
+	if invalidCreated.Code != http.StatusBadRequest {
+		t.Fatalf("out-of-range M3U maxConnections was accepted: %d %s", invalidCreated.Code, invalidCreated.Body.String())
+	}
+
+	update := sessionRequest(http.MethodPut, "/api/v1/sources/"+view.ID+"/max-connections", "member-a", strings.NewReader(`{"maxConnections":2}`))
+	update.SetPathValue("id", view.ID)
+	updated := httptest.NewRecorder()
+	a.updateSourceMaxConnections(updated, update)
+	if updated.Code != http.StatusOK {
+		t.Fatalf("M3U maxConnections update failed: %d %s", updated.Code, updated.Body.String())
+	}
+	if err := json.Unmarshal(updated.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.MaxConnections != 2 {
+		t.Fatalf("update did not return new maxConnections: %+v", view)
+	}
+	a.private.mu.Lock()
+	storedMax = a.private.sources[view.ID].MaxConnections
+	a.private.mu.Unlock()
+	if storedMax != 2 {
+		t.Fatalf("update was not applied in memory: %d", storedMax)
+	}
+
+	invalidUpdate := sessionRequest(http.MethodPut, "/api/v1/sources/"+view.ID+"/max-connections", "member-a", strings.NewReader(`{"maxConnections":0}`))
+	invalidUpdate.SetPathValue("id", view.ID)
+	invalidUpdated := httptest.NewRecorder()
+	a.updateSourceMaxConnections(invalidUpdated, invalidUpdate)
+	if invalidUpdated.Code != http.StatusBadRequest {
+		t.Fatalf("invalid maxConnections update was accepted: %d %s", invalidUpdated.Code, invalidUpdated.Body.String())
+	}
+
+	foreign := sessionRequest(http.MethodPut, "/api/v1/sources/"+view.ID+"/max-connections", "member-b", strings.NewReader(`{"maxConnections":3}`))
+	foreign.SetPathValue("id", view.ID)
+	foreignUpdated := httptest.NewRecorder()
+	a.updateSourceMaxConnections(foreignUpdated, foreign)
+	if foreignUpdated.Code != http.StatusNotFound {
+		t.Fatalf("foreign M3U maxConnections update was not hidden: %d %s", foreignUpdated.Code, foreignUpdated.Body.String())
+	}
+}
+
+func TestXtreamMaxConnectionsRemainProviderControlled(t *testing.T) {
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return jsonResponse(http.StatusOK, `{"user_info":{"auth":1,"status":"Active","max_connections":"2"}}`), nil
+	})}
+	a := testAPI(client)
+	create := sessionRequest(http.MethodPost, "/api/v1/sources", "member-a", strings.NewReader(`{"sourceType":"xtream","serverUrl":"https://provider.example","username":"alice","password":"secret"}`))
+	created := httptest.NewRecorder()
+	a.createSource(created, create)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("Xtream source creation failed: %d %s", created.Code, created.Body.String())
+	}
+	var view SourceView
+	if err := json.Unmarshal(created.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.Kind != sourceKindXtream || view.MaxConnections != 2 {
+		t.Fatalf("unexpected Xtream source view: %+v", view)
+	}
+	update := sessionRequest(http.MethodPut, "/api/v1/sources/"+view.ID+"/max-connections", "member-a", strings.NewReader(`{"maxConnections":4}`))
+	update.SetPathValue("id", view.ID)
+	updated := httptest.NewRecorder()
+	a.updateSourceMaxConnections(updated, update)
+	if updated.Code != http.StatusBadRequest {
+		t.Fatalf("Xtream maxConnections override was accepted: %d %s", updated.Code, updated.Body.String())
+	}
+	override := sessionRequest(http.MethodPost, "/api/v1/sources", "member-a", strings.NewReader(`{"sourceType":"xtream","serverUrl":"https://provider.example","username":"alice","password":"secret","maxConnections":4}`))
+	overrideW := httptest.NewRecorder()
+	a.createSource(overrideW, override)
+	if overrideW.Code != http.StatusBadRequest {
+		t.Fatalf("Xtream create maxConnections override was accepted: %d %s", overrideW.Code, overrideW.Body.String())
 	}
 }
 

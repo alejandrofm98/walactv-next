@@ -107,7 +107,7 @@ func (a *API) processAutomaticSeries(ctx context.Context, c automaticSeriesClaim
 	if err != nil {
 		finishCtx, finishCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer finishCancel()
-		_, _ = a.cfg.DB.Exec(finishCtx, `UPDATE source_automatic_identity_queue SET episode_scan_token=NULL,episode_scan_expires_at=NULL,episode_scan_next_at=now()+interval '10 minutes' WHERE source_id=$1 AND kind='series' AND item_id=$2 AND episode_scan_token=$3`, c.sourceID, c.seriesID, c.token)
+		_, _ = a.cfg.DB.Exec(finishCtx, `UPDATE source_automatic_identity_queue SET episode_scan_token=NULL,episode_scan_expires_at=NULL,episode_scan_next_at=now()+interval '4 hours' WHERE source_id=$1 AND kind='series' AND item_id=$2 AND episode_scan_token=$3`, c.sourceID, c.seriesID, c.token)
 	}
 	return err
 }
@@ -182,9 +182,9 @@ AND r.status='resolved' AND r.external_ids_checked=true AND r.canonical_id=$5 AN
 		fingerprint := episodeIdentityFingerprint(ep.Title, c.parentFingerprint, ep.ID, generation, ep.Season, ep.Episode)
 		stable := episodeIdentityFingerprint(ep.Title, c.parentFingerprint, ep.ID, 0, ep.Season, ep.Episode)
 		batch.Queue(`INSERT INTO tmdb_episode_resolutions(user_id,source_id,series_item_id,episode_item_id,fingerprint,parent_fingerprint,generation,tmdb_series_id,season_number,episode_number,state,automatic_content_fingerprint)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending',$11)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'unresolved',$11)
 ON CONFLICT(user_id,source_id,series_item_id,episode_item_id) DO UPDATE SET
-state=CASE WHEN tmdb_episode_resolutions.automatic_content_fingerprint=EXCLUDED.automatic_content_fingerprint AND tmdb_episode_resolutions.tmdb_series_id=EXCLUDED.tmdb_series_id AND tmdb_episode_resolutions.state<>'paused' THEN tmdb_episode_resolutions.state ELSE 'pending' END,
+state=CASE WHEN tmdb_episode_resolutions.automatic_content_fingerprint=EXCLUDED.automatic_content_fingerprint AND tmdb_episode_resolutions.tmdb_series_id=EXCLUDED.tmdb_series_id AND tmdb_episode_resolutions.state='resolved' THEN 'resolved' ELSE 'unresolved' END,
 imdb_id=CASE WHEN tmdb_episode_resolutions.automatic_content_fingerprint=EXCLUDED.automatic_content_fingerprint AND tmdb_episode_resolutions.tmdb_series_id=EXCLUDED.tmdb_series_id THEN tmdb_episode_resolutions.imdb_id ELSE NULL END,
 tmdb_episode_id=CASE WHEN tmdb_episode_resolutions.automatic_content_fingerprint=EXCLUDED.automatic_content_fingerprint AND tmdb_episode_resolutions.tmdb_series_id=EXCLUDED.tmdb_series_id THEN tmdb_episode_resolutions.tmdb_episode_id ELSE NULL END,
 automatic_next_attempt_at=CASE WHEN tmdb_episode_resolutions.automatic_content_fingerprint=EXCLUDED.automatic_content_fingerprint AND tmdb_episode_resolutions.tmdb_series_id=EXCLUDED.tmdb_series_id THEN tmdb_episode_resolutions.automatic_next_attempt_at ELSE now() END,
@@ -209,7 +209,7 @@ fingerprint=EXCLUDED.fingerprint,parent_fingerprint=EXCLUDED.parent_fingerprint,
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `UPDATE source_automatic_identity_queue SET episode_scan_token=NULL,episode_scan_expires_at=NULL,episode_scan_next_at=now()+interval '1 hour' WHERE source_id=$1 AND kind='series' AND item_id=$2 AND episode_scan_token=$3`, c.sourceID, c.seriesID, c.token)
+	_, err = tx.Exec(ctx, `UPDATE source_automatic_identity_queue SET episode_scan_token=NULL,episode_scan_expires_at=NULL,episode_scan_next_at=now()+interval '24 hours' WHERE source_id=$1 AND kind='series' AND item_id=$2 AND episode_scan_token=$3`, c.sourceID, c.seriesID, c.token)
 	if err != nil {
 		return err
 	}

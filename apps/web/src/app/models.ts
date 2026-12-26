@@ -7,7 +7,7 @@ export interface User { id: string; username: string; role: string; }
 export interface Session { user: User; csrfToken: string; }
 export interface AccountLanguageOption { code: string; name: string; catalogLanguage: string; }
 export interface AccountPreferences { language: string; languages: AccountLanguageOption[]; progressSource: 'trakt'|'local'; }
-export interface Source { id: string; label: string; accountKey: string; expiresAt: string; saved?: boolean; }
+export interface Source { id: string; label: string; kind: 'xtream' | 'm3u'; accountKey: string; maxConnections: number; expiresAt: string; saved?: boolean; }
 export interface Category { id: string; name: string; count?: number; }
 export interface CatalogItem { id: string; title: string; kind: CatalogKind; containerExtension?: string; contentKey?: string; categoryId: string; categoryName?: string; language: string; imageUrl?: string; fallbackImageUrl?: string; rating?: number; genres?: string[]; variantCount?: number; }
 export interface LiveGuideProgram { title: string; startsAt: string; endsAt: string; }

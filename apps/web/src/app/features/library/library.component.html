@@ -71,6 +71,9 @@
                 <label for="provider-playlist">URL de la lista</label>
                 <div class="url-field"><input id="provider-playlist" type="url" inputmode="url" autocomplete="url" spellcheck="false" placeholder="https://proveedor.example/lista.m3u8" [(ngModel)]="providerPlaylistUrl" name="providerPlaylistUrl" required></div>
                 <small class="connect-help">Acepta enlaces http(s) que terminen en .m3u o devuelvan una lista M3U.</small>
+                <label for="provider-connections">Conexiones simultáneas</label>
+                <div class="url-field"><input id="provider-connections" type="number" min="1" max="64" step="1" [(ngModel)]="providerMaxConnections" name="providerMaxConnections" required></div>
+                <small class="connect-help">Déjalo en 1 salvo que tu proveedor permita varias conexiones a la vez. Se usa para Multivista.</small>
               } @else {
                 <label for="provider-server">Servidor Xtream</label>
                 <div class="url-field"><input id="provider-server" type="url" inputmode="url" autocomplete="url" spellcheck="false" placeholder="https://proveedor.example:8080" [(ngModel)]="providerServerUrl" name="providerServerUrl" required></div>

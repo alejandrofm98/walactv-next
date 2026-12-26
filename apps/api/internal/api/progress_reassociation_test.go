@@ -131,6 +131,72 @@ func TestEnrichAndDedupeReassociatesStaleLocalProgressKey(t *testing.T) {
 	}
 }
 
+func TestEnrichLocalProgressExposesPlaybackIdentityAcrossVersions(t *testing.T) {
+	f := newTraktPreferencesFixture(t)
+	ctx := context.Background()
+	sourceID := "source-playback-identity"
+	seedProgressTestCatalog(t, f, sourceID)
+	title := "Local Film (2024)"
+	year := 2024
+	tmdb := int64(974453)
+	imdb := "tt8337290"
+	fingerprint := metadataFingerprint(title, &year, &tmdb, nil)
+	activeKey := strings.Repeat("a", 64)
+	otherKey := strings.Repeat("b", 64)
+	if _, err := f.pool.Exec(ctx, `INSERT INTO source_catalog_entries(source_id,generation,kind,id,title,title_search,category_id,language,extension,content_key,release_year,tmdb_id)
+		VALUES($1,1,'movie','1196974',$2,'local film 2024','cat','es-es','mp4',$3,2024,974453),
+		      ($1,1,'movie','1197498',$2,'local film 2024','cat','en','mp4',$4,2024,974453)`, sourceID, title, activeKey, otherKey); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO tmdb_item_resolutions(user_id,source_id,kind,item_id,fingerprint,status,canonical_id,checked_at,expires_at,imdb_id,canonical_year,search_key,external_ids_checked)
+		VALUES($1,$2,'movie','1196974',$3,'resolved',974453,now(),now()+interval '1 hour',$4,2024,'v2:local-film',true)`, f.userID, sourceID, fingerprint, imdb); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO progress(user_id,content_key,title,kind,position_seconds,duration_seconds,trakt_sync_status,updated_at)
+		VALUES($1,$2,$3,'movie',120,6000,'local',now())`, f.userID, activeKey, title); err != nil {
+		t.Fatal(err)
+	}
+	items, err := f.api.localProgress(ctx, f.userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, err = f.api.enrichAndDedupeProgress(ctx, f.userID, items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("expected one progress item, got %#v", items)
+	}
+	progressKeys := identityKeysOf(items[0])
+	joined := strings.Join(progressKeys, ",")
+	if !strings.Contains(joined, "imdb:"+imdb) || !strings.Contains(joined, "tmdb:974453") {
+		t.Fatalf("local progress did not expose identity keys: %v", progressKeys)
+	}
+	identity, err := f.api.resolveTraktPlaybackIdentityChecked(ctx, f.userID, sourceID, "movie", "1197498", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if identity != nil {
+		t.Fatalf("unverified variant produced a Trakt scrobble identity: %#v", identity)
+	}
+	playbackIdentity := f.api.resolvePlaybackIdentity(ctx, f.userID, sourceID, "movie", "1197498", "", nil)
+	playbackKeys := traktIdentityKeys(playbackIdentity)
+	if len(playbackKeys) != 1 || playbackKeys[0] != "tmdb:974453" {
+		t.Fatalf("unverified catalog variant did not expose provider TMDB resume identity: %v", playbackKeys)
+	}
+	shared := false
+	for _, left := range progressKeys {
+		for _, right := range playbackKeys {
+			if left == right {
+				shared = true
+			}
+		}
+	}
+	if !shared {
+		t.Fatalf("progress %v and playback %v do not share an identity", progressKeys, playbackKeys)
+	}
+}
+
 func TestEnrichAndDedupeMergesDexterRemoteDuplicateWithLocalExactEpisode(t *testing.T) {
 	f := newTraktPreferencesFixture(t)
 	ctx := context.Background()

@@ -857,8 +857,23 @@ func (a *API) resolveTraktPlaybackIdentity(ctx context.Context, userID, sourceID
 	return identity
 }
 
+// resolvePlaybackIdentity resolves verified aliases used to resume progress
+// across IPTV versions. It also accepts a provider TMDB id, matching the
+// canonical grouping used by the unified catalog.
+func (a *API) resolvePlaybackIdentity(ctx context.Context, userID, sourceID, kind, itemID, seriesID string, episode *Episode) *traktMediaIdentity {
+	identity, _ := a.resolveCatalogPlaybackIdentity(ctx, userID, sourceID, kind, itemID, seriesID, episode, true)
+	return identity
+}
+
 func (a *API) resolveTraktPlaybackIdentityChecked(ctx context.Context, userID, sourceID, kind, itemID, seriesID string, episode *Episode) (*traktMediaIdentity, error) {
-	if !a.traktConfigured() || a.cfg.DB == nil || (kind != "movie" && kind != "episode") {
+	if !a.traktConfigured() {
+		return nil, nil
+	}
+	return a.resolveCatalogPlaybackIdentity(ctx, userID, sourceID, kind, itemID, seriesID, episode, false)
+}
+
+func (a *API) resolveCatalogPlaybackIdentity(ctx context.Context, userID, sourceID, kind, itemID, seriesID string, episode *Episode, allowProviderTMDB bool) (*traktMediaIdentity, error) {
+	if a.cfg.DB == nil || (kind != "movie" && kind != "episode") {
 		return nil, nil
 	}
 	identityKind, identityID := kind, itemID
@@ -898,10 +913,13 @@ func (a *API) resolveTraktPlaybackIdentityChecked(ctx context.Context, userID, s
 	} else if providerIMDb != nil && imdbPattern.MatchString(*providerIMDb) {
 		imdb = *providerIMDb
 	}
-	if imdb == "" && canonicalID == nil {
+	tmdb := canonicalID
+	if allowProviderTMDB && (tmdb == nil || *tmdb <= 0) && providerTMDB != nil && *providerTMDB > 0 {
+		tmdb = providerTMDB
+	}
+	if imdb == "" && (tmdb == nil || *tmdb <= 0) {
 		return nil, nil
 	}
-	tmdb := canonicalID
 	if kind == "movie" {
 		return &traktMediaIdentity{Kind: "movie", Title: title, Year: year, IMDbID: imdb, TMDBID: tmdb}, nil
 	}

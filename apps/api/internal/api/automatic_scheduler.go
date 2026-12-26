@@ -60,10 +60,20 @@ func (a *API) cancelAutomaticSourceAndWait(ctx context.Context, sourceID string)
 func (a *API) runAutomaticScheduler(ctx context.Context) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
+	lastPrune := time.Time{}
 	for {
 		reconcileCtx, reconcileCancel := context.WithTimeout(ctx, 5*time.Second)
 		a.reconcileProgressIdentityQueue(reconcileCtx)
 		reconcileCancel()
+		if time.Since(lastPrune) >= time.Hour && a.cfg.DB != nil {
+			pruneCtx, pruneCancel := context.WithTimeout(ctx, 10*time.Second)
+			if a.metadata != nil {
+				a.metadata.pruneCooldowns(pruneCtx)
+			}
+			_, _ = a.cfg.DB.Exec(pruneCtx, `DELETE FROM automatic_identity_cache WHERE expires_at<now()`)
+			pruneCancel()
+			lastPrune = time.Now()
+		}
 		a.scheduleDueCatalogs(ctx)
 		select {
 		case <-ctx.Done():

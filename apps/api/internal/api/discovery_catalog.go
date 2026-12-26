@@ -57,11 +57,17 @@ type CatalogStatus struct {
 
 type catalogEntry struct {
 	ID, Title, Kind, CategoryID, Language, Extension, ContentKey string
+	EPGChannelID                                                 string
 	ImageCiphertext                                              []byte
 	StreamCiphertext                                             []byte
 	ReleaseYear                                                  *int
 	TMDBID                                                       *int64
 	IMDBID                                                       *string
+}
+
+type catalogEPGID struct {
+	ChannelID    string
+	EPGChannelID string
 }
 
 type catalogSyncJob struct {
@@ -367,6 +373,7 @@ func (s *privateState) syncCatalog(ctx context.Context, src *source) error {
 	_, _ = s.cfg.DB.Exec(ctx, `DELETE FROM source_catalog_categories WHERE source_id=$1 AND generation=$2`, src.ID, generation)
 	_, _ = s.cfg.DB.Exec(ctx, `DELETE FROM source_catalog_languages WHERE source_id=$1 AND generation=$2`, src.ID, generation)
 	_, _ = s.cfg.DB.Exec(ctx, `DELETE FROM source_catalog_episodes WHERE source_id=$1 AND generation=$2`, src.ID, generation)
+	_, _ = s.cfg.DB.Exec(ctx, `DELETE FROM source_live_epg_ids WHERE source_id=$1 AND generation=$2`, src.ID, generation)
 	counts := emptyCounts()
 	stage := "catalog"
 	fail := func(err error) error {
@@ -395,6 +402,7 @@ func (s *privateState) syncCatalog(ctx context.Context, src *source) error {
 		_, _ = s.cfg.DB.Exec(cleanupCtx, `DELETE FROM source_catalog_categories WHERE source_id=$1 AND generation=$2`, src.ID, generation)
 		_, _ = s.cfg.DB.Exec(cleanupCtx, `DELETE FROM source_catalog_languages WHERE source_id=$1 AND generation=$2`, src.ID, generation)
 		_, _ = s.cfg.DB.Exec(cleanupCtx, `DELETE FROM source_catalog_episodes WHERE source_id=$1 AND generation=$2`, src.ID, generation)
+		_, _ = s.cfg.DB.Exec(cleanupCtx, `DELETE FROM source_live_epg_ids WHERE source_id=$1 AND generation=$2`, src.ID, generation)
 		_, _ = s.cfg.DB.Exec(cleanupCtx, `UPDATE source_catalog_state SET status='error',error_code=$2,sync_started_at=NULL WHERE source_id=$1`, src.ID, stage+"_"+code)
 		return err
 	}
@@ -438,6 +446,7 @@ func (s *privateState) syncCatalog(ctx context.Context, src *source) error {
 			}
 		}
 		batch := make([]catalogEntry, 0, 500)
+		epgBatch := make([]catalogEPGID, 0, 500)
 		seenIDs := make(map[string]struct{})
 		langs := map[string]struct{}{}
 		flush := func() error {
@@ -456,10 +465,20 @@ func (s *privateState) syncCatalog(ctx context.Context, src *source) error {
 			if _, e = tx.Exec(ctx, query+" ON CONFLICT (source_id,generation,kind,id) DO NOTHING", args...); e != nil {
 				return errSourceStore
 			}
+			if len(epgBatch) > 0 {
+				epgQuery, epgArgs := multiRowInsert("source_live_epg_ids", []string{"source_id", "generation", "channel_id", "epg_channel_id"}, len(epgBatch), func(i int) []any {
+					link := epgBatch[i]
+					return []any{src.ID, generation, link.ChannelID, link.EPGChannelID}
+				})
+				if _, e = tx.Exec(ctx, epgQuery+" ON CONFLICT (source_id,generation,channel_id) DO NOTHING", epgArgs...); e != nil {
+					return errSourceStore
+				}
+			}
 			if e = tx.Commit(ctx); e != nil {
 				return errSourceStore
 			}
 			batch = batch[:0]
+			epgBatch = epgBatch[:0]
 			return nil
 		}
 		stage = kind + "_items"
@@ -484,6 +503,9 @@ func (s *privateState) syncCatalog(ctx context.Context, src *source) error {
 			language := inferCatalogLanguage(title, categoryNames[catID])
 			langs[language] = struct{}{}
 			entry := catalogEntry{ID: id, Title: title, CategoryID: catID, Language: language, Extension: validatedExtension(toString(row["container_extension"])), ContentKey: stableContentKey(s.cfg.IdentityKey, src.AccountKey, kind, id)}
+			if kind == "live" {
+				entry.EPGChannelID = normalizeEPGChannelID(toString(row["epg_channel_id"]))
+			}
 			entry.ReleaseYear, entry.TMDBID, entry.IMDBID = providerVODIdentity(row, title)
 			imageURL := toString(row["stream_icon"])
 			if imageURL == "" {
@@ -493,6 +515,9 @@ func (s *privateState) syncCatalog(ctx context.Context, src *source) error {
 				entry.ImageCiphertext, _ = encryptCatalogImage(s.cfg.EncryptionKey, src.UserID, src.ID, kind, id, imageURL)
 			}
 			batch = append(batch, entry)
+			if entry.EPGChannelID != "" {
+				epgBatch = append(epgBatch, catalogEPGID{ChannelID: entry.ID, EPGChannelID: entry.EPGChannelID})
+			}
 			counts[kind]++
 			if counts[kind] > maxCatalogItems {
 				return errTooLarge
@@ -614,7 +639,7 @@ func (s *privateState) cleanupCatalogGenerations(ctx context.Context, sourceID s
 		return nil
 	}
 	const batchSize = 1000
-	for _, table := range []string{"source_catalog_entries", "source_catalog_categories", "source_catalog_languages", "source_catalog_episodes"} {
+	for _, table := range []string{"source_catalog_entries", "source_catalog_categories", "source_catalog_languages", "source_catalog_episodes", "source_live_epg_ids"} {
 		for {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -647,6 +672,7 @@ func (s *privateState) sweepStaleCatalogGenerations(ctx context.Context) {
 		   OR EXISTS (SELECT 1 FROM source_catalog_categories cc WHERE cc.source_id=c.source_id AND cc.generation<c.active_generation)
 		   OR EXISTS (SELECT 1 FROM source_catalog_languages l WHERE l.source_id=c.source_id AND l.generation<c.active_generation)
 		   OR EXISTS (SELECT 1 FROM source_catalog_episodes ep WHERE ep.source_id=c.source_id AND ep.generation<c.active_generation)
+		   OR EXISTS (SELECT 1 FROM source_live_epg_ids l WHERE l.source_id=c.source_id AND l.generation<c.active_generation)
 		ORDER BY c.source_id LIMIT 50`)
 	if err != nil {
 		return

@@ -20,6 +20,28 @@ import (
 )
 
 const metadataLanguage = "es-ES"
+const metadataCacheFreshDuration = 7 * 24 * time.Hour
+const metadataCacheStaleLimit = 30 * 24 * time.Hour
+const negativeResolutionTTL = 7 * 24 * time.Hour
+const canonicalIdentityTTL = 365 * 24 * time.Hour
+const tmdbMaxConcurrent = 20
+
+type metadataDetails struct {
+	record          metadataRecord
+	imdbID          *string
+	canonicalYear   *int
+	externalChecked bool
+}
+
+type metadataCachedRecord struct {
+	record            metadataRecord
+	stale             bool
+	found             bool
+	imdbID            *string
+	canonicalYear     *int
+	externalCheckedAt *time.Time
+	fetchedAt         time.Time
+}
 
 type metadataPerson struct {
 	Name      string `json:"name"`
@@ -84,6 +106,10 @@ type metadataService struct {
 	tmdbSlots        chan struct{}
 	tmdbRateMu       sync.Mutex
 	tmdbNext         time.Time
+	cooldownMu       sync.Mutex
+	cooldownLoadMu   sync.Mutex
+	cooldownScopes   map[string]time.Time
+	cooldownLoadedAt time.Time
 	externalCooldown map[string]time.Time
 	identityResolved func(context.Context, metadataIdentity)
 	externalVerify   func(context.Context, metadataIdentity, int64, string)
@@ -104,10 +130,13 @@ type metadataCall struct {
 // metadataPublicData contains only provider/cache values. It must never carry
 // an IPTV identity, request status, user ID, or per-caller authorization result.
 type metadataPublicData struct {
-	record *metadataRecord
-	season *metadataSeason
-	stale  bool
-	err    error
+	record          *metadataRecord
+	season          *metadataSeason
+	stale           bool
+	imdbID          *string
+	canonicalYear   *int
+	externalChecked bool
+	err             error
 }
 
 func newMetadataService(cfg Config) *metadataService {
@@ -116,7 +145,7 @@ func newMetadataService(cfg Config) *metadataService {
 		client = &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
 	lifecycleCtx, lifecycleCancel := context.WithCancel(context.Background())
-	return &metadataService{cfg: cfg, client: client, flights: map[string]chan struct{}{}, coldCalls: map[string]*metadataCall{}, canonicalCalls: map[string]*metadataCall{}, active: make(chan struct{}, 8), queued: make(chan struct{}, 34), perUser: map[string][]time.Time{}, tmdbSlots: make(chan struct{}, 8), externalCooldown: map[string]time.Time{}, lifecycleCtx: lifecycleCtx, lifecycleCancel: lifecycleCancel}
+	return &metadataService{cfg: cfg, client: client, flights: map[string]chan struct{}{}, coldCalls: map[string]*metadataCall{}, canonicalCalls: map[string]*metadataCall{}, active: make(chan struct{}, 12), queued: make(chan struct{}, 64), perUser: map[string][]time.Time{}, tmdbSlots: make(chan struct{}, tmdbMaxConcurrent), cooldownScopes: map[string]time.Time{}, externalCooldown: map[string]time.Time{}, lifecycleCtx: lifecycleCtx, lifecycleCancel: lifecycleCancel}
 }
 
 // startWork tracks bounded metadata background work (canonical loads, cache
@@ -174,7 +203,7 @@ func (m *metadataService) shutdown(ctx context.Context) error {
 
 // acquireTMDBRequest is shared by every TMDB route in this API process. The
 // one-request spacing caps aggregate traffic at 35 starts/second, while the
-// semaphore bounds in-flight network calls at eight.
+// semaphore bounds in-flight network calls at tmdbMaxConcurrent.
 func (m *metadataService) acquireTMDBRequest(ctx context.Context) (func(), error) {
 	select {
 	case m.tmdbSlots <- struct{}{}:
@@ -613,19 +642,24 @@ func (m *metadataService) loadMetadata(ctx context.Context, v metadataIdentity) 
 		return metadataResponse{Status: state}
 	}
 	if known && state == "resolved" {
-		if rec, stale, found := m.readRecord(ctx, v.kind, canonical, language); found {
-			if metadataRecordMatches(rec, v) && m.currentItem(ctx, v) {
+		cached := m.readRecordFull(ctx, v.kind, canonical, language)
+		if cached.found {
+			if metadataRecordMatches(cached.record, v) && m.currentItem(ctx, v) {
+				if !externalIDsChecked && cached.externalCheckedFresh(time.Now()) {
+					m.saveResolutionDetails(ctx, v, "resolved", &canonical, cached.imdbID, cached.canonicalYear, true)
+					externalIDsChecked = true
+				}
 				if !externalIDsChecked && strings.TrimSpace(m.cfg.TMDBToken) != "" {
 					m.scheduleExternalIdentity(v, canonical, language)
 				}
-				if stale {
+				if cached.stale {
 					m.refreshAsync(v.kind, canonical, language)
 				}
 				status := "ready"
-				if stale {
+				if cached.stale {
 					status = "stale"
 				}
-				return metadataResponse{Status: status, Language: language, Source: "TMDB", Metadata: &rec}
+				return metadataResponse{Status: status, Language: language, Source: "TMDB", Metadata: &cached.record}
 			}
 		}
 	}
@@ -635,28 +669,61 @@ func (m *metadataService) loadMetadata(ctx context.Context, v metadataIdentity) 
 	if !m.allowUser(v.userID) {
 		return metadataResponse{Status: "unavailable"}
 	}
+	var shared *sharedIdentityResolution
+	if !known && v.tmdbID == nil && v.imdbID == nil {
+		searchKey := metadataNormalizationKeyFor(v.title, v.year, false)
+		if strings.HasPrefix(searchKey, "v2:") {
+			if decision, ok := m.readSourceResolutionBySearchKey(ctx, v, searchKey); ok {
+				shared = &decision
+			} else if decision, ok := m.readSharedIdentityDecision(ctx, v.kind, searchKey, v.year); ok {
+				shared = &decision
+			}
+		}
+	}
 	var status string
 	var err error
 	if !known {
-		err = m.doJob(ctx, func(c context.Context) error { var e error; canonical, status, e = m.resolve(c, v); return e })
-		if err != nil {
-			return metadataResponse{Status: "unavailable"}
-		}
-		if status != "resolved" {
-			m.saveResolution(ctx, v, status, nil)
-			return metadataResponse{Status: status}
+		if shared != nil {
+			if shared.status != "resolved" || shared.canonicalID == nil {
+				if shared.status != "resolved" && shared.status != "unresolved" && shared.status != "ambiguous" {
+					return metadataResponse{Status: "unavailable"}
+				}
+				m.saveResolutionDetails(ctx, v, shared.status, nil, nil, nil, false)
+				return metadataResponse{Status: shared.status}
+			}
+			canonical = *shared.canonicalID
+			status = "resolved"
+		} else {
+			err = m.doJob(ctx, func(c context.Context) error { var e error; canonical, status, e = m.resolve(c, v); return e })
+			if err != nil {
+				return metadataResponse{Status: "unavailable"}
+			}
+			if status != "resolved" {
+				m.saveResolution(ctx, v, status, nil)
+				return metadataResponse{Status: status}
+			}
 		}
 	}
 	public := m.canonicalFlight(ctx, fmt.Sprintf("details/%s/%d/%s", v.kind, canonical, language), func(loadCtx context.Context) metadataPublicData {
 		return m.loadCanonicalRecord(loadCtx, v.kind, canonical, language)
 	})
 	if public.err != nil || public.record == nil {
+		if errors.Is(public.err, errProviderNotFound) && !known {
+			m.saveResolution(ctx, v, "unresolved", nil)
+			return metadataResponse{Status: "unresolved"}
+		}
 		return metadataResponse{Status: "unavailable"}
 	}
 	result := metadataRecordResponse(v, *public.record, public.stale, m.currentItem(ctx, v))
 	if result.Status == "ready" || result.Status == "stale" {
-		m.saveResolution(ctx, v, "resolved", &canonical)
-		m.scheduleExternalIdentity(v, canonical, language)
+		if public.externalChecked {
+			m.saveResolutionDetails(ctx, v, "resolved", &canonical, public.imdbID, public.canonicalYear, true)
+		} else if shared != nil && shared.canonicalYear != nil {
+			m.saveResolutionDetails(ctx, v, "resolved", &canonical, shared.imdbID, shared.canonicalYear, true)
+		} else if !externalIDsChecked {
+			m.saveResolution(ctx, v, "resolved", &canonical)
+			m.scheduleExternalIdentity(v, canonical, language)
+		}
 		if result.Status == "stale" {
 			m.refreshAsync(v.kind, canonical, language)
 		}
@@ -671,6 +738,7 @@ func (m *metadataService) loadMetadata(ctx context.Context, v metadataIdentity) 
 var errProviderIdentityInvalid = errors.New("provider identity invalid")
 var errProviderYearMismatch = errors.New("provider year mismatch")
 var errProviderResponseInvalid = errors.New("provider response invalid")
+var errProviderNotFound = errors.New("provider resource not found")
 
 const externalIdentityCooldown = 5 * time.Minute
 const externalIdentityMaxKeys = 4096
@@ -811,6 +879,18 @@ func (m *metadataService) saveExternalIdentity(ctx context.Context, v metadataId
 		imdb = ""
 	}
 	searchKey := metadataNormalizationKeyFor(v.title, v.year, v.tmdbID != nil || v.imdbID != nil)
+	var imdbValue *string
+	if imdb != "" {
+		value := imdb
+		imdbValue = &value
+	}
+	var yearValue *int
+	if year > 0 {
+		y := year
+		yearValue = &y
+		yearArg = y
+	}
+	m.saveCanonicalIdentity(ctx, v.kind, id, imdbValue, yearValue, true)
 	tag, err := m.cfg.DB.Exec(ctx, `UPDATE tmdb_item_resolutions SET imdb_id=NULLIF($6,''),canonical_year=$7,search_key=$8,external_ids_checked=true,checked_at=now(),expires_at=now()+interval '365 days' WHERE user_id=$1 AND source_id=$2 AND kind=$3 AND item_id=$4 AND fingerprint=$5 AND canonical_id=$9 AND EXISTS(SELECT 1 FROM sources src WHERE src.id=$2 AND src.user_id=$1) AND EXISTS(SELECT 1 FROM source_catalog_state s JOIN source_catalog_entries e ON e.source_id=s.source_id AND e.generation=s.active_generation WHERE s.source_id=$2 AND s.active_generation>0 AND e.kind=$3 AND e.id=$4 AND e.title=$10 AND e.release_year IS NOT DISTINCT FROM $11 AND e.tmdb_id IS NOT DISTINCT FROM $12 AND e.imdb_id IS NOT DISTINCT FROM $13) AND (COALESCE($14::bytea,''::bytea)=''::bytea OR EXISTS(SELECT 1 FROM sessions sess WHERE sess.user_id=$1 AND sess.token_hash=$14 AND sess.idle_expires_at>now() AND sess.absolute_expires_at>now()))`, v.userID, v.sourceID, v.kind, v.itemID, v.fingerprint, imdb, yearArg, searchKey, id, v.title, v.year, v.tmdbID, v.imdbID, v.sessionHash)
 	if err == nil && tag.RowsAffected() == 1 && m.identityResolved != nil {
 		m.identityResolved(ctx, v)
@@ -819,27 +899,36 @@ func (m *metadataService) saveExternalIdentity(ctx context.Context, v metadataId
 
 func (m *metadataService) loadCanonicalRecord(ctx context.Context, kind string, id int64, requested ...string) metadataPublicData {
 	language := requestedMetadataLanguage(requested)
-	if rec, stale, found := m.readRecord(ctx, kind, id, language); found {
-		return metadataPublicData{record: &rec, stale: stale}
+	cached := m.readRecordFull(ctx, kind, id, language)
+	if cached.found {
+		public := metadataPublicData{record: &cached.record, stale: cached.stale}
+		if cached.externalCheckedFresh(time.Now()) {
+			public.imdbID = cached.imdbID
+			public.canonicalYear = cached.canonicalYear
+			public.externalChecked = true
+		}
+		return public
 	}
 	return m.fetchCanonicalRecord(ctx, kind, id, language)
 }
 
 func (m *metadataService) fetchCanonicalRecord(ctx context.Context, kind string, id int64, requested ...string) metadataPublicData {
 	language := requestedMetadataLanguage(requested)
-	var rec metadataRecord
+	var details metadataDetails
 	if err := m.doJob(ctx, func(c context.Context) error {
 		var fetchErr error
-		rec, fetchErr = m.fetchDetailsForLanguage(c, kind, id, language)
+		details, fetchErr = m.fetchDetailsForLanguage(c, kind, id, language)
 		return fetchErr
 	}); err != nil {
 		return metadataPublicData{err: err}
 	}
+	rec := details.record
 	if rec.ID != id || rec.Kind != kind {
 		return metadataPublicData{err: errors.New("invalid provider data")}
 	}
 	m.saveRecord(ctx, "tmdb_metadata_cache", kind, id, 0, rec, language)
-	return metadataPublicData{record: &rec}
+	m.saveCanonicalIdentity(ctx, kind, id, details.imdbID, details.canonicalYear, details.externalChecked)
+	return metadataPublicData{record: &rec, imdbID: details.imdbID, canonicalYear: details.canonicalYear, externalChecked: details.externalChecked}
 }
 
 func metadataRecordResponse(v metadataIdentity, record metadataRecord, stale, current bool) metadataResponse {
@@ -965,21 +1054,126 @@ func (s jsonScanner) Scan(src any) error {
 	return json.Unmarshal(b, s.v)
 }
 
+func (c metadataCachedRecord) externalCheckedFresh(now time.Time) bool {
+	if !c.found || c.externalCheckedAt == nil || c.fetchedAt.IsZero() {
+		return false
+	}
+	if now.Sub(c.fetchedAt) > metadataCacheStaleLimit {
+		return false
+	}
+	return now.Sub(*c.externalCheckedAt) <= canonicalIdentityTTL
+}
+
 func (m *metadataService) readRecord(ctx context.Context, kind string, id int64, requested ...string) (metadataRecord, bool, bool) {
+	cached := m.readRecordFull(ctx, kind, id, requested...)
+	return cached.record, cached.stale, cached.found
+}
+
+func (m *metadataService) readRecordFull(ctx context.Context, kind string, id int64, requested ...string) metadataCachedRecord {
+	if m.cfg.DB == nil {
+		return metadataCachedRecord{}
+	}
 	language := requestedMetadataLanguage(requested)
 	var rec metadataRecord
 	var fetched, expires time.Time
-	err := m.cfg.DB.QueryRow(ctx, `SELECT payload,fetched_at,expires_at FROM tmdb_metadata_cache WHERE kind=$1 AND canonical_id=$2 AND language=$3`, kind, id, language).Scan(newJSON(&rec), &fetched, &expires)
+	var imdbID *string
+	var canonicalYear *int
+	var checkedAt *time.Time
+	err := m.cfg.DB.QueryRow(ctx, `SELECT mc.payload,mc.fetched_at,mc.expires_at,ci.imdb_id,ci.canonical_year,ci.external_ids_checked_at
+		FROM tmdb_metadata_cache mc
+		LEFT JOIN tmdb_canonical_identities ci ON ci.kind=mc.kind AND ci.canonical_id=mc.canonical_id
+		WHERE mc.kind=$1 AND mc.canonical_id=$2 AND mc.language=$3`, kind, id, language).Scan(newJSON(&rec), &fetched, &expires, &imdbID, &canonicalYear, &checkedAt)
 	if err != nil {
-		return rec, false, false
+		// Older databases/tests without migration 021 still serve the metadata
+		// cache; external identity verification is simply treated as unchecked.
+		err = m.cfg.DB.QueryRow(ctx, `SELECT payload,fetched_at,expires_at FROM tmdb_metadata_cache WHERE kind=$1 AND canonical_id=$2 AND language=$3`, kind, id, language).Scan(newJSON(&rec), &fetched, &expires)
+		if err != nil {
+			return metadataCachedRecord{}
+		}
+		imdbID, canonicalYear, checkedAt = nil, nil, nil
 	}
-	if time.Now().Before(expires) {
-		return rec, false, true
+	now := time.Now()
+	out := metadataCachedRecord{record: rec, fetchedAt: fetched, imdbID: imdbID, canonicalYear: canonicalYear, externalCheckedAt: checkedAt}
+	if now.Before(expires) {
+		out.found = true
+		return out
 	}
-	if time.Since(fetched) <= 30*24*time.Hour {
-		return rec, true, true
+	if now.Sub(fetched) <= metadataCacheStaleLimit {
+		out.found = true
+		out.stale = true
+		return out
 	}
-	return rec, false, false
+	return metadataCachedRecord{}
+}
+
+// cachedCanonicalIdentity reuses a shared, verified TMDB identity without a
+// network request when the localized record still matches the catalog entry.
+func (m *metadataService) cachedCanonicalIdentity(ctx context.Context, kind string, id int64, identity metadataIdentity) (*string, *int, bool) {
+	if m.cfg.DB == nil || id <= 0 {
+		return nil, nil, false
+	}
+	cached := m.readRecordFull(ctx, kind, id, metadataLanguage)
+	if !cached.found || !cached.externalCheckedFresh(time.Now()) {
+		return nil, nil, false
+	}
+	if !metadataRecordMatches(cached.record, identity) {
+		return nil, nil, false
+	}
+	year := cached.canonicalYear
+	if year == nil && cached.record.Year > 0 {
+		v := cached.record.Year
+		year = &v
+	}
+	return cached.imdbID, year, true
+}
+
+func (m *metadataService) saveCanonicalIdentity(ctx context.Context, kind string, id int64, imdbID *string, canonicalYear *int, externalChecked bool) {
+	if m.cfg.DB == nil || id <= 0 {
+		return
+	}
+	var imdbArg any
+	if imdbID != nil && imdbPattern.MatchString(strings.TrimSpace(*imdbID)) {
+		imdbArg = strings.TrimSpace(*imdbID)
+	}
+	var yearArg any
+	if canonicalYear != nil && *canonicalYear >= 1888 && *canonicalYear <= 2200 {
+		yearArg = *canonicalYear
+	}
+	_, _ = m.cfg.DB.Exec(ctx, `INSERT INTO tmdb_canonical_identities(kind,canonical_id,imdb_id,canonical_year,external_ids_checked_at,updated_at)
+		VALUES($1,$2,$3,$4,CASE WHEN $5 THEN now() ELSE NULL END,now())
+		ON CONFLICT(kind,canonical_id) DO UPDATE SET
+		  imdb_id=CASE WHEN $5 THEN EXCLUDED.imdb_id ELSE COALESCE(EXCLUDED.imdb_id,tmdb_canonical_identities.imdb_id) END,
+		  canonical_year=COALESCE(EXCLUDED.canonical_year,tmdb_canonical_identities.canonical_year),
+		  external_ids_checked_at=CASE WHEN $5 THEN now() ELSE tmdb_canonical_identities.external_ids_checked_at END,
+		  updated_at=now()`, kind, id, imdbArg, yearArg, externalChecked)
+}
+
+func (m *metadataService) readIMDbLookup(ctx context.Context, kind, imdbID string) (int64, *int, bool) {
+	if m.cfg.DB == nil || !imdbPattern.MatchString(imdbID) {
+		return 0, nil, false
+	}
+	var id int64
+	var year *int
+	err := m.cfg.DB.QueryRow(ctx, `SELECT canonical_id,canonical_year FROM tmdb_imdb_lookup_cache
+		WHERE kind=$1 AND imdb_id=$2 AND expires_at>now()`, kind, imdbID).Scan(&id, &year)
+	if err != nil || id <= 0 {
+		return 0, nil, false
+	}
+	return id, year, true
+}
+
+func (m *metadataService) saveIMDbLookup(ctx context.Context, kind, imdbID string, canonicalID int64, canonicalYear *int) {
+	if m.cfg.DB == nil || !imdbPattern.MatchString(imdbID) || canonicalID <= 0 {
+		return
+	}
+	var yearArg any
+	if canonicalYear != nil && *canonicalYear >= 1888 && *canonicalYear <= 2200 {
+		yearArg = *canonicalYear
+	}
+	_, _ = m.cfg.DB.Exec(ctx, `INSERT INTO tmdb_imdb_lookup_cache(kind,imdb_id,canonical_id,canonical_year,checked_at,expires_at)
+		VALUES($1,$2,$3,$4,now(),now()+$5::interval)
+		ON CONFLICT(kind,imdb_id) DO UPDATE SET canonical_id=EXCLUDED.canonical_id,canonical_year=EXCLUDED.canonical_year,checked_at=EXCLUDED.checked_at,expires_at=EXCLUDED.expires_at`,
+		kind, imdbID, canonicalID, yearArg, fmt.Sprintf("%f seconds", canonicalIdentityTTL.Seconds()))
 }
 
 func (m *metadataService) readResolution(ctx context.Context, v metadataIdentity) (string, int64, bool, bool) {
@@ -997,13 +1191,68 @@ func (m *metadataService) readResolution(ctx context.Context, v metadataIdentity
 	return status, 0, true, externalChecked
 }
 
+type sharedIdentityResolution struct {
+	status        string
+	canonicalID   *int64
+	imdbID        *string
+	canonicalYear *int
+}
+
+func (m *metadataService) readSourceResolutionBySearchKey(ctx context.Context, v metadataIdentity, searchKey string) (sharedIdentityResolution, bool) {
+	var out sharedIdentityResolution
+	if m.cfg.DB == nil || searchKey == "" {
+		return out, false
+	}
+	err := m.cfg.DB.QueryRow(ctx, `SELECT status,canonical_id,imdb_id,canonical_year FROM tmdb_item_resolutions
+		WHERE user_id=$1 AND source_id=$2 AND kind=$3 AND search_key<>'' AND search_key=$4 AND expires_at>now() AND item_id<>$5
+		AND ((status='resolved' AND external_ids_checked=true AND canonical_id IS NOT NULL AND canonical_year IS NOT NULL AND ($6::integer IS NULL OR canonical_year=$6))
+		 OR status IN ('ambiguous','unresolved'))
+		ORDER BY checked_at DESC LIMIT 1`, v.userID, v.sourceID, v.kind, searchKey, v.itemID, v.year).Scan(&out.status, &out.canonicalID, &out.imdbID, &out.canonicalYear)
+	if err != nil {
+		return sharedIdentityResolution{}, false
+	}
+	return out, true
+}
+
+func (m *metadataService) readSharedIdentityDecision(ctx context.Context, kind, searchKey string, year *int) (sharedIdentityResolution, bool) {
+	var out sharedIdentityResolution
+	if m.cfg.DB == nil || searchKey == "" {
+		return out, false
+	}
+	err := m.cfg.DB.QueryRow(ctx, `SELECT status,canonical_id,imdb_id,canonical_year FROM automatic_identity_cache
+		WHERE kind=$1 AND search_key=$2 AND expires_at>now()
+		AND (status<>'resolved' OR (canonical_id IS NOT NULL AND canonical_year IS NOT NULL AND ($3::integer IS NULL OR canonical_year=$3)))`,
+		kind, searchKey, year).Scan(&out.status, &out.canonicalID, &out.imdbID, &out.canonicalYear)
+	if err != nil {
+		return sharedIdentityResolution{}, false
+	}
+	return out, true
+}
+
 func (m *metadataService) saveResolution(ctx context.Context, v metadataIdentity, status string, id *int64) {
-	ttl := 24 * time.Hour
+	m.saveResolutionDetails(ctx, v, status, id, nil, nil, false)
+}
+
+func (m *metadataService) saveResolutionDetails(ctx context.Context, v metadataIdentity, status string, id *int64, imdbID *string, canonicalYear *int, externalChecked bool) {
+	if m.cfg.DB == nil {
+		return
+	}
+	ttl := negativeResolutionTTL
 	if status == "resolved" {
-		ttl = 365 * 24 * time.Hour
+		ttl = canonicalIdentityTTL
+	}
+	checked := externalChecked && status == "resolved"
+	var imdbArg, yearArg any
+	if checked {
+		if imdbID != nil && imdbPattern.MatchString(strings.TrimSpace(*imdbID)) {
+			imdbArg = strings.TrimSpace(*imdbID)
+		}
+		if canonicalYear != nil && *canonicalYear >= 1888 && *canonicalYear <= 2200 {
+			yearArg = *canonicalYear
+		}
 	}
 	searchKey := metadataNormalizationKeyFor(v.title, v.year, v.tmdbID != nil || v.imdbID != nil)
-	_, _ = m.cfg.DB.Exec(ctx, `INSERT INTO tmdb_item_resolutions(user_id,source_id,kind,item_id,fingerprint,status,canonical_id,checked_at,expires_at,external_ids_checked,search_key) SELECT $1,$2,$3,$4,$5,$6,$7,now(),now()+$8::interval,false,$13 WHERE EXISTS (SELECT 1 FROM source_catalog_state s JOIN source_catalog_entries e ON e.source_id=s.source_id AND e.generation=s.active_generation WHERE s.source_id=$2 AND s.active_generation>0 AND e.kind=$3 AND e.id=$4 AND e.title=$9 AND e.release_year IS NOT DISTINCT FROM $10 AND e.tmdb_id IS NOT DISTINCT FROM $11 AND e.imdb_id IS NOT DISTINCT FROM $12) ON CONFLICT(user_id,source_id,kind,item_id) DO UPDATE SET fingerprint=EXCLUDED.fingerprint,status=EXCLUDED.status,canonical_id=EXCLUDED.canonical_id,checked_at=EXCLUDED.checked_at,expires_at=EXCLUDED.expires_at,external_ids_checked=false,search_key=EXCLUDED.search_key`, v.userID, v.sourceID, v.kind, v.itemID, v.fingerprint, status, id, fmt.Sprintf("%f seconds", ttl.Seconds()), v.title, v.year, v.tmdbID, v.imdbID, searchKey)
+	_, _ = m.cfg.DB.Exec(ctx, `INSERT INTO tmdb_item_resolutions(user_id,source_id,kind,item_id,fingerprint,status,canonical_id,checked_at,expires_at,external_ids_checked,search_key,imdb_id,canonical_year) SELECT $1,$2,$3,$4,$5,$6,$7,now(),now()+$8::interval,$14,$13,$15,$16 WHERE EXISTS (SELECT 1 FROM source_catalog_state s JOIN source_catalog_entries e ON e.source_id=s.source_id AND e.generation=s.active_generation WHERE s.source_id=$2 AND s.active_generation>0 AND e.kind=$3 AND e.id=$4 AND e.title=$9 AND e.release_year IS NOT DISTINCT FROM $10 AND e.tmdb_id IS NOT DISTINCT FROM $11 AND e.imdb_id IS NOT DISTINCT FROM $12) ON CONFLICT(user_id,source_id,kind,item_id) DO UPDATE SET fingerprint=EXCLUDED.fingerprint,status=EXCLUDED.status,canonical_id=EXCLUDED.canonical_id,checked_at=EXCLUDED.checked_at,expires_at=EXCLUDED.expires_at,external_ids_checked=EXCLUDED.external_ids_checked,search_key=EXCLUDED.search_key,imdb_id=EXCLUDED.imdb_id,canonical_year=EXCLUDED.canonical_year`, v.userID, v.sourceID, v.kind, v.itemID, v.fingerprint, status, id, fmt.Sprintf("%f seconds", ttl.Seconds()), v.title, v.year, v.tmdbID, v.imdbID, searchKey, checked, imdbArg, yearArg)
 }
 
 func (m *metadataService) currentItem(ctx context.Context, v metadataIdentity) bool {
@@ -1013,17 +1262,20 @@ func (m *metadataService) currentItem(ctx context.Context, v metadataIdentity) b
 }
 
 func (m *metadataService) saveRecord(ctx context.Context, table, kind string, id int64, season int, rec any, requested ...string) {
+	if m.cfg.DB == nil {
+		return
+	}
 	language := requestedMetadataLanguage(requested)
 	payload, _ := json.Marshal(rec)
 	now := time.Now().UTC()
-	_, _ = m.cfg.DB.Exec(ctx, `INSERT INTO tmdb_metadata_cache(kind,canonical_id,language,payload,fetched_at,expires_at) VALUES($1,$2,$3,$4::jsonb,$5,$6) ON CONFLICT(kind,canonical_id,language) DO UPDATE SET payload=EXCLUDED.payload,fetched_at=EXCLUDED.fetched_at,expires_at=EXCLUDED.expires_at`, kind, id, language, string(payload), now, now.Add(7*24*time.Hour))
+	_, _ = m.cfg.DB.Exec(ctx, `INSERT INTO tmdb_metadata_cache(kind,canonical_id,language,payload,fetched_at,expires_at) VALUES($1,$2,$3,$4::jsonb,$5,$6) ON CONFLICT(kind,canonical_id,language) DO UPDATE SET payload=EXCLUDED.payload,fetched_at=EXCLUDED.fetched_at,expires_at=EXCLUDED.expires_at`, kind, id, language, string(payload), now, now.Add(metadataCacheFreshDuration))
 }
 
 func (m *metadataService) doJob(ctx context.Context, job func(context.Context) error) error {
 	select {
 	case m.queued <- struct{}{}:
-	default:
-		return errors.New("busy")
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 	defer func() { <-m.queued }()
 	select {
@@ -1155,6 +1407,11 @@ func (m *metadataService) resolveGuarded(ctx context.Context, v metadataIdentity
 	if v.tmdbID != nil {
 		return *v.tmdbID, "resolved", nil
 	} else if v.imdbID != nil {
+		if cachedID, cachedYear, ok := m.readIMDbLookup(ctx, v.kind, *v.imdbID); ok {
+			if v.year == nil || cachedYear == nil || *v.year == *cachedYear {
+				return cachedID, "resolved", nil
+			}
+		}
 		language := metadataLanguageFor(v.language)
 		payload, err := m.tmdbGETGuarded(ctx, "/find/"+url.PathEscape(*v.imdbID), url.Values{"external_source": {"imdb_id"}, "language": {language}}, beforeRequest)
 		if err != nil {
@@ -1211,6 +1468,7 @@ func (m *metadataService) resolveGuarded(ctx context.Context, v metadataIdentity
 		candidates = results
 	}
 	matches := []int64{}
+	matchedYear := 0
 	want := normalizeMetadataTitle(v.title)
 	for _, c := range candidates {
 		var gotTitle, originalTitle, date string
@@ -1230,6 +1488,7 @@ func (m *metadataService) resolveGuarded(ctx context.Context, v metadataIdentity
 		id, ok := numberID(c["id"])
 		if ok {
 			matches = append(matches, id)
+			matchedYear = year
 		}
 	}
 	if len(matches) == 0 {
@@ -1237,6 +1496,14 @@ func (m *metadataService) resolveGuarded(ctx context.Context, v metadataIdentity
 	}
 	if len(matches) != 1 {
 		return 0, "ambiguous", nil
+	}
+	if v.imdbID != nil {
+		var yearPtr *int
+		if matchedYear > 0 {
+			y := matchedYear
+			yearPtr = &y
+		}
+		m.saveIMDbLookup(ctx, v.kind, *v.imdbID, matches[0], yearPtr)
 	}
 	return matches[0], "resolved", nil
 }
@@ -1350,6 +1617,10 @@ func (m *metadataService) tmdbGETGuarded(ctx context.Context, path string, param
 		_ = m.persistCooldown("global", time.Now().Add(5*time.Minute))
 		return nil, errors.New("token invalid")
 	}
+	if res.StatusCode == http.StatusNotFound {
+		_ = m.persistCooldown(requestScope, time.Now().Add(30*time.Second))
+		return nil, errProviderNotFound
+	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		_ = m.persistCooldown(requestScope, time.Now().Add(30*time.Second))
 		return nil, errors.New("provider unavailable")
@@ -1368,23 +1639,38 @@ func (m *metadataService) tmdbGETGuarded(ctx context.Context, path string, param
 }
 
 func (m *metadataService) fetchDetails(ctx context.Context, kind string, id int64) (metadataRecord, error) {
-	return m.fetchDetailsForLanguage(ctx, kind, id, metadataLanguage)
+	details, err := m.fetchDetailsForLanguage(ctx, kind, id, metadataLanguage)
+	return details.record, err
 }
 
-func (m *metadataService) fetchDetailsForLanguage(ctx context.Context, kind string, id int64, language string) (metadataRecord, error) {
+func (m *metadataService) fetchDetailsForLanguage(ctx context.Context, kind string, id int64, language string) (metadataDetails, error) {
 	path := fmt.Sprintf("/movie/%d", id)
 	if kind == "series" {
 		path = fmt.Sprintf("/tv/%d", id)
 	}
-	payload, err := m.tmdbGET(ctx, path, url.Values{"language": {metadataLanguageFor(language)}, "append_to_response": {"credits"}})
+	payload, err := m.tmdbGET(ctx, path, url.Values{"language": {metadataLanguageFor(language)}, "append_to_response": {"credits,external_ids"}})
 	if err != nil {
-		return metadataRecord{}, err
+		return metadataDetails{}, err
 	}
 	rec := normalizeTMDBRecord(kind, payload)
 	if rec.ID == 0 || rec.ID != id {
-		return metadataRecord{}, errors.New("invalid provider data")
+		return metadataDetails{}, errors.New("invalid provider data")
 	}
-	return rec, nil
+	details := metadataDetails{record: rec}
+	if rec.Year > 0 {
+		year := rec.Year
+		details.canonicalYear = &year
+	}
+	if ids, ok := payload["external_ids"].(map[string]any); ok {
+		details.externalChecked = true
+		if value, ok := ids["imdb_id"].(string); ok {
+			value = strings.TrimSpace(value)
+			if imdbPattern.MatchString(value) {
+				details.imdbID = &value
+			}
+		}
+	}
+	return details, nil
 }
 func (m *metadataService) fetchSeason(ctx context.Context, id int64, season int) (metadataSeason, error) {
 	return m.fetchSeasonForLanguage(ctx, id, season, metadataLanguage)
@@ -1515,7 +1801,17 @@ func requestCooldownScope(path string, params url.Values) string {
 	return "request:" + hex.EncodeToString(sum[:])
 }
 
+const cooldownMemoryTTL = 30 * time.Second
+
 func (m *metadataService) persistCooldown(scope string, until time.Time) error {
+	m.cooldownMu.Lock()
+	if m.cooldownScopes == nil {
+		m.cooldownScopes = map[string]time.Time{}
+	}
+	if current := m.cooldownScopes[scope]; until.After(current) {
+		m.cooldownScopes[scope] = until
+	}
+	m.cooldownMu.Unlock()
 	if m.cfg.DB == nil {
 		return nil
 	}
@@ -1525,19 +1821,89 @@ func (m *metadataService) persistCooldown(scope string, until time.Time) error {
 	return err
 }
 
-func (m *metadataService) checkCooldownScope(ctx context.Context, scope string) bool {
+// refreshCooldownScopes keeps active cooldowns in memory so every TMDB request
+// does not issue two or four SQL queries. PostgreSQL remains the durable source
+// across restarts; in-process writes update the memory map immediately.
+func (m *metadataService) refreshCooldownScopes(ctx context.Context) {
 	if m.cfg.DB == nil {
-		return false
+		return
 	}
-	var until time.Time
-	err := m.cfg.DB.QueryRow(ctx, `SELECT retry_after FROM tmdb_provider_cooldowns WHERE scope=$1`, scope).Scan(&until)
-	return err == nil && time.Now().Before(until)
+	m.cooldownMu.Lock()
+	fresh := !m.cooldownLoadedAt.IsZero() && time.Since(m.cooldownLoadedAt) < cooldownMemoryTTL
+	m.cooldownMu.Unlock()
+	if fresh {
+		return
+	}
+	m.cooldownLoadMu.Lock()
+	defer m.cooldownLoadMu.Unlock()
+	m.cooldownMu.Lock()
+	if !m.cooldownLoadedAt.IsZero() && time.Since(m.cooldownLoadedAt) < cooldownMemoryTTL {
+		m.cooldownMu.Unlock()
+		return
+	}
+	m.cooldownMu.Unlock()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	queryCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	rows, err := m.cfg.DB.Query(queryCtx, `SELECT scope,retry_after FROM tmdb_provider_cooldowns WHERE retry_after>now()`)
+	loaded := map[string]time.Time{}
+	loadedOK := err == nil
+	if err == nil {
+		for rows.Next() {
+			var scope string
+			var until time.Time
+			if rows.Scan(&scope, &until) != nil || !time.Now().Before(until) {
+				continue
+			}
+			loaded[scope] = until
+		}
+		if rows.Err() != nil {
+			loadedOK = false
+		}
+		rows.Close()
+	}
+	now := time.Now()
+	m.cooldownMu.Lock()
+	if loadedOK {
+		for scope, until := range m.cooldownScopes {
+			if now.Before(until) && until.After(loaded[scope]) {
+				loaded[scope] = until
+			}
+		}
+		m.cooldownScopes = loaded
+	}
+	m.cooldownLoadedAt = now
+	m.cooldownMu.Unlock()
 }
+
+func (m *metadataService) checkCooldownScope(ctx context.Context, scope string) bool {
+	m.refreshCooldownScopes(ctx)
+	m.cooldownMu.Lock()
+	until := m.cooldownScopes[scope]
+	m.cooldownMu.Unlock()
+	return time.Now().Before(until)
+}
+
 func (m *metadataService) checkCooldown(ctx context.Context) bool {
+	return m.checkCooldownScope(ctx, "global")
+}
+
+func (m *metadataService) pruneCooldowns(ctx context.Context) {
 	if m.cfg.DB == nil {
-		return false
+		return
 	}
-	var until time.Time
-	err := m.cfg.DB.QueryRow(ctx, `SELECT retry_after FROM tmdb_provider_cooldowns WHERE scope='global'`).Scan(&until)
-	return err == nil && time.Now().Before(until)
+	cleanupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_, _ = m.cfg.DB.Exec(cleanupCtx, `DELETE FROM tmdb_provider_cooldowns WHERE retry_after < now() - interval '1 hour'`)
+	m.cooldownMu.Lock()
+	m.cooldownLoadedAt = time.Time{}
+	now := time.Now()
+	for scope, until := range m.cooldownScopes {
+		if !now.Before(until) {
+			delete(m.cooldownScopes, scope)
+		}
+	}
+	m.cooldownMu.Unlock()
 }

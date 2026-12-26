@@ -29,8 +29,11 @@ export class ApiService {
   }
 
   sources(): Observable<{ sources: Source[] }> { return this.http.get<{ sources: Source[] }>(`${BASE}/sources`); }
-  connect(payload: { sourceType: 'xtream'; serverUrl: string; username: string; password: string } | { sourceType: 'm3u'; playlistUrl: string }): Observable<Source> {
+  connect(payload: { sourceType: 'xtream'; serverUrl: string; username: string; password: string } | { sourceType: 'm3u'; playlistUrl: string; maxConnections?: number }): Observable<Source> {
     return this.http.post<Source>(`${BASE}/sources`, payload, { headers: this.writeHeaders });
+  }
+  updateSourceMaxConnections(id: string, maxConnections: number): Observable<Source> {
+    return this.http.put<Source>(`${BASE}/sources/${encodeURIComponent(id)}/max-connections`, { maxConnections }, { headers: this.writeHeaders });
   }
   removeSource(id: string): Observable<void> {
     return this.http.delete<void>(`${BASE}/sources/${encodeURIComponent(id)}`, { headers: this.writeHeaders });

@@ -26,7 +26,7 @@ JOIN sources s ON s.id=e.source_id AND s.user_id=e.user_id
 JOIN source_catalog_state cs ON cs.source_id=e.source_id AND cs.active_generation=e.generation
 JOIN source_automatic_identity_queue q ON q.source_id=e.source_id AND q.kind='series' AND q.item_id=e.series_item_id AND q.generation=e.generation AND q.state='complete'
 JOIN tmdb_item_resolutions r ON r.user_id=e.user_id AND r.source_id=e.source_id AND r.kind='series' AND r.item_id=e.series_item_id AND r.fingerprint=e.parent_fingerprint AND r.canonical_id=e.tmdb_series_id AND r.status='resolved' AND r.external_ids_checked=true AND r.expires_at>now()
-WHERE e.automatic_content_fingerprint<>'' AND e.automatic_next_attempt_at<=now()
+WHERE e.state='pending' AND e.automatic_content_fingerprint<>'' AND e.automatic_next_attempt_at<=now()
 AND (e.automatic_lease_token IS NULL OR e.automatic_lease_expires_at<=now())
 ORDER BY e.automatic_next_attempt_at,e.source_id,e.series_item_id,e.season_number,e.episode_number FOR UPDATE OF e SKIP LOCKED LIMIT 1
 )
@@ -94,7 +94,7 @@ func (a *API) processAutomaticEpisode(ctx context.Context, c automaticEpisodeCla
 		return err
 	}
 	state := "unresolved"
-	ttl := "24 hours"
+	ttl := fmt.Sprintf("%f seconds", negativeResolutionTTL.Seconds())
 	if imdb != nil {
 		state = "resolved"
 		ttl = "365 days"

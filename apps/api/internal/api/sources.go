@@ -37,11 +37,13 @@ type source struct {
 }
 
 type SourceView struct {
-	ID         string    `json:"id"`
-	Label      string    `json:"label"`
-	AccountKey string    `json:"accountKey"`
-	ExpiresAt  time.Time `json:"expiresAt"`
-	Saved      bool      `json:"saved"`
+	ID             string    `json:"id"`
+	Label          string    `json:"label"`
+	Kind           string    `json:"kind"`
+	AccountKey     string    `json:"accountKey"`
+	MaxConnections int       `json:"maxConnections"`
+	ExpiresAt      time.Time `json:"expiresAt"`
+	Saved          bool      `json:"saved"`
 }
 
 type CatalogItem struct {
@@ -289,11 +291,12 @@ func (a *API) listSources(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) createSource(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		SourceType  string `json:"sourceType"`
-		PlaylistURL string `json:"playlistUrl"`
-		ServerURL   string `json:"serverUrl"`
-		Username    string `json:"username"`
-		Password    string `json:"password"`
+		SourceType     string `json:"sourceType"`
+		PlaylistURL    string `json:"playlistUrl"`
+		ServerURL      string `json:"serverUrl"`
+		Username       string `json:"username"`
+		Password       string `json:"password"`
+		MaxConnections int    `json:"maxConnections"`
 	}
 	if err := decodeJSON(w, r, &input); err != nil {
 		writeError(w, 400, "INVALID_INPUT", "Solicitud de fuente no válida.")
@@ -310,6 +313,13 @@ func (a *API) createSource(w http.ResponseWriter, r *http.Request) {
 		if input.ServerURL != "" || input.Username != "" || input.Password != "" || strings.TrimSpace(input.PlaylistURL) == "" || len(input.PlaylistURL) > m3uMaxURLBytes {
 			writeError(w, 400, "INVALID_INPUT", "Solicitud de fuente no válida.")
 			return
+		}
+		if input.MaxConnections != 0 {
+			if input.MaxConnections < 1 || input.MaxConnections > 64 {
+				writeError(w, 400, "INVALID_INPUT", "Las conexiones simultáneas deben estar entre 1 y 64.")
+				return
+			}
+			maxConn = input.MaxConnections
 		}
 		parsed, err := parseM3USourceURL(input.PlaylistURL, a.cfg.ProviderPorts)
 		if err != nil || !a.private.allowedHost(parsed.Host) {
@@ -329,8 +339,12 @@ func (a *API) createSource(w http.ResponseWriter, r *http.Request) {
 		}
 		base, host = parsed.Base, parsed.Host
 		input.PlaylistURL = parsed.URL
-		label, maxConn = "Lista M3U", 1
+		label = "Lista M3U"
 	} else {
+		if input.MaxConnections != 0 {
+			writeError(w, 400, "INVALID_INPUT", "Las conexiones simultáneas de Xtream las define el proveedor.")
+			return
+		}
 		if input.ServerURL != "" || input.Username != "" || input.Password != "" {
 			if input.PlaylistURL != "" || input.Username == "" || input.Password == "" || len(input.Username) > 256 || len(input.Password) > 512 || len(input.ServerURL) > 2048 {
 				writeError(w, 400, "INVALID_INPUT", "Solicitud de fuente no válida.")
@@ -435,6 +449,77 @@ func (a *API) createSource(w http.ResponseWriter, r *http.Request) {
 		a.private.startCatalogSync(created)
 	}
 	writeJSON(w, http.StatusCreated, created.view())
+}
+
+func (a *API) updateSourceMaxConnections(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		MaxConnections int `json:"maxConnections"`
+	}
+	if decodeJSON(w, r, &input) != nil || input.MaxConnections < 1 || input.MaxConnections > 64 {
+		writeError(w, 400, "INVALID_INPUT", "Las conexiones simultáneas deben estar entre 1 y 64.")
+		return
+	}
+	sess := requestSession(r)
+	id := r.PathValue("id")
+	a.private.storeMu.Lock()
+	defer a.private.storeMu.Unlock()
+	ctx, cancel := requestContext(r, 5*time.Second)
+	defer cancel()
+	if err := a.private.checkSourceSession(ctx, sess); err != nil {
+		if errors.Is(err, errSourceSessionRevoked) {
+			writeError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Se requiere iniciar sesión.")
+		} else {
+			writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "No se pudieron actualizar las conexiones simultáneas.")
+		}
+		return
+	}
+	a.private.mu.Lock()
+	src := a.private.sources[id]
+	a.private.mu.Unlock()
+	if src != nil && src.UserID != sess.User.ID {
+		src = nil
+	}
+	if src == nil && a.cfg.DB != nil {
+		loaded, err := a.private.loadSource(ctx, sess.User.ID, id, sess.Absolute)
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "No se pudo cargar la fuente.")
+			return
+		}
+		src = loaded
+	}
+	if src == nil || src.UserID != sess.User.ID {
+		writeError(w, 404, "NOT_FOUND", "No se encontró la fuente.")
+		return
+	}
+	if !src.isM3U() {
+		writeError(w, 400, "INVALID_INPUT", "Las conexiones simultáneas de Xtream las define el proveedor.")
+		return
+	}
+	if a.cfg.DB != nil {
+		tag, err := a.cfg.DB.Exec(ctx, `UPDATE sources SET max_connections=$2,updated_at=now() WHERE id=$1 AND user_id=$3`, id, input.MaxConnections, sess.User.ID)
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, "SOURCE_STORE_UNAVAILABLE", "No se pudieron actualizar las conexiones simultáneas.")
+			return
+		}
+		if tag.RowsAffected() != 1 {
+			writeError(w, 404, "NOT_FOUND", "No se encontró la fuente.")
+			return
+		}
+	}
+	a.private.mu.Lock()
+	if current := a.private.sources[id]; current != nil {
+		if current.UserID != sess.User.ID {
+			a.private.mu.Unlock()
+			writeError(w, 404, "NOT_FOUND", "No se encontró la fuente.")
+			return
+		}
+		src = current
+	} else {
+		a.private.sources[id] = src
+	}
+	src.MaxConnections = input.MaxConnections
+	a.private.mu.Unlock()
+	writeJSON(w, http.StatusOK, src.view())
 }
 
 func (a *API) deleteSource(w http.ResponseWriter, r *http.Request) {
@@ -720,7 +805,15 @@ func (a *API) getEpisodes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *source) view() SourceView {
-	return SourceView{s.ID, s.Label, s.AccountKey, s.ExpiresAt, s.Saved}
+	kind := normalizeSourceKind(s.Kind)
+	if kind == "" {
+		kind = sourceKindXtream
+	}
+	maxConn := s.MaxConnections
+	if maxConn < 1 || maxConn > 64 {
+		maxConn = 1
+	}
+	return SourceView{ID: s.ID, Label: s.Label, Kind: kind, AccountKey: s.AccountKey, MaxConnections: maxConn, ExpiresAt: s.ExpiresAt, Saved: s.Saved}
 }
 func (s *privateState) sourceFor(ctx context.Context, sess session, id string) (*source, bool, error) {
 	userID, absolute := sess.User.ID, sess.Absolute

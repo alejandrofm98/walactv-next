@@ -77,7 +77,7 @@ func TestAutomaticSchedulerSyncsSavedSourceWithoutSession(t *testing.T) {
 	if _, err := conn.Exec(ctx, "SET search_path TO "+schema); err != nil {
 		t.Fatal(err)
 	}
-	files := []string{"001_init.sql", "002_persist_private_sources.sql", "003_persistent_discovery_catalog.sql", "004_on_demand_spanish_metadata.sql", "005_tmdb_identity_enrichment.sql", "006_tmdb_search_dedup.sql", "007_tmdb_identity_lookup_indexes.sql", "008_automatic_provider_queue.sql", "009_automatic_identity_fairness.sql", "010_vod_metadata_queue.sql"}
+	files := []string{"001_init.sql", "002_persist_private_sources.sql", "003_persistent_discovery_catalog.sql", "004_on_demand_spanish_metadata.sql", "005_tmdb_identity_enrichment.sql", "006_tmdb_search_dedup.sql", "007_tmdb_identity_lookup_indexes.sql", "008_automatic_provider_queue.sql", "009_automatic_identity_fairness.sql", "010_vod_metadata_queue.sql", "021_metadata_identity_cache.sql"}
 	for _, name := range files {
 		migration, err := os.ReadFile("../../migrations/" + name)
 		if err != nil {
@@ -247,6 +247,16 @@ func TestAutomaticSchedulerSyncsSavedSourceWithoutSession(t *testing.T) {
 	if err = a.processAutomaticSeries(ctx, series); err != nil {
 		t.Fatalf("series scan: %v", err)
 	}
+	var scannedState string
+	if err = pool.QueryRow(ctx, `SELECT state FROM tmdb_episode_resolutions WHERE source_id='source' AND series_item_id='30' AND episode_item_id='101'`).Scan(&scannedState); err != nil || scannedState != "unresolved" {
+		t.Fatalf("episode scanner spent TMDB quota or saved an unexpected state: state=%q err=%v", scannedState, err)
+	}
+	// Legacy/manual episode processing still works when a pending row is
+	// explicitly queued; the normal automatic startup no longer spends quota
+	// on per-episode TMDB external IDs.
+	if _, err = pool.Exec(ctx, `UPDATE tmdb_episode_resolutions SET state='pending' WHERE source_id='source' AND series_item_id='30' AND episode_item_id='101'`); err != nil {
+		t.Fatal(err)
+	}
 	episode, err := a.claimAutomaticEpisode(ctx)
 	if err != nil {
 		t.Fatalf("episode claim: %v", err)
@@ -310,7 +320,7 @@ UPDATE tmdb_episode_resolutions SET state='pending',imdb_id=NULL,automatic_lease
 	deadline = time.Now().Add(10 * time.Second)
 	for {
 		var complete bool
-		err = pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM source_automatic_identity_queue WHERE source_id='source' AND item_id='40' AND state='complete') AND EXISTS(SELECT 1 FROM tmdb_episode_resolutions WHERE source_id='source' AND episode_item_id='101' AND state='resolved' AND imdb_id='tt1111111')`).Scan(&complete)
+		err = pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM source_automatic_identity_queue WHERE source_id='source' AND item_id='40' AND state='complete') AND EXISTS(SELECT 1 FROM tmdb_episode_resolutions WHERE source_id='source' AND episode_item_id='101' AND state='pending' AND automatic_lease_token IS NULL)`).Scan(&complete)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -321,6 +331,20 @@ UPDATE tmdb_episode_resolutions SET state='pending',imdb_id=NULL,automatic_lease
 			t.Fatal("automatic workers did not resume after restart")
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+	// Restart recovery clears an interrupted episode lease, but the retired
+	// automatic episode worker does not call TMDB. A manual pending claim still
+	// resolves the legacy episode identity when explicitly requested.
+	restartedEpisode, err := restarted.claimAutomaticEpisode(ctx)
+	if err != nil {
+		t.Fatalf("legacy episode claim: %v", err)
+	}
+	if err = restarted.processAutomaticEpisode(ctx, restartedEpisode); err != nil {
+		t.Fatalf("legacy episode mapping: %v", err)
+	}
+	var resumedEpisode string
+	if err = pool.QueryRow(ctx, `SELECT state || ':' || COALESCE(imdb_id,'') FROM tmdb_episode_resolutions WHERE source_id='source' AND episode_item_id='101'`).Scan(&resumedEpisode); err != nil || resumedEpisode != "resolved:tt1111111" {
+		t.Fatalf("legacy episode identity was not resolved: %q %v", resumedEpisode, err)
 	}
 	if err = restarted.Shutdown(context.Background()); err != nil {
 		t.Fatal(err)

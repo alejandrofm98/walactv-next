@@ -222,6 +222,7 @@ func (a *API) createPlayback(w http.ResponseWriter, r *http.Request) {
 	mediaCtx, mediaCancel := context.WithCancel(playCtx)
 	now := time.Now()
 	traktIdentity := a.resolveTraktPlaybackIdentity(r.Context(), sess.User.ID, src.ID, input.Kind, input.ItemID, input.SeriesID, selectedEpisode)
+	resumeIdentity := a.resolvePlaybackIdentity(r.Context(), sess.User.ID, src.ID, input.Kind, input.ItemID, input.SeriesID, selectedEpisode)
 	p := &playback{ID: id, UserID: sess.User.ID, SourceID: src.ID, Fingerprint: src.Fingerprint, ExpiresAt: minTime(now.Add(30*time.Second), minTime(sess.Absolute, src.AbsoluteExpiresAt)), StartedAt: now, Title: title, Kind: input.Kind, ContentKey: key, TraktIdentity: traktIdentity, Format: format, RootAsset: asset, Assets: map[string]string{asset: upstream}, AssetByURL: map[string]string{upstream: asset}, AssetUsed: map[string]time.Time{asset: now}, Ctx: playCtx, Cancel: cancel, Done: make(chan struct{}), MediaCtx: mediaCtx, MediaCancel: mediaCancel}
 	a.private.storeMu.Lock()
 	checkCtx, checkCancel := context.WithTimeout(r.Context(), 5*time.Second)
@@ -272,7 +273,7 @@ func (a *API) createPlayback(w http.ResponseWriter, r *http.Request) {
 	active[id] = struct{}{}
 	a.private.playbacks[id] = p
 	expiresAt := p.ExpiresAt
-	identityKeys := traktIdentityKeys(p.TraktIdentity)
+	identityKeys := mergeTraktProgressKeys(traktIdentityKeys(resumeIdentity), traktIdentityKeys(traktIdentity))
 	a.private.mu.Unlock()
 	a.private.storeMu.Unlock()
 	writeJSON(w, 201, PlaybackView{ID: id, URL: "/api/v1/media/" + id + "/" + asset, Format: format, Title: title, ContentKey: key, IdentityKeys: identityKeys, ExpiresAt: expiresAt})

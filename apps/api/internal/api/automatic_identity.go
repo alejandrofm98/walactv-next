@@ -139,9 +139,9 @@ func (a *API) automaticIdentityGuard(userID, sourceID, kind string, x identityCa
 }
 
 func (a *API) saveAutomaticIdentityResolution(ctx context.Context, v metadataIdentity, x identityCatalogRow, status string, canonical *int64, imdb *string, year *int, preserveExpiry *time.Time, token string) (time.Time, error) {
-	ttl := 365 * 24 * time.Hour
+	ttl := canonicalIdentityTTL
 	if status != "resolved" {
-		ttl = 24 * time.Hour
+		ttl = negativeResolutionTTL
 	}
 	var expires time.Time
 	err := a.cfg.DB.QueryRow(ctx, `INSERT INTO tmdb_item_resolutions(user_id,source_id,kind,item_id,fingerprint,status,canonical_id,checked_at,expires_at,imdb_id,canonical_year,search_key,external_ids_checked)
@@ -197,7 +197,7 @@ func (a *API) processAutomaticIdentityClaim(ctx context.Context, claim automatic
 	finishCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if result.err != nil {
-		_, err := a.cfg.DB.Exec(finishCtx, `UPDATE source_automatic_identity_queue SET state='pending',lease_token=NULL,lease_expires_at=NULL,next_attempt_at=now()+interval '1 minute',updated_at=now() WHERE source_id=$1 AND kind=$2 AND item_id=$3 AND state='running' AND lease_token=$4`, claim.sourceID, claim.kind, claim.item.id, claim.token)
+		_, err := a.cfg.DB.Exec(finishCtx, `UPDATE source_automatic_identity_queue SET state='pending',lease_token=NULL,lease_expires_at=NULL,next_attempt_at=now()+interval '5 minutes',updated_at=now() WHERE source_id=$1 AND kind=$2 AND item_id=$3 AND state='running' AND lease_token=$4`, claim.sourceID, claim.kind, claim.item.id, claim.token)
 		if err != nil {
 			return err
 		}
@@ -205,7 +205,7 @@ func (a *API) processAutomaticIdentityClaim(ctx context.Context, claim automatic
 	}
 	expires := result.expiresAt
 	if expires.IsZero() {
-		expires = time.Now().Add(24 * time.Hour)
+		expires = time.Now().Add(negativeResolutionTTL)
 	}
 	tag, err := a.cfg.DB.Exec(finishCtx, `UPDATE source_automatic_identity_queue SET state='complete',lease_token=NULL,lease_expires_at=NULL,next_attempt_at=$5,updated_at=now() WHERE source_id=$1 AND kind=$2 AND item_id=$3 AND state='running' AND lease_token=$4`, claim.sourceID, claim.kind, claim.item.id, claim.token, expires)
 	if err != nil {

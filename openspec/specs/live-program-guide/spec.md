@@ -25,3 +25,16 @@ La guía SHALL limitar tiempo, respuesta, entradas, frecuencia y caché por fuen
 #### Scenario: Cambio rápido y respuesta malformada
 - **WHEN** se cambia de canal antes de terminar una consulta o llegan datos excesivos o inválidos
 - **THEN** no se aplica programación al canal nuevo y la consulta termina dentro de sus límites
+
+### Requirement: Guía XMLTV externa opcional
+Cuando el operador configure `IPTV_EPG_URLS`, la API MAY descargar y sincronizar feeds XMLTV públicos para los canales `live` de fuentes Xtream que tengan `epg_channel_id`, sirviendo la guía desde PostgreSQL antes de consultar al proveedor y conservando el fallback limitado actual para canales sin programación externa.
+
+#### Scenario: Canal español cubierto por el feed externo
+- **WHEN** el canal activo tiene `epg_channel_id` y el feed configurado contiene programas vigentes o futuros para esa clave normalizada o aliasada
+- **THEN** la guía individual y el lote devuelven estado `ready` con los mismos límites de programa, sin consumir la cuota ni abrir conexiones del proveedor
+- **AND** una actualización fallida del feed conserva la última programación válida y registra solo un código de error acotado sin la URL
+
+#### Scenario: Canal sin cobertura externa
+- **WHEN** el feed no está configurado, no tiene mapeo para el canal o no contiene programas vigentes/futuros
+- **THEN** la consulta mantiene el comportamiento anterior de `get_short_epg`/`get_simple_data_table` y sus estados `empty`, `unsupported` o `unavailable`
+- **AND** las fuentes M3U siguen respondiendo `unsupported`

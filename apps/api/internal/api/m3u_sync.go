@@ -195,10 +195,13 @@ func (s *privateState) syncCatalogM3U(ctx context.Context, src *source) error {
 			if !exists {
 				seriesID := uniqueM3UID(seen["series"], "series", seriesKey, entry.URL)
 				series = m3uSeriesState{ID: seriesID, Title: cleanM3UText(class.SeriesTitle, m3uMaxSeriesRunes), CategoryID: catID, Language: lang}
+				seriesTMDB, seriesIMDB := m3uStructuredIDs(entry)
 				seriesEntry := catalogEntry{
 					ID: seriesID, Title: series.Title, Kind: "series", CategoryID: catID, Language: lang,
 					ContentKey:      stableContentKey(s.cfg.IdentityKey, src.AccountKey, "series", seriesID),
 					ReleaseYear:     class.Year,
+					TMDBID:          seriesTMDB,
+					IMDBID:          seriesIMDB,
 					ImageCiphertext: s.encryptM3UImage(src.UserID, src.ID, "series", seriesID, entry.Logo),
 				}
 				entryBatch = append(entryBatch, seriesEntry)
@@ -244,10 +247,12 @@ func (s *privateState) syncCatalogM3U(ctx context.Context, src *source) error {
 		if sealErr != nil {
 			return errSourceStore
 		}
+		itemTMDB, itemIMDB := m3uStructuredIDs(entry)
 		item := catalogEntry{
 			ID: id, Title: title, Kind: class.Kind, CategoryID: catID, Language: lang,
 			Extension: class.Extension, ContentKey: stableContentKey(s.cfg.IdentityKey, src.AccountKey, class.Kind, id),
 			StreamCiphertext: sealed, ReleaseYear: class.Year,
+			TMDBID: itemTMDB, IMDBID: itemIMDB,
 			ImageCiphertext: s.encryptM3UImage(src.UserID, src.ID, class.Kind, id, entry.Logo),
 		}
 		entryBatch = append(entryBatch, item)

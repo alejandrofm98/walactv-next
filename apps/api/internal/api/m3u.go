@@ -42,11 +42,40 @@ type m3uSourceURL struct {
 }
 
 type m3uEntry struct {
-	Title string
-	Group string
-	Logo  string
-	TvgID string
-	URL   string
+	Title  string
+	Group  string
+	Logo   string
+	TvgID  string
+	TMDBID *int64
+	URL    string
+}
+
+func parseM3UTMDBID(values ...string) *int64 {
+	for _, raw := range values {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err == nil && id > 0 {
+			return &id
+		}
+	}
+	return nil
+}
+
+func m3uStructuredIDs(entry m3uEntry) (*int64, *string) {
+	var imdbID *string
+	if value := strings.TrimSpace(entry.TvgID); imdbPattern.MatchString(value) {
+		v := value
+		imdbID = &v
+	}
+	var tmdbID *int64
+	if entry.TMDBID != nil && *entry.TMDBID > 0 {
+		v := *entry.TMDBID
+		tmdbID = &v
+	}
+	return tmdbID, imdbID
 }
 
 type m3uClassification struct {
@@ -271,7 +300,7 @@ func parseM3UPlaylist(ctx context.Context, reader io.Reader, maxEntries int, vis
 			if group == "" {
 				group = groupHint
 			}
-			pending = &m3uEntry{Title: title, Group: cleanM3UText(group, m3uMaxCategoryRunes), Logo: attrs["tvg-logo"], TvgID: attrs["tvg-id"]}
+			pending = &m3uEntry{Title: title, Group: cleanM3UText(group, m3uMaxCategoryRunes), Logo: attrs["tvg-logo"], TvgID: attrs["tvg-id"], TMDBID: parseM3UTMDBID(attrs["tmdb_id"], attrs["tmdb"])}
 			continue
 		}
 		if strings.HasPrefix(upper, "#EXTGRP:") {

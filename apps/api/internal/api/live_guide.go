@@ -313,8 +313,30 @@ func (a *API) getLiveGuide(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, liveGuide{Status: "unsupported"})
 		return
 	}
-	if cached, ok := a.private.guide.cached(sessionKey, src.ID, channelID, generation, time.Now()); ok {
+	now := time.Now()
+	if cached, ok := a.private.guide.cached(sessionKey, src.ID, channelID, generation, now); ok {
 		writeJSON(w, http.StatusOK, cached)
+		return
+	}
+	if guide, ok := a.externalChannelGuide(r.Context(), src, channelID, generation, now); ok {
+		checkCtx, checkCancel := requestContext(r, time.Second)
+		current := a.liveGuideSourceStillCurrent(checkCtx, src, channelID, generation)
+		checkCancel()
+		if !current {
+			writeError(w, http.StatusNotFound, "NOT_FOUND", "El canal ya no está disponible.")
+			return
+		}
+		a.private.mu.Lock()
+		currentSource := a.private.sources[src.ID] == src && time.Now().Before(src.ExpiresAt)
+		if currentSource {
+			a.private.guide.put(sess.User.ID, sessionKey, src.ID, channelID, generation, guide, guideCacheLifetime)
+		}
+		a.private.mu.Unlock()
+		if !currentSource {
+			writeError(w, http.StatusNotFound, "NOT_FOUND", "El canal ya no está disponible.")
+			return
+		}
+		writeJSON(w, http.StatusOK, guide)
 		return
 	}
 	if !a.private.guide.allowUserQuery(sess.User.ID, time.Now()) {
@@ -429,6 +451,35 @@ func (a *API) getLiveGuidesBatch(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		misses = append(misses, target)
+	}
+	if len(misses) > 0 {
+		if external := a.externalGuidesBatch(r.Context(), src, misses, now); len(external) > 0 {
+			remaining := make([]guideTarget, 0, len(misses))
+			type externalReady struct {
+				target guideTarget
+				guide  liveGuide
+			}
+			ready := make([]externalReady, 0, len(external))
+			for _, target := range misses {
+				if guide, ok := external[target.id]; ok {
+					response.Guides[target.id] = guide
+					ready = append(ready, externalReady{target: target, guide: guide})
+				} else {
+					remaining = append(remaining, target)
+				}
+			}
+			misses = remaining
+			if len(ready) > 0 {
+				a.private.mu.Lock()
+				currentSource := a.private.sources[src.ID] == src && time.Now().Before(src.ExpiresAt)
+				if currentSource {
+					for _, item := range ready {
+						a.private.guide.put(sess.User.ID, sessionKey, src.ID, item.target.id, item.target.generation, item.guide, guideCacheLifetime)
+					}
+				}
+				a.private.mu.Unlock()
+			}
+		}
 	}
 	if len(misses) > guideMaxBatchUncached {
 		misses = misses[:guideMaxBatchUncached]
@@ -599,6 +650,10 @@ func parseLiveGuideLimit(raw map[string]any, now time.Time, maxEntries int) live
 	if len(list) > 0 && validEntries == 0 {
 		return liveGuide{Status: "unavailable"}
 	}
+	return resolveLiveGuide(programs, now)
+}
+
+func resolveLiveGuide(programs []guideProgram, now time.Time) liveGuide {
 	sort.Slice(programs, func(i, j int) bool {
 		if programs[i].StartsAt.Equal(programs[j].StartsAt) {
 			return programs[i].EndsAt.Before(programs[j].EndsAt)

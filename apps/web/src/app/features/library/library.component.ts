@@ -191,6 +191,10 @@ export class LibraryComponent implements OnInit {
   providerUsername = '';
   providerPassword = '';
   providerPlaylistUrl = '';
+  providerMaxConnections = 1;
+  readonly sourceMaxConnectionsBusy = signal(false);
+  readonly sourceMaxConnectionsError = signal('');
+  readonly sourceMaxConnectionsNotice = signal('');
   readonly busy = signal(false);
   readonly error = signal('');
   readonly notice = signal('');
@@ -1543,20 +1547,45 @@ export class LibraryComponent implements OnInit {
 
   canConnect(): boolean {
     if (this.busy()) return false;
-    if (this.providerSourceType === 'm3u') return !!this.providerPlaylistUrl.trim();
+    if (this.providerSourceType === 'm3u') return !!this.providerPlaylistUrl.trim() && Number.isInteger(this.providerMaxConnections) && this.providerMaxConnections >= 1 && this.providerMaxConnections <= 64;
     return !!this.providerServerUrl.trim() && !!this.providerUsername && !!this.providerPassword;
   }
 
   connect(): void {
     if (!this.canConnect()) return;
     const payload = this.providerSourceType === 'm3u'
-      ? { sourceType: 'm3u' as const, playlistUrl: this.providerPlaylistUrl.trim() }
+      ? { sourceType: 'm3u' as const, playlistUrl: this.providerPlaylistUrl.trim(), maxConnections: this.providerMaxConnections }
       : { sourceType: 'xtream' as const, serverUrl: this.providerServerUrl.trim(), username: this.providerUsername, password: this.providerPassword };
     this.busy.set(true); this.error.set('');
     this.api.connect(payload).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-      next: source => { this.cancelSavedLiveChannels(); this.providerSourceType = 'xtream'; this.providerServerUrl = ''; this.providerUsername = ''; this.providerPassword = ''; this.providerPlaylistUrl = ''; this.viewState.setSourceId(source.id); this.resetHomeForSource(); this.languages.set([]); this.catalogStatus.set(null); this.contentUrls.set({}); this.favorites.set([]); this.progress.set([]); this.libraryStates.set({}); this.seriesFollows.set([]); this.seriesFollowsLoaded.set(false); this.source.set(source); this.sources.set([source]); this.notice.set(source.label === 'Lista M3U' ? 'Lista M3U conectada.' : 'Cuenta conectada.'); if (this.section() === 'home') { this.loadHome(); this.loadFavorites(); } else { this.loadCatalog(); this.loadLibrary(); } },
+      next: source => { this.cancelSavedLiveChannels(); this.providerSourceType = 'xtream'; this.providerServerUrl = ''; this.providerUsername = ''; this.providerPassword = ''; this.providerPlaylistUrl = ''; this.providerMaxConnections = 1; this.sourceMaxConnectionsError.set(''); this.sourceMaxConnectionsNotice.set(''); this.viewState.setSourceId(source.id); this.resetHomeForSource(); this.languages.set([]); this.catalogStatus.set(null); this.contentUrls.set({}); this.favorites.set([]); this.progress.set([]); this.libraryStates.set({}); this.seriesFollows.set([]); this.seriesFollowsLoaded.set(false); this.source.set(source); this.sources.set([source]); this.notice.set(source.label === 'Lista M3U' ? 'Lista M3U conectada.' : 'Cuenta conectada.'); if (this.section() === 'home') { this.loadHome(); this.loadFavorites(); } else { this.loadCatalog(); this.loadLibrary(); } },
       error: err => { this.providerPassword = ''; this.error.set(this.safeMessage(err, payload.sourceType === 'm3u' ? 'No se pudo conectar. Revisa la URL de la lista.' : 'No se pudo conectar. Revisa el servidor y las credenciales.')); this.busy.set(false); },
       complete: () => this.busy.set(false),
+    });
+  }
+
+  saveSourceMaxConnections(rawValue: string | number): void {
+    const source = this.source();
+    if (!source || source.kind !== 'm3u' || this.sourceMaxConnectionsBusy()) return;
+    const maxConnections = Number(rawValue);
+    this.sourceMaxConnectionsNotice.set('');
+    if (!Number.isInteger(maxConnections) || maxConnections < 1 || maxConnections > 64) {
+      this.sourceMaxConnectionsError.set('Usa un número entero entre 1 y 64.');
+      return;
+    }
+    this.sourceMaxConnectionsError.set('');
+    this.sourceMaxConnectionsBusy.set(true);
+    this.api.updateSourceMaxConnections(source.id, maxConnections).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: updated => {
+        this.source.set(updated);
+        this.sources.update(list => list.map(item => item.id === updated.id ? updated : item));
+        this.sourceMaxConnectionsBusy.set(false);
+        this.sourceMaxConnectionsNotice.set(`Conexiones simultáneas actualizadas a ${updated.maxConnections || maxConnections}.`);
+      },
+      error: err => {
+        this.sourceMaxConnectionsBusy.set(false);
+        this.sourceMaxConnectionsError.set(this.safeMessage(err, 'No se pudieron actualizar las conexiones simultáneas.'));
+      },
     });
   }
 
@@ -1568,7 +1597,7 @@ export class LibraryComponent implements OnInit {
         const removedFollowIDs = this.seriesFollows().filter(follow => follow.sourceId === source.id).map(follow => follow.id);
         this.seriesFollows.update(follows => follows.filter(follow => follow.sourceId !== source.id));
         this.seriesContinuations.update(values => { const next = { ...values }; for (const id of removedFollowIDs) delete next[id]; return next; });
-        this.cancelSavedLiveChannels(); this.source.set(null); this.sources.set([]); this.viewState.setSourceId(null); this.resetHomeForSource(); this.languages.set([]); this.catalogStatus.set(null);
+        this.cancelSavedLiveChannels(); this.source.set(null); this.sources.set([]); this.viewState.setSourceId(null); this.resetHomeForSource(); this.languages.set([]); this.catalogStatus.set(null); this.sourceMaxConnectionsError.set(''); this.sourceMaxConnectionsNotice.set('');
         this.favorites.set([]); this.progress.set([]); this.libraryStates.set({}); this.libraryActionErrors.set({}); this.libraryStateErrors.set({}); this.seriesFollows.set([]); this.seriesFollowsLoaded.set(false); this.contentUrls.set({});
         this.notice.set('Fuente guardada eliminada.');
       },

@@ -89,17 +89,6 @@ func (a *API) queryUnifiedCatalog(ctx context.Context, userID, sourceID, kind, c
 	search = normalizeCatalogSearch(search)
 	pattern := "%" + escapeLike(search) + "%"
 	prefix := escapeLike(search) + "%"
-	metaCTE := `meta AS MATERIALIZED (
- SELECT kind,canonical_id,payload->>'title' AS title,
-  ARRAY(SELECT g->>'id' FROM jsonb_array_elements(COALESCE(payload->'genres','[]'::jsonb)) g) AS genre_ids
- FROM tmdb_metadata_cache WHERE language='es-ES'
- )`
-	resolvedCTE := `resolved AS MATERIALIZED (
- SELECT r.item_id,r.imdb_id,r.canonical_id,r.canonical_year,r.fingerprint
- FROM tmdb_item_resolutions r
- WHERE r.user_id=$2 AND r.source_id=$1 AND r.kind=$3
-  AND r.status='resolved' AND r.external_ids_checked AND r.expires_at>now()
- )`
 	candidatesCTE := `candidates AS MATERIALIZED (
  SELECT e.id,e.title,e.category_id,e.language,e.extension,e.content_key,
   (e.image_ciphertext IS NOT NULL) AS has_image,e.release_year,e.tmdb_id,
@@ -107,7 +96,8 @@ func (a *API) queryUnifiedCatalog(ctx context.Context, userID, sourceID, kind, c
   COALESCE(r.canonical_id, e.tmdb_id) AS effective_tmdb
  FROM source_catalog_state s
  JOIN source_catalog_entries e ON e.source_id=s.source_id AND e.generation=s.active_generation
- LEFT JOIN resolved r ON r.item_id=e.id
+ LEFT JOIN tmdb_item_resolutions r ON r.user_id=$2 AND r.source_id=$1 AND r.kind=$3 AND r.item_id=e.id
+  AND r.status='resolved' AND r.external_ids_checked AND r.expires_at>now()
   AND r.fingerprint=` + unifiedFingerprintSQL + `
   AND (e.imdb_id IS NULL OR r.imdb_id IS NULL OR e.imdb_id=r.imdb_id)
   AND (e.release_year IS NULL OR r.canonical_year IS NULL OR e.release_year=r.canonical_year)
@@ -130,9 +120,10 @@ func (a *API) queryUnifiedCatalog(ctx context.Context, userID, sourceID, kind, c
   CASE language WHEN 'es-es' THEN 0 WHEN 'es-419' THEN 1 WHEN 'es' THEN 2 ELSE 3 END,
   NOT has_image, length(title), id
  ), grouped AS MATERIALIZED (
- SELECT g.id,COALESCE(NULLIF(m.title,''),g.title) AS display_title,g.category_id,g.language,g.extension,g.content_key,g.has_image,g.work_key,g.variant_count,g.verified_imdb,g.effective_tmdb
- FROM grouped_base g LEFT JOIN meta m ON m.kind=$3 AND m.canonical_id=g.effective_tmdb
- WHERE ($8=0 OR $8::text = ANY(COALESCE(m.genre_ids, ARRAY[]::text[])))
+ SELECT g.id,COALESCE(NULLIF(m.payload->>'title',''),g.title) AS display_title,g.category_id,g.language,g.extension,g.content_key,g.has_image,g.work_key,g.variant_count,g.verified_imdb,g.effective_tmdb
+ FROM grouped_base g
+ LEFT JOIN tmdb_metadata_cache m ON m.kind=$3 AND m.canonical_id=g.effective_tmdb AND m.language='es-ES'
+ WHERE ($8=0 OR EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(m.payload->'genres','[]'::jsonb)) genre WHERE genre->>'id' = $8::text))
  ), paged AS MATERIALIZED (
  SELECT id,display_title,category_id,language,extension,content_key,has_image,variant_count,
   count(*) OVER () AS total_count,
@@ -157,17 +148,17 @@ func (a *API) queryUnifiedCatalog(ctx context.Context, userID, sourceID, kind, c
  FROM candidates c LEFT JOIN imdb_conflicts ic ON ic.verified_imdb=c.verified_imdb
  WHERE $6::text = '' AND $7::text IS NOT NULL AND $10::text IS NOT NULL
  )`
-		query = `WITH ` + metaCTE + `, ` + resolvedCTE + `, ` + fmt.Sprintf(candidatesCTE, "") + `, ` + imdbConflicts + keyedBrowse + strings.ReplaceAll(compactAndGroup, "{{ORDER}}", order)
+		query = `WITH ` + fmt.Sprintf(candidatesCTE, "") + `, ` + imdbConflicts + keyedBrowse + strings.ReplaceAll(compactAndGroup, "{{ORDER}}", order)
 	} else {
 		searchHits := `search_hits AS MATERIALIZED (
  SELECT e.id FROM source_catalog_state s JOIN source_catalog_entries e ON e.source_id=s.source_id AND e.generation=s.active_generation
  WHERE $6<>'' AND s.source_id=$1 AND e.kind IN ('movie','series') AND e.kind=$3 AND e.title_search LIKE $7 ESCAPE E'\\'
  UNION
- SELECT e.id FROM tmdb_metadata_cache mc
- JOIN tmdb_item_resolutions r ON r.kind=mc.kind AND r.canonical_id=mc.canonical_id AND r.user_id=$2 AND r.source_id=$1
+ SELECT e.id FROM tmdb_item_resolutions r
  JOIN source_catalog_state s ON s.source_id=r.source_id AND s.active_generation>0
  JOIN source_catalog_entries e ON e.source_id=r.source_id AND e.generation=s.active_generation AND e.kind=r.kind AND e.id=r.item_id
- WHERE $6<>'' AND mc.kind=$3 AND mc.language='es-ES'
+ JOIN tmdb_metadata_cache mc ON mc.kind=r.kind AND mc.canonical_id=r.canonical_id AND mc.language='es-ES'
+ WHERE $6<>'' AND r.user_id=$2 AND r.source_id=$1 AND r.kind=$3
   AND r.status='resolved' AND r.external_ids_checked AND r.expires_at>now()
   AND r.fingerprint=` + unifiedFingerprintSQL + `
   AND (e.imdb_id IS NULL OR r.imdb_id IS NULL OR e.imdb_id=r.imdb_id)
@@ -194,7 +185,7 @@ func (a *API) queryUnifiedCatalog(ctx context.Context, userID, sourceID, kind, c
   CASE WHEN p.title_key<>'' THEN 'n:'||p.title_key||':'||COALESCE(p.release_year::text,'') ELSE 'e:'||p.id END) AS work_key
  FROM prekeyed p LEFT JOIN title_index ti ON ti.title_key=p.title_key AND ti.release_year IS NOT DISTINCT FROM p.release_year
  )`
-		query = `WITH ` + searchHits + `, ` + metaCTE + `, ` + resolvedCTE + `, ` + candidatesSearch + `, ` + imdbConflicts + keyedCTE + strings.ReplaceAll(compactAndGroup, "{{ORDER}}", pagedOrderExpr)
+		query = `WITH ` + searchHits + `, ` + candidatesSearch + `, ` + imdbConflicts + keyedCTE + strings.ReplaceAll(compactAndGroup, "{{ORDER}}", pagedOrderExpr)
 	}
 	args := []any{sourceID, userID, kind, category, language, search, pattern, genreID, unidentified, prefix, pageSize, (page - 1) * pageSize, year}
 	rows, err := a.cfg.DB.Query(ctx, query, args...)

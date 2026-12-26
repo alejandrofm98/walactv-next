@@ -123,6 +123,24 @@
         <span class="source-settings-status" [class.is-ok]="host.source()"><i aria-hidden="true"></i>{{ host.source() ? 'Conectada' : 'Sin conectar' }}</span>
       </div>
 
+      @if (host.source(); as source) {
+        <div class="settings-field source-connection-field">
+          <span class="language-preference-label" id="source-connections-label">Conexiones simultáneas</span>
+          @if (source.kind === 'm3u') {
+            <div class="source-connections-row">
+              <input class="source-connections-input" type="number" min="1" max="64" step="1" [value]="source.maxConnections || 1" [disabled]="host.sourceMaxConnectionsBusy()" aria-labelledby="source-connections-label" #sourceConnections>
+              <button class="outline-button settings-action" type="button" [disabled]="host.sourceMaxConnectionsBusy()" (click)="host.saveSourceMaxConnections(sourceConnections.value)">{{ host.sourceMaxConnectionsBusy() ? 'Guardando…' : 'Guardar' }}</button>
+            </div>
+            <small class="source-connections-help">Indica solo las que permite tu proveedor; se usan para Multivista.</small>
+          } @else {
+            <strong class="source-connections-value">{{ source.maxConnections || 1 }}</strong>
+            <small class="source-connections-help">La cantidad la define tu proveedor y se actualiza al validar la cuenta.</small>
+          }
+        </div>
+        @if (host.sourceMaxConnectionsError()) { <p class="inline-error" role="alert">{{ host.sourceMaxConnectionsError() }}</p> }
+        @if (host.sourceMaxConnectionsNotice()) { <p class="language-save-status" role="status">{{ host.sourceMaxConnectionsNotice() }}</p> }
+      }
+
       <div class="settings-actions-row">
         @if (host.source()) {
           <button class="outline-button settings-action" type="button" (click)="host.openDeleteConfirmation($event)"><svg aria-hidden="true"><use href="/icons.svg#trash"/></svg>Eliminar fuente</button>

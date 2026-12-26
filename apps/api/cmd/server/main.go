@@ -218,11 +218,16 @@ func serve(pool *pgxpool.Pool) error {
 	if err != nil {
 		return errors.New("IPTV_PROVIDER_PORTS must be a comma-separated list of ports between 1024 and 65535")
 	}
+	epgURLs, err := api.ParseEPGURLs(os.Getenv("IPTV_EPG_URLS"))
+	if err != nil {
+		return errors.New("IPTV_EPG_URLS must be a comma-separated list of up to 8 public HTTP(S) XMLTV URLs")
+	}
 	app := api.New(api.Config{
 		DB: pool, Origin: appOrigin, SessionSecret: []byte(os.Getenv("SESSION_SECRET")),
 		IdentityKey: []byte(os.Getenv("PROVIDER_IDENTITY_KEY")), EncryptionKey: encryptionKey,
 		AllowedHosts:          strings.Split(os.Getenv("IPTV_ALLOWED_HOSTS"), ","),
 		ProviderURL:           strings.TrimSpace(os.Getenv("IPTV_PROVIDER_URL")),
+		EPGURLs:               epgURLs,
 		ProviderPorts:         providerPorts,
 		TMDBToken:             os.Getenv("TMDB_API_TOKEN"),
 		TraktClientID:         strings.TrimSpace(os.Getenv("TRAKT_CLIENT_ID")),

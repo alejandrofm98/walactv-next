@@ -459,7 +459,7 @@ func (a *API) persistSharedIdentityResult(ctx context.Context, userID, sourceID,
 }
 
 func terminalIdentityMismatch(err error) bool {
-	return errors.Is(err, errProviderIdentityInvalid) || errors.Is(err, errProviderYearMismatch)
+	return errors.Is(err, errProviderIdentityInvalid) || errors.Is(err, errProviderYearMismatch) || errors.Is(err, errProviderNotFound)
 }
 
 func (a *API) enrichIdentityItem(ctx context.Context, userID, sourceID, kind string, x identityCatalogRow, generation int64, runID string, sessionHash []byte) (out identityWorkResult) {
@@ -503,6 +503,23 @@ func (a *API) enrichIdentityItem(ctx context.Context, userID, sourceID, kind str
 			return out
 		}
 	}
+	if existingFingerprint == identity.fingerprint && status == "resolved" && existingID != nil && !externalChecked && time.Now().Before(expires) {
+		if imdb, canonicalYear, ok := a.metadata.cachedCanonicalIdentity(ctx, kind, *existingID, identity); ok {
+			if _, err := a.saveEnrichmentResolution(ctx, identity, x, "resolved", existingID, imdb, canonicalYear, &expires, runID, sessionHash); err == nil {
+				out.status = "resolved"
+				out.canonicalID = existingID
+				out.imdbID = imdb
+				out.canonicalYear = canonicalYear
+				out.expiresAt = expires
+				if imdb != nil {
+					out.linked = 1
+				} else {
+					out.without = 1
+				}
+				return out
+			}
+		}
+	}
 	if existingFingerprint == identity.fingerprint && status == "resolved" && existingID != nil && !externalChecked && time.Now().Before(expires) && identitySearchKey(x) == "" {
 		guard := a.identityTMDBGuard(userID, sourceID, kind, x, generation, runID, sessionHash)
 		imdb, canonicalYear, err := a.fetchExternalIdentity(ctx, identity, *existingID, guard)
@@ -534,6 +551,9 @@ func (a *API) enrichIdentityItem(ctx context.Context, userID, sourceID, kind str
 		out.imdbID = imdb
 		out.canonicalYear = canonicalYear
 		out.expiresAt = expires
+		if x.imdb != nil {
+			a.metadata.saveIMDbLookup(ctx, kind, *x.imdb, *existingID, canonicalYear)
+		}
 		if imdb != nil {
 			out.linked = 1
 		} else {
@@ -553,6 +573,51 @@ func (a *API) enrichIdentityItem(ctx context.Context, userID, sourceID, kind str
 		out.canonicalID = nil
 		out.ambiguous = 1
 		return out
+	}
+	// Reuse a verified canonical TMDB identity/metadata already shared by
+	// another variant or account before spending a TMDB request.
+	if x.tmdb != nil {
+		if imdb, canonicalYear, ok := a.metadata.cachedCanonicalIdentity(ctx, kind, *x.tmdb, identity); ok {
+			expiresAt, err := a.saveEnrichmentResolution(ctx, identity, x, "resolved", x.tmdb, imdb, canonicalYear, nil, runID, sessionHash)
+			if err != nil {
+				out.err = err
+				out.reason = "catalog_changed"
+				return out
+			}
+			out.status = "resolved"
+			out.canonicalID = x.tmdb
+			out.imdbID = imdb
+			out.canonicalYear = canonicalYear
+			out.expiresAt = expiresAt
+			if imdb != nil {
+				out.linked = 1
+			} else {
+				out.without = 1
+			}
+			return out
+		}
+	} else if x.imdb != nil {
+		if canonicalID, _, ok := a.metadata.readIMDbLookup(ctx, kind, *x.imdb); ok {
+			if imdb, canonicalYear, cached := a.metadata.cachedCanonicalIdentity(ctx, kind, canonicalID, identity); cached {
+				expiresAt, err := a.saveEnrichmentResolution(ctx, identity, x, "resolved", &canonicalID, imdb, canonicalYear, nil, runID, sessionHash)
+				if err != nil {
+					out.err = err
+					out.reason = "catalog_changed"
+					return out
+				}
+				out.status = "resolved"
+				out.canonicalID = &canonicalID
+				out.imdbID = imdb
+				out.canonicalYear = canonicalYear
+				out.expiresAt = expiresAt
+				if imdb != nil {
+					out.linked = 1
+				} else {
+					out.without = 1
+				}
+				return out
+			}
+		}
 	}
 	// Exact normalized title-query results can be reused within this private
 	// source/type. Resolved values need a verified year; no-year queries only
@@ -595,9 +660,14 @@ func (a *API) enrichIdentityItem(ctx context.Context, userID, sourceID, kind str
 	guard := a.identityTMDBGuard(userID, sourceID, kind, x, generation, runID, sessionHash)
 	id, status, err := a.resolveIdentity(ctx, identity, guard)
 	if err != nil {
-		out.err = err
-		out.reason = identityProviderReason(err)
-		return out
+		if errors.Is(err, errProviderNotFound) {
+			status = "unresolved"
+			id = 0
+		} else {
+			out.err = err
+			out.reason = identityProviderReason(err)
+			return out
+		}
 	}
 	identity.searchKey = identityNormalizationKey(x)
 	var imdb *string
@@ -624,6 +694,9 @@ func (a *API) enrichIdentityItem(ctx context.Context, userID, sourceID, kind str
 		out.err = err
 		out.reason = "catalog_changed"
 		return out
+	}
+	if status == "resolved" && id > 0 && x.imdb != nil {
+		a.metadata.saveIMDbLookup(ctx, kind, *x.imdb, id, canonicalYear)
 	}
 	out.status = status
 	out.canonicalID = nullableInt64(id, status)
@@ -691,9 +764,9 @@ func (a *API) saveEnrichmentResolution(ctx context.Context, v metadataIdentity, 
 	if len(sessionHash) == 0 {
 		return a.saveAutomaticIdentityResolution(ctx, v, x, status, canonical, imdb, canonicalYear, preserveExpiry, runID)
 	}
-	ttl := 365 * 24 * time.Hour
+	ttl := canonicalIdentityTTL
 	if status != "resolved" {
-		ttl = 24 * time.Hour
+		ttl = negativeResolutionTTL
 	}
 	checked := status == "resolved"
 	var expires time.Time
@@ -1061,23 +1134,32 @@ func (a *API) fetchExternalIdentity(ctx context.Context, identity metadataIdenti
 	if !ok {
 		return nil, nil, errProviderResponseInvalid
 	}
+	imdbValue, _ := ids["imdb_id"].(string)
+	var imdbPtr *string
+	if imdbPattern.MatchString(imdbValue) {
+		value := imdbValue
+		imdbPtr = &value
+	} else {
+		imdbValue = ""
+	}
 	// The same verified detail response also contains the localized metadata.
-	// Only cache complete detail responses and never replace a separately loaded
-	// record: in particular, an incomplete response must not erase credits.
+	// Cache it only when the response includes credits and genres; canonical
+	// IMDb/year metadata is shared across variants even if payload is partial.
 	_, hasCredits := payload["credits"].(map[string]any)
 	_, hasGenres := payload["genres"].([]any)
 	if hasCredits && hasGenres && a.cfg.DB != nil {
 		record := normalizeTMDBRecord(kind, payload)
 		if data, marshalErr := json.Marshal(record); marshalErr == nil {
 			_, _ = a.cfg.DB.Exec(ctx, `INSERT INTO tmdb_metadata_cache(kind,canonical_id,language,payload,fetched_at,expires_at)
-VALUES($1,$2,$3,$4::jsonb,now(),now()+interval '7 days') ON CONFLICT(kind,canonical_id,language) DO NOTHING`, kind, id, metadataLanguage, string(data))
+VALUES($1,$2,$3,$4::jsonb,now(),now()+interval '7 days') ON CONFLICT(kind,canonical_id,language) DO UPDATE
+SET payload=EXCLUDED.payload,fetched_at=EXCLUDED.fetched_at,expires_at=EXCLUDED.expires_at`, kind, id, metadataLanguage, string(data))
 		}
 	}
-	imdbValue, _ := ids["imdb_id"].(string)
-	if !imdbPattern.MatchString(imdbValue) {
+	a.metadata.saveCanonicalIdentity(ctx, kind, id, imdbPtr, yearPtr, true)
+	if imdbPtr == nil {
 		return nil, yearPtr, nil
 	}
-	return &imdbValue, yearPtr, nil
+	return imdbPtr, yearPtr, nil
 }
 
 var _ = strconv.Itoa

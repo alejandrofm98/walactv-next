@@ -35,6 +35,7 @@ export class MultiviewTileComponent {
   private hls?: Hls;
   private playbackId = '';
   private generation = 0;
+  private lifecycle: Promise<void> = Promise.resolve();
   private heartbeatTimer?: ReturnType<typeof setInterval>;
   private heartbeatInFlight = false;
   private destroyed = false;
@@ -43,7 +44,7 @@ export class MultiviewTileComponent {
     effect(() => {
       const source = this.source();
       const channel = this.channel();
-      if (source && channel) void this.start(source, channel);
+      if (source && channel) this.start(source, channel);
     });
     effect(() => {
       const active = this.active();
@@ -72,7 +73,7 @@ export class MultiviewTileComponent {
 
   retry(): void {
     const source = this.source(), channel = this.channel();
-    void this.start(source, channel);
+    this.start(source, channel);
   }
 
   enableSound(event: Event): void {
@@ -92,17 +93,27 @@ export class MultiviewTileComponent {
     else void frame.requestFullscreen?.().catch(() => undefined);
   }
 
-  private async start(source: Source, channel: CatalogItem): Promise<void> {
-    this.destroyMedia();
-    this.releasePlayback();
+  private start(source: Source, channel: CatalogItem): void {
     const generation = ++this.generation;
+    this.destroyMedia();
     this.state.set('loading');
     this.error.set('');
     this.needsSound.set(false);
+    this.lifecycle = this.lifecycle.catch(() => undefined).then(() => this.runStart(source, channel, generation));
+  }
+
+  private async runStart(source: Source, channel: CatalogItem, generation: number): Promise<void> {
+    if (this.destroyed || generation !== this.generation) return;
+    const closed = await this.closeCurrentPlayback();
+    if (this.destroyed || generation !== this.generation) return;
+    if (!closed) {
+      this.fail('No se pudo cerrar la reproducción anterior. Vuelve a intentarlo.');
+      return;
+    }
     try {
       const playback = await firstValueFrom(this.api.openPlayback(source.id, 'live', channel.id));
       if (generation !== this.generation || this.destroyed) {
-        void firstValueFrom(this.api.closePlayback(playback.id)).catch(() => undefined);
+        await firstValueFrom(this.api.closePlayback(playback.id)).catch(() => undefined);
         return;
       }
       this.playbackId = playback.id;
@@ -190,10 +201,20 @@ export class MultiviewTileComponent {
     }
   }
 
-  private releasePlayback(): void {
+  private async closeCurrentPlayback(): Promise<boolean> {
     const id = this.playbackId;
     this.playbackId = '';
-    if (id) void firstValueFrom(this.api.closePlayback(id)).catch(() => undefined);
+    if (!id) return true;
+    try {
+      await firstValueFrom(this.api.closePlayback(id));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private releasePlayback(): void {
+    this.lifecycle = this.lifecycle.catch(() => undefined).then(async () => { await this.closeCurrentPlayback(); });
   }
 
   private stop(): void {
@@ -206,12 +227,18 @@ export class MultiviewTileComponent {
     this.destroyMedia();
     this.error.set(message);
     this.state.set('error');
+    this.releasePlayback();
   }
 
   private describeError(error: unknown): string {
     if (error instanceof HttpErrorResponse) {
       const code = error.error?.error?.code;
-      if (error.status === 409 && code === 'PLAYBACK_LIMIT') return 'Límite de conexiones de tu proveedor alcanzado.';
+      if (error.status === 409 && code === 'PLAYBACK_LIMIT') {
+        const limit = this.source().maxConnections;
+        if (limit === 1) return 'Tu cuenta permite 1 conexión simultánea. Solo puede reproducirse un canal a la vez.';
+        if (limit && limit > 1) return `Tu cuenta permite ${limit} conexiones simultáneas y ya están todas en uso.`;
+        return 'Límite de conexiones de tu cuenta alcanzado.';
+      }
       if (error.status === 401) return 'La sesión ha caducado.';
       if (error.status === 404) return 'Este canal ya no está disponible.';
       if (error.status === 503) return 'La fuente no está disponible.';

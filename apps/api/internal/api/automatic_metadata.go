@@ -33,17 +33,27 @@ func (a *API) runAutomaticMetadataWorker(ctx context.Context) {
 			continue
 		}
 		workCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		_, _, cached := a.metadata.readRecord(workCtx, kind, id)
-		if !cached {
-			a.metadata.fetchCanonicalRecord(workCtx, kind, id)
-		}
-		_, _, cached = a.metadata.readRecord(workCtx, kind, id)
+		public := a.metadata.fetchCanonicalRecord(workCtx, kind, id, metadataLanguage)
+		success := public.err == nil && public.record != nil
 		cancel()
+		if success {
+			checkCtx, checkCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			cached := a.metadata.readRecordFull(checkCtx, kind, id, metadataLanguage)
+			checkCancel()
+			success = cached.found
+		}
 		finishCtx, finish := context.WithTimeout(context.Background(), 5*time.Second)
-		if cached {
-			_, _ = a.cfg.DB.Exec(finishCtx, `DELETE FROM tmdb_catalog_metadata_queue WHERE kind=$1 AND canonical_id=$2 AND lease_until=$3`, kind, id, lease)
+		if success {
+			// Keep the row scheduled for stale-while-revalidate refresh instead
+			// of deleting it; failures use bounded exponential backoff.
+			_, _ = a.cfg.DB.Exec(finishCtx, `UPDATE tmdb_catalog_metadata_queue
+ SET lease_until=NULL,failures=0,next_attempt_at=now()+interval '7 days'
+ WHERE kind=$1 AND canonical_id=$2 AND lease_until=$3`, kind, id, lease)
 		} else {
-			_, _ = a.cfg.DB.Exec(finishCtx, `UPDATE tmdb_catalog_metadata_queue SET lease_until=NULL,next_attempt_at=now()+interval '1 minute' WHERE kind=$1 AND canonical_id=$2 AND lease_until=$3`, kind, id, lease)
+			_, _ = a.cfg.DB.Exec(finishCtx, `UPDATE tmdb_catalog_metadata_queue
+ SET lease_until=NULL,failures=failures+1,
+     next_attempt_at=now()+(LEAST(86400, 60*power(2, LEAST(failures, 10)))*interval '1 second')
+ WHERE kind=$1 AND canonical_id=$2 AND lease_until=$3`, kind, id, lease)
 		}
 		finish()
 	}

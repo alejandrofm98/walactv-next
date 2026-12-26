@@ -3,7 +3,7 @@
     <a class="mv-back" routerLink="/directo" aria-label="Volver a Directo" title="Volver a Directo"><svg aria-hidden="true"><use href="/icons.svg#arrow-left"/></svg></a>
     <div class="mv-heading">
       <h1>Multivista</h1>
-      <p>{{ usedCount() }} de 4 canales</p>
+      <p>{{ usedCount() }} de 4 canales · {{ source()?.maxConnections || 1 }} {{ (source()?.maxConnections || 1) === 1 ? 'conexión' : 'conexiones' }}</p>
     </div>
     @if (usedCount() > 0) {
       <button type="button" class="mv-clear" (click)="clearAll()">Vaciar</button>
@@ -43,7 +43,7 @@
       }
     </section>
     @if (usedCount() === 0) {
-      <p class="mv-hint">Hasta 4 canales a la vez. Las conexiones disponibles dependen de tu proveedor.</p>
+      <p class="mv-hint">Hasta 4 canales a la vez. @if (activeSource.maxConnections; as maxConnections) { Tu cuenta permite {{ maxConnections }} {{ maxConnections === 1 ? 'conexión simultánea' : 'conexiones simultáneas' }}. } @else { Las conexiones disponibles dependen de tu proveedor. }</p>
     }
   }
 

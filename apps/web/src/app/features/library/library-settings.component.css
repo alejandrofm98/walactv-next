@@ -347,6 +347,22 @@
 .source-settings-status i { width: 6px; height: 6px; border-radius: 50%; background: var(--color-text-muted); }
 .source-settings-status.is-ok { border-color: color-mix(in srgb, var(--color-success) 30%, transparent); background: color-mix(in srgb, var(--color-success) 12%, transparent); color: var(--color-success); }
 .source-settings-status.is-ok i { background: var(--color-success); }
+.source-connections-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.source-connections-input {
+  width: 96px;
+  height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--color-line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--color-text) 3%, transparent);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 0.875rem;
+}
+.source-connections-input:focus-visible { border-color: var(--color-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 16%, transparent); outline: none; }
+.source-connections-input:disabled { opacity: 0.6; cursor: wait; }
+.source-connections-value { color: var(--color-text); font-family: var(--font-display); font-size: 1.35rem; font-weight: 600; line-height: 1.1; }
+.source-connections-help { color: var(--color-text-muted); font-size: 0.75rem; line-height: 1.45; }
 .session-row { display: flex; align-items: center; gap: 11px; width: 100%; padding-top: 14px; border-top: 1px solid var(--color-line); }
 .session-row .avatar {
   display: grid;

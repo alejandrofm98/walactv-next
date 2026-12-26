@@ -1,0 +1,759 @@
+package api
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/xml"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+)
+
+const (
+	externalEPGMaxFeeds           = 8
+	externalEPGFetchTimeout       = 120 * time.Second
+	externalEPGMaxCompressedBytes = 64 << 20
+	externalEPGMaxXMLBytes        = 256 << 20
+	externalEPGMaxChannels        = 50_000
+	externalEPGMaxPrograms        = 500_000
+	externalEPGProgramPastKeep    = 24 * time.Hour
+	externalEPGProgramFutureKeep  = 14 * 24 * time.Hour
+	externalEPGRefreshInterval    = 6 * time.Hour
+	externalEPGRetryInterval      = 15 * time.Minute
+	externalEPGCheckInterval      = 15 * time.Minute
+	externalEPGGuidePastWindow    = 6 * time.Hour
+	externalEPGGuideRowLimit      = 512
+	externalEPGTitleRuneLimit     = 240
+	externalEPGChannelIDByteLimit = 160
+	externalEPGBatchInsertChunk   = 500
+	externalEPGStatusTimeout      = 5 * time.Second
+)
+
+var (
+	errExternalEPGTooLarge  = errors.New("external epg too large")
+	errExternalEPGMalformed = errors.New("external epg malformed")
+)
+
+type externalEPGDocument struct {
+	ChannelCount int
+	Programs     []externalEPGProgram
+}
+
+type externalEPGProgram struct {
+	ChannelKey string
+	StartsAt   time.Time
+	EndsAt     time.Time
+	Title      string
+}
+
+type externalEPGXMLProgram struct {
+	Channel string `xml:"channel,attr"`
+	Start   string `xml:"start,attr"`
+	Stop    string `xml:"stop,attr"`
+	Title   string `xml:"title"`
+}
+
+// ParseEPGURLs validates the optional operator-configured XMLTV feed list.
+// Credentials in URLs are rejected; query tokens remain allowed because
+// several public guide providers use them. The values are never logged.
+func ParseEPGURLs(raw string) ([]string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, nil
+	}
+	seen := make(map[string]struct{})
+	urls := make([]string, 0, 2)
+	for _, entry := range strings.Split(raw, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		parsed, err := url.Parse(entry)
+		if err != nil || !validExternalEPGURL(parsed) {
+			return nil, errors.New("invalid EPG URL")
+		}
+		if _, exists := seen[entry]; exists {
+			continue
+		}
+		seen[entry] = struct{}{}
+		urls = append(urls, entry)
+		if len(urls) > externalEPGMaxFeeds {
+			return nil, errors.New("too many EPG URLs")
+		}
+	}
+	return urls, nil
+}
+
+func validExternalEPGURL(u *url.URL) bool {
+	if u == nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.RawFragment != "" || strings.Contains(u.Hostname(), "%") {
+		return false
+	}
+	if len(u.String()) > 2048 {
+		return false
+	}
+	port := u.Port()
+	if port == "" {
+		return true
+	}
+	return (u.Scheme == "http" && port == "80") || (u.Scheme == "https" && port == "443")
+}
+
+func externalEPGFeedKey(rawURL string) string {
+	sum := sha256.Sum256([]byte(strings.TrimSpace(rawURL)))
+	return hex.EncodeToString(sum[:])
+}
+
+func externalEPGFeedKeys(urls []string) []string {
+	keys := make([]string, 0, len(urls))
+	for _, rawURL := range urls {
+		keys = append(keys, externalEPGFeedKey(rawURL))
+	}
+	return keys
+}
+
+func normalizeEPGChannelID(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" || len(value) > externalEPGChannelIDByteLimit || !utf8.ValidString(value) {
+		return ""
+	}
+	for _, r := range value {
+		if unicode.IsControl(r) {
+			return ""
+		}
+	}
+	return value
+}
+
+// canonicalEPGChannelID folds case, accents, punctuation, plus signs and the
+// legacy M+/MPlus prefix so provider ids and XMLTV ids meet at one stable key.
+func canonicalEPGChannelID(value string) string {
+	normalized := normalizeCatalogSearch(value)
+	normalized = strings.ReplaceAll(normalized, " ", "")
+	if strings.HasPrefix(normalized, "mplus") {
+		normalized = "m" + normalized[len("mplus"):]
+	}
+	if len(normalized) > externalEPGChannelIDByteLimit {
+		return ""
+	}
+	return normalized
+}
+
+// Aliases bridge legacy provider ids that differ from the feed's channel ids
+// beyond case, accents, punctuation and M+/MPlus. Keys and targets are both
+// canonicalized below, so lookup always uses the same canonical namespace as
+// the stored XMLTV programmes.
+var externalEPGRawAliases = map[string]string{
+	"CanalAndalucia.es":      "CanalSurAndalucia.es",
+	"CazaPesca.es":           "CazayPesca.es",
+	"cazapesca.es":           "CazayPesca.es",
+	"MovistarClasicos.es":    "M+Clasicos.es",
+	"movistarclasicos.es":    "M+Clasicos.es",
+	"MovistarDeportes1.es":   "M+Deportes1.es",
+	"MovistarDeportes2.es":   "M+Deportes2.es",
+	"MovistarDeportes3.es":   "M+Deportes3.es",
+	"MovistarSeries1.es":     "M+Hits.es",
+	"movistarseries.es":      "M+Series.es",
+	"NavarraTV.es":           "NavarraTelevision.es",
+	"TV3Catalunya.es":        "TV3Cat.es",
+	"TVGalicia.es":           "TVG-TVGalicia.es",
+	"tvgalicia.es":           "TVG-TVGalicia.es",
+	"crimeinvestigation.es":  "Crimen+Investigacion.es",
+	"dkissalt.es":            "DKISS.es",
+	"mezzolivehd.es":         "MezzoLive.es",
+	"mlaliga1.es":            "M+LaLigaTV.es",
+	"mlaligahypermotion.es":  "laligatvhypermotion.es",
+	"mlaligahypermotion2.es": "laligatvhypermotion2.es",
+	"mlaligahypermotion3.es": "laligatvhypermotion3.es",
+	"mligadecampeones1.es":   "M+LigadeCampeones.es",
+	"moviestardrama.es":      "M+Drama.es",
+	"movistardcine.es":       "movistarcineñ.es",
+	"movistarestrenos.es":    "M+Estrenos.es",
+	"movistarestrenos2.es":   "M+Estrenos2.es",
+	"movistargolf2.es":       "M+Golf2.es",
+	"mplusellasv.es":         "MovistarEllasVamos.es",
+	"mplusorginales.es":      "M+Originales.es",
+	"sundance.es":            "sundancetv.es",
+}
+
+var externalEPGCanonicalAliases = func() map[string]string {
+	out := make(map[string]string, len(externalEPGRawAliases))
+	for from, to := range externalEPGRawAliases {
+		source, target := canonicalEPGChannelID(from), canonicalEPGChannelID(to)
+		if source != "" && target != "" {
+			out[source] = target
+		}
+	}
+	return out
+}()
+
+func externalEPGLookupKey(epgID string) string {
+	key := canonicalEPGChannelID(epgID)
+	if key == "" {
+		return ""
+	}
+	if target, ok := externalEPGCanonicalAliases[key]; ok {
+		return target
+	}
+	return key
+}
+
+func parseXMLTVTimestamp(raw string) (time.Time, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || len(raw) > 40 {
+		return time.Time{}, false
+	}
+	for _, layout := range []string{"20060102150405 -0700", "20060102150405 -07:00", time.RFC3339Nano} {
+		if parsed, err := time.Parse(layout, raw); err == nil {
+			return parsed.UTC(), true
+		}
+	}
+	return time.Time{}, false
+}
+
+func sanitizeExternalEPGTitle(value string) string {
+	if !utf8.ValidString(value) {
+		return ""
+	}
+	var out strings.Builder
+	count := 0
+	space := false
+	for _, r := range value {
+		if unicode.IsControl(r) {
+			if r == '\n' || r == '\r' || r == '\t' {
+				if count > 0 && !space {
+					out.WriteByte(' ')
+					count++
+					space = true
+				}
+			}
+			continue
+		}
+		if r == ' ' {
+			if space {
+				continue
+			}
+			space = true
+		} else {
+			space = false
+		}
+		out.WriteRune(r)
+		count++
+		if count >= externalEPGTitleRuneLimit {
+			break
+		}
+	}
+	return strings.TrimSpace(out.String())
+}
+
+type limitedEPGReader struct {
+	r   io.Reader
+	n   int64
+	max int64
+}
+
+func (r *limitedEPGReader) Read(p []byte) (int, error) {
+	if r.n > r.max {
+		return 0, errExternalEPGTooLarge
+	}
+	remaining := r.max - r.n + 1
+	if int64(len(p)) > remaining {
+		p = p[:remaining]
+	}
+	n, err := r.r.Read(p)
+	r.n += int64(n)
+	if r.n > r.max {
+		return n, errExternalEPGTooLarge
+	}
+	return n, err
+}
+
+func parseExternalEPGXMLTV(ctx context.Context, raw []byte, now time.Time) (externalEPGDocument, error) {
+	if len(raw) == 0 || int64(len(raw)) > externalEPGMaxCompressedBytes {
+		if len(raw) == 0 {
+			return externalEPGDocument{}, errExternalEPGMalformed
+		}
+		return externalEPGDocument{}, errExternalEPGTooLarge
+	}
+	var reader io.Reader = bytes.NewReader(raw)
+	if len(raw) >= 2 && raw[0] == 0x1f && raw[1] == 0x8b {
+		gz, err := gzip.NewReader(bytes.NewReader(raw))
+		if err != nil {
+			return externalEPGDocument{}, errExternalEPGMalformed
+		}
+		defer gz.Close()
+		reader = gz
+	}
+	limited := &limitedEPGReader{r: reader, max: externalEPGMaxXMLBytes}
+	dec := xml.NewDecoder(limited)
+	now = now.UTC()
+	oldest := now.Add(-externalEPGProgramPastKeep)
+	newest := now.Add(externalEPGProgramFutureKeep)
+	channels := make(map[string]struct{})
+	programs := make([]externalEPGProgram, 0, 1024)
+	for {
+		if err := ctx.Err(); err != nil {
+			return externalEPGDocument{}, err
+		}
+		token, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			if errors.Is(err, errExternalEPGTooLarge) || limited.n > limited.max {
+				return externalEPGDocument{}, errExternalEPGTooLarge
+			}
+			if ctx.Err() != nil {
+				return externalEPGDocument{}, ctx.Err()
+			}
+			return externalEPGDocument{}, errExternalEPGMalformed
+		}
+		start, ok := token.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		switch start.Name.Local {
+		case "channel":
+			for _, attr := range start.Attr {
+				if attr.Name.Local == "id" {
+					if key := canonicalEPGChannelID(attr.Value); key != "" {
+						channels[key] = struct{}{}
+						if len(channels) > externalEPGMaxChannels {
+							return externalEPGDocument{}, errExternalEPGTooLarge
+						}
+					}
+					break
+				}
+			}
+			if err := dec.Skip(); err != nil {
+				if ctx.Err() != nil {
+					return externalEPGDocument{}, ctx.Err()
+				}
+				return externalEPGDocument{}, errExternalEPGMalformed
+			}
+		case "programme":
+			var row externalEPGXMLProgram
+			if err := dec.DecodeElement(&row, &start); err != nil {
+				if errors.Is(err, errExternalEPGTooLarge) {
+					return externalEPGDocument{}, errExternalEPGTooLarge
+				}
+				if ctx.Err() != nil {
+					return externalEPGDocument{}, ctx.Err()
+				}
+				return externalEPGDocument{}, errExternalEPGMalformed
+			}
+			channelKey := canonicalEPGChannelID(row.Channel)
+			if channelKey == "" {
+				continue
+			}
+			startsAt, ok := parseXMLTVTimestamp(row.Start)
+			if !ok {
+				continue
+			}
+			endsAt, ok := parseXMLTVTimestamp(row.Stop)
+			if !ok || !endsAt.After(startsAt) || endsAt.Sub(startsAt) > 24*time.Hour {
+				continue
+			}
+			if endsAt.Before(oldest) || startsAt.After(newest) {
+				continue
+			}
+			title := sanitizeExternalEPGTitle(row.Title)
+			if title == "" {
+				continue
+			}
+			if len(programs) >= externalEPGMaxPrograms {
+				return externalEPGDocument{}, errExternalEPGTooLarge
+			}
+			programs = append(programs, externalEPGProgram{ChannelKey: channelKey, StartsAt: startsAt, EndsAt: endsAt, Title: title})
+		}
+	}
+	return externalEPGDocument{ChannelCount: len(channels), Programs: programs}, nil
+}
+
+func newExternalEPGHTTPClient() *http.Client {
+	dialer := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
+	transport := &http.Transport{
+		Proxy:                 nil,
+		ForceAttemptHTTP2:     true,
+		TLSHandshakeTimeout:   5 * time.Second,
+		ResponseHeaderTimeout: 20 * time.Second,
+		IdleConnTimeout:       30 * time.Second,
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(address)
+			if err != nil {
+				return nil, err
+			}
+			return dialPublicHostWithPorts(ctx, network, host, port, nil, resolvePublicHost, dialer.DialContext)
+		},
+	}
+	return &http.Client{Transport: transport, Timeout: externalEPGFetchTimeout, CheckRedirect: externalEPGCheckRedirect}
+}
+
+func externalEPGCheckRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) == 0 {
+		return nil
+	}
+	if len(via) > 3 || req.Method != http.MethodGet || !validExternalEPGURL(req.URL) {
+		return errors.New("external EPG redirect rejected")
+	}
+	first := via[0].URL
+	if first == nil || !strings.EqualFold(req.URL.Hostname(), first.Hostname()) || req.URL.Scheme != first.Scheme || externalEPGEffectivePort(req.URL) != externalEPGEffectivePort(first) {
+		return errors.New("external EPG redirect rejected")
+	}
+	return nil
+}
+
+func externalEPGEffectivePort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return port
+	}
+	if u.Scheme == "https" {
+		return "443"
+	}
+	return "80"
+}
+
+func (a *API) recordExternalEPGFeedError(feedKey, code string) {
+	if a.cfg.DB == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), externalEPGStatusTimeout)
+	defer cancel()
+	_, _ = a.cfg.DB.Exec(ctx, `INSERT INTO external_epg_feeds(feed_key,attempted_at,error_code,updated_at)
+		VALUES($1,now(),$2,now())
+		ON CONFLICT(feed_key) DO UPDATE SET attempted_at=now(),error_code=EXCLUDED.error_code,updated_at=now()`, feedKey, code)
+}
+
+func (a *API) syncExternalEPGFeed(ctx context.Context, feedURL string) error {
+	if a.cfg.DB == nil {
+		return errSourceStore
+	}
+	feedKey := externalEPGFeedKey(feedURL)
+	parsedURL, parseErr := url.Parse(feedURL)
+	if parseErr != nil || !validExternalEPGURL(parsedURL) {
+		a.recordExternalEPGFeedError(feedKey, "malformed_url")
+		return errExternalEPGMalformed
+	}
+	fail := func(code string, cause error) error {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return ctx.Err()
+		}
+		a.recordExternalEPGFeedError(feedKey, code)
+		if cause != nil {
+			return cause
+		}
+		return errors.New(code)
+	}
+	client := a.cfg.HTTPClient
+	if client == nil {
+		client = newExternalEPGHTTPClient()
+	}
+	requestCtx, cancel := context.WithTimeout(ctx, externalEPGFetchTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, feedURL, nil)
+	if err != nil {
+		return fail("malformed_url", err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		if errors.Is(requestCtx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+			return fail("timeout", err)
+		}
+		if ctx.Err() != nil {
+			return fail("canceled", err)
+		}
+		return fail("network", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		return fail("upstream_http", errors.New("unexpected EPG status"))
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, externalEPGMaxCompressedBytes+1))
+	if err != nil {
+		if errors.Is(requestCtx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+			return fail("timeout", err)
+		}
+		if ctx.Err() != nil {
+			return fail("canceled", err)
+		}
+		return fail("network", err)
+	}
+	if int64(len(body)) > externalEPGMaxCompressedBytes {
+		return fail("too_large", errExternalEPGTooLarge)
+	}
+	document, err := parseExternalEPGXMLTV(requestCtx, body, time.Now().UTC())
+	if err != nil {
+		if errors.Is(err, errExternalEPGTooLarge) {
+			return fail("too_large", err)
+		}
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(requestCtx.Err(), context.DeadlineExceeded) {
+			return fail("timeout", err)
+		}
+		if ctx.Err() != nil {
+			return fail("canceled", err)
+		}
+		return fail("malformed", err)
+	}
+	if err := a.storeExternalEPGDocument(ctx, feedKey, document); err != nil {
+		return fail("database", err)
+	}
+	return nil
+}
+
+func (a *API) storeExternalEPGDocument(ctx context.Context, feedKey string, document externalEPGDocument) error {
+	tx, err := a.cfg.DB.Begin(ctx)
+	if err != nil {
+		return errSourceStore
+	}
+	defer tx.Rollback(context.Background())
+	if _, err := tx.Exec(ctx, `INSERT INTO external_epg_feeds(feed_key,attempted_at,succeeded_at,error_code,channel_count,program_count,updated_at)
+		VALUES($1,now(),now(),'',$2,$3,now())
+		ON CONFLICT(feed_key) DO UPDATE SET attempted_at=now(),succeeded_at=now(),error_code='',
+		channel_count=EXCLUDED.channel_count,program_count=EXCLUDED.program_count,updated_at=now()`, feedKey, document.ChannelCount, len(document.Programs)); err != nil {
+		return errSourceStore
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM external_epg_programs WHERE feed_key=$1`, feedKey); err != nil {
+		return errSourceStore
+	}
+	for start := 0; start < len(document.Programs); start += externalEPGBatchInsertChunk {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		end := min(start+externalEPGBatchInsertChunk, len(document.Programs))
+		query, args := multiRowInsert("external_epg_programs",
+			[]string{"feed_key", "channel_key", "starts_at", "ends_at", "title"}, end-start, func(index int) []any {
+				program := document.Programs[start+index]
+				return []any{feedKey, program.ChannelKey, program.StartsAt, program.EndsAt, program.Title}
+			})
+		if _, err := tx.Exec(ctx, query+" ON CONFLICT DO NOTHING", args...); err != nil {
+			return errSourceStore
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return errSourceStore
+	}
+	return nil
+}
+
+func (a *API) runExternalEPG(ctx context.Context) {
+	if a.cfg.DB == nil || len(a.cfg.EPGURLs) == 0 {
+		return
+	}
+	a.pruneExternalEPGFeeds(ctx)
+	a.syncStaleExternalEPGFeeds(ctx)
+	ticker := time.NewTicker(externalEPGCheckInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			a.syncStaleExternalEPGFeeds(ctx)
+		}
+	}
+}
+
+func (a *API) pruneExternalEPGFeeds(ctx context.Context) {
+	keys := externalEPGFeedKeys(a.cfg.EPGURLs)
+	if len(keys) == 0 {
+		return
+	}
+	pruneCtx, cancel := context.WithTimeout(ctx, externalEPGStatusTimeout)
+	defer cancel()
+	_, _ = a.cfg.DB.Exec(pruneCtx, `DELETE FROM external_epg_feeds WHERE NOT (feed_key = ANY($1::text[]))`, keys)
+}
+
+func (a *API) externalEPGFeedNeedsSync(ctx context.Context, feedURL string) bool {
+	var attempted time.Time
+	var succeeded *time.Time
+	var code string
+	err := a.cfg.DB.QueryRow(ctx, `SELECT attempted_at,succeeded_at,error_code FROM external_epg_feeds WHERE feed_key=$1`, externalEPGFeedKey(feedURL)).Scan(&attempted, &succeeded, &code)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return true
+	}
+	if err != nil {
+		return false
+	}
+	now := time.Now()
+	if succeeded != nil && now.Sub(*succeeded) < externalEPGRefreshInterval {
+		return false
+	}
+	if code != "" && now.Sub(attempted) < externalEPGRetryInterval {
+		return false
+	}
+	if succeeded == nil && code == "" && now.Sub(attempted) < externalEPGRetryInterval {
+		return false
+	}
+	return true
+}
+
+func (a *API) syncStaleExternalEPGFeeds(ctx context.Context) {
+	for _, feedURL := range a.cfg.EPGURLs {
+		if ctx.Err() != nil {
+			return
+		}
+		if !a.externalEPGFeedNeedsSync(ctx, feedURL) {
+			continue
+		}
+		feedCtx, cancel := context.WithTimeout(ctx, externalEPGFetchTimeout+30*time.Second)
+		_ = a.syncExternalEPGFeed(feedCtx, feedURL)
+		cancel()
+	}
+}
+
+func (a *API) externalChannelGuide(ctx context.Context, src *source, channelID string, generation int64, now time.Time) (liveGuide, bool) {
+	feedKeys := externalEPGFeedKeys(a.cfg.EPGURLs)
+	if a.cfg.DB == nil || len(feedKeys) == 0 {
+		return liveGuide{}, false
+	}
+	var epgID string
+	err := a.cfg.DB.QueryRow(ctx, `SELECT m.epg_channel_id
+		FROM source_catalog_state s
+		JOIN source_live_epg_ids m ON m.source_id=s.source_id AND m.generation=s.active_generation
+		WHERE s.source_id=$1 AND s.active_generation=$2 AND m.channel_id=$3`, src.ID, generation, channelID).Scan(&epgID)
+	if err != nil {
+		return liveGuide{}, false
+	}
+	channelKey := externalEPGLookupKey(epgID)
+	if channelKey == "" {
+		return liveGuide{}, false
+	}
+	rows, err := a.cfg.DB.Query(ctx, `SELECT title,starts_at,ends_at
+		FROM external_epg_programs
+		WHERE feed_key = ANY($1::text[]) AND channel_key=$2 AND ends_at > $3
+		ORDER BY starts_at,ends_at
+		LIMIT $4`, feedKeys, channelKey, now.Add(-externalEPGGuidePastWindow), externalEPGGuideRowLimit)
+	if err != nil {
+		return liveGuide{}, false
+	}
+	defer rows.Close()
+	programs := make([]guideProgram, 0, 16)
+	for rows.Next() {
+		var title string
+		var startsAt, endsAt time.Time
+		if err := rows.Scan(&title, &startsAt, &endsAt); err != nil {
+			return liveGuide{}, false
+		}
+		programs = append(programs, guideProgram{Title: title, StartsAt: startsAt.UTC(), EndsAt: endsAt.UTC()})
+	}
+	if rows.Err() != nil || len(programs) == 0 {
+		return liveGuide{}, false
+	}
+	guide := resolveLiveGuide(programs, now)
+	if guide.Status != "ready" {
+		return liveGuide{}, false
+	}
+	return guide, true
+}
+
+func (a *API) externalGuidesBatch(ctx context.Context, src *source, targets []guideTarget, now time.Time) map[string]liveGuide {
+	feedKeys := externalEPGFeedKeys(a.cfg.EPGURLs)
+	if a.cfg.DB == nil || len(feedKeys) == 0 || len(targets) == 0 {
+		return nil
+	}
+	targetByID := make(map[string]guideTarget, len(targets))
+	ids := make([]string, 0, len(targets))
+	for _, target := range targets {
+		targetByID[target.id] = target
+		ids = append(ids, target.id)
+	}
+	rows, err := a.cfg.DB.Query(ctx, `SELECT m.generation,m.channel_id,m.epg_channel_id
+		FROM source_catalog_state s
+		JOIN source_live_epg_ids m ON m.source_id=s.source_id AND m.generation=s.active_generation
+		WHERE s.source_id=$1 AND m.channel_id = ANY($2::text[])`, src.ID, ids)
+	if err != nil {
+		return nil
+	}
+	keyForChannel := make(map[string]string)
+	keySet := make(map[string]struct{})
+	for rows.Next() {
+		var generation int64
+		var channelID, epgID string
+		if err := rows.Scan(&generation, &channelID, &epgID); err != nil {
+			rows.Close()
+			return nil
+		}
+		target, ok := targetByID[channelID]
+		if !ok || target.generation != generation {
+			continue
+		}
+		key := externalEPGLookupKey(epgID)
+		if key == "" {
+			continue
+		}
+		keyForChannel[channelID] = key
+		keySet[key] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil
+	}
+	rows.Close()
+	if len(keySet) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(keySet))
+	for key := range keySet {
+		keys = append(keys, key)
+	}
+	programRows, err := a.cfg.DB.Query(ctx, `SELECT k.channel_key,p.title,p.starts_at,p.ends_at
+		FROM unnest($2::text[]) AS k(channel_key)
+		CROSS JOIN LATERAL (
+			SELECT p.title,p.starts_at,p.ends_at
+			FROM external_epg_programs p
+			WHERE p.feed_key = ANY($1::text[]) AND p.channel_key=k.channel_key AND p.ends_at > $3
+			ORDER BY p.starts_at,p.ends_at
+			LIMIT $4
+		) p
+		ORDER BY k.channel_key,p.starts_at,p.ends_at`, feedKeys, keys, now.Add(-externalEPGGuidePastWindow), externalEPGGuideRowLimit)
+	if err != nil {
+		return nil
+	}
+	defer programRows.Close()
+	programsByKey := make(map[string][]guideProgram, len(keys))
+	for programRows.Next() {
+		var channelKey, title string
+		var startsAt, endsAt time.Time
+		if err := programRows.Scan(&channelKey, &title, &startsAt, &endsAt); err != nil {
+			return nil
+		}
+		programsByKey[channelKey] = append(programsByKey[channelKey], guideProgram{Title: title, StartsAt: startsAt.UTC(), EndsAt: endsAt.UTC()})
+	}
+	if programRows.Err() != nil {
+		return nil
+	}
+	var activeGeneration int64
+	if err := a.cfg.DB.QueryRow(ctx, `SELECT active_generation FROM source_catalog_state WHERE source_id=$1`, src.ID).Scan(&activeGeneration); err != nil {
+		return nil
+	}
+	guides := make(map[string]liveGuide)
+	for channelID, channelKey := range keyForChannel {
+		target := targetByID[channelID]
+		if target.generation != activeGeneration {
+			continue
+		}
+		list := programsByKey[channelKey]
+		if len(list) == 0 {
+			continue
+		}
+		guide := resolveLiveGuide(list, now)
+		if guide.Status == "ready" {
+			guides[channelID] = guide
+		}
+	}
+	if len(guides) == 0 {
+		return nil
+	}
+	return guides
+}

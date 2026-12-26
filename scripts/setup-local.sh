@@ -42,6 +42,7 @@ if [ -e "$env_file" ]; then
         exit 1
     fi
     ensure_env_key IPTV_ALLOWED_HOSTS ""
+    ensure_env_key IPTV_EPG_URLS ""
     ensure_env_key IPTV_PROVIDER_PORTS ""
     ensure_env_key IPTV_PROVIDER_URL ""
     ensure_env_key TMDB_API_TOKEN ""
@@ -85,6 +86,8 @@ IPTV_ENCRYPTION_KEY=$iptv_encryption_key
 TRAKT_CLIENT_ID=
 TRAKT_ENCRYPTION_KEY=$trakt_encryption_key
 IPTV_ALLOWED_HOSTS=
+# Opcional: URLs XMLTV/XTV (.xml o .xml.gz) separadas por comas para la guía externa de directo.
+IPTV_EPG_URLS=
 # Puertos TCP adicionales (1024-65535) solo si el panel Xtream usa un puerto personalizado.
 IPTV_PROVIDER_PORTS=
 # Compatibilidad opcional; la web pide el servidor Xtream por cuenta.

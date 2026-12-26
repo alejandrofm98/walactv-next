@@ -202,6 +202,34 @@ func TestIdentityResolutionStaleDetectsNormalizationChangeWithoutLoop(t *testing
 	}
 }
 
+func TestAttachProgressIdentityKeysAddsMovieAndExactEpisodeAliases(t *testing.T) {
+	movie := map[string]any{"kind": "movie"}
+	attachProgressIdentityKeys([]map[string]any{movie}, map[int][]string{0: {"imdb:tt8337290", "tmdb:974453"}})
+	movieKeys := identityKeysOf(movie)
+	if len(movieKeys) != 2 || movieKeys[0] != "imdb:tt8337290" || movieKeys[1] != "tmdb:974453" {
+		t.Fatalf("movie identity keys = %v", movieKeys)
+	}
+
+	episode := map[string]any{
+		"kind": "episode", "identityKeys": []string{"imdb:tt0773262:s01e01"},
+		"destination": map[string]any{"season": 2, "episode": 6},
+	}
+	attachProgressIdentityKeys([]map[string]any{episode}, map[int][]string{0: {"imdb:tt0773262", "tmdb:1405"}})
+	episodeKeys := identityKeysOf(episode)
+	want := []string{"imdb:tt0773262:s01e01", "imdb:tt0773262:s02e06", "tmdb:1405:s02e06"}
+	if len(episodeKeys) != len(want) {
+		t.Fatalf("episode identity keys = %v, want %v", episodeKeys, want)
+	}
+	for i := range want {
+		if episodeKeys[i] != want[i] {
+			t.Fatalf("episode identity keys = %v, want %v", episodeKeys, want)
+		}
+	}
+	if episode["contentKey"] != nil {
+		t.Fatalf("identity attachment changed unrelated fields: %#v", episode)
+	}
+}
+
 func TestProgressIdentityTargetUsesRegionalTitleAndEpisodeCoordinates(t *testing.T) {
 	movie := map[string]any{"kind": "movie", "title": "ES - Allen (2026)", "source": "local"}
 	target, ok := progressIdentityTargetFor(movie)

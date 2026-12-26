@@ -30,6 +30,7 @@ type Config struct {
 	EncryptionKey            []byte
 	AllowedHosts             []string
 	ProviderURL              string
+	EPGURLs                  []string
 	ProviderPorts            []string
 	HTTPClient               *http.Client // supplied only by deterministic tests
 	TMDBToken                string
@@ -79,6 +80,7 @@ const apiContractVersion = 1
 var apiContractCapabilities = []string{
 	"admin-users",
 	"cinemeta-discovery",
+	"external-epg",
 	"library-item-state",
 	"live-channel-navigation",
 	"live-guide-batch",
@@ -150,13 +152,19 @@ func New(cfg Config) *API {
 		for i := 0; i < 4; i++ {
 			a.startBackground(func() { a.runAutomaticMetadataWorker(ctx) })
 		}
-		for i := 0; i < 8; i++ {
+		// Episode external IDs (TMDB episode IMDb) are optional and not used by
+		// playback, Trakt progress or library resolution. The scanner stores
+		// episode coordinates without spending TMDB quota per episode; the
+		// legacy episode worker remains callable by tests/manual work only.
+		for i := 0; i < 12; i++ {
 			kind := "movie"
 			if i%2 == 1 {
 				kind = "series"
 			}
 			a.startBackground(func() { a.runAutomaticIdentityWorker(ctx, kind) })
-			a.startBackground(func() { a.runAutomaticEpisodeWorker(ctx) })
+		}
+		if len(cfg.EPGURLs) > 0 {
+			a.startBackground(func() { a.runExternalEPG(ctx) })
 		}
 	}
 	return a
@@ -305,6 +313,7 @@ func (a *API) routes() {
 	a.mux.Handle("GET /api/v1/sources", a.auth(http.HandlerFunc(a.listSources)))
 	a.mux.Handle("POST /api/v1/sources", a.auth(a.csrf(http.HandlerFunc(a.createSource))))
 	a.mux.Handle("PUT /api/v1/sources/{id}/credentials", a.auth(a.csrf(http.HandlerFunc(a.updateSourceCredentials))))
+	a.mux.Handle("PUT /api/v1/sources/{id}/max-connections", a.auth(a.csrf(http.HandlerFunc(a.updateSourceMaxConnections))))
 	a.mux.Handle("DELETE /api/v1/sources/{id}", a.auth(a.csrf(http.HandlerFunc(a.deleteSource))))
 	a.mux.Handle("GET /api/v1/sources/{id}/categories", a.auth(http.HandlerFunc(a.getCategories)))
 	a.mux.Handle("GET /api/v1/sources/{id}/languages", a.auth(http.HandlerFunc(a.getLanguages)))

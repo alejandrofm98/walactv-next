@@ -33,6 +33,7 @@ func (a *API) enrichAndDedupeProgress(ctx context.Context, userID string, items 
 	if err != nil {
 		return nil, err
 	}
+	attachProgressIdentityKeys(enriched, workKeys)
 	merged := mergeDuplicateProgressItems(enriched, workKeys)
 	a.prioritizeAutomaticIdentityForProgress(ctx, userID, merged)
 	for _, item := range merged {
@@ -906,6 +907,36 @@ func addProgressIdentityKeys(item map[string]any, extra []string) {
 	}
 	if len(merged) > 0 {
 		item["identityKeys"] = merged
+	}
+}
+
+// attachProgressIdentityKeys exposes the verified work identities resolved for
+// each progress row so the player can resume another catalog version of the
+// same movie or episode. Episode identities always carry their exact season
+// and episode suffix; an unsuffixed series key must never match another episode.
+func attachProgressIdentityKeys(items []map[string]any, workKeys map[int][]string) {
+	for index, item := range items {
+		keys := workKeys[index]
+		if len(keys) == 0 {
+			continue
+		}
+		switch nonEmptyProgressString(item, "kind") {
+		case "movie":
+			addProgressIdentityKeys(item, keys)
+		case "episode":
+			season, episode, ok := progressEpisodeCoordinates(item)
+			if !ok {
+				continue
+			}
+			suffix := fmt.Sprintf(":s%02de%02d", season, episode)
+			exact := make([]string, 0, len(keys))
+			for _, key := range keys {
+				if strings.HasPrefix(key, "imdb:") || strings.HasPrefix(key, "tmdb:") {
+					exact = append(exact, key+suffix)
+				}
+			}
+			addProgressIdentityKeys(item, exact)
+		}
 	}
 }
 
