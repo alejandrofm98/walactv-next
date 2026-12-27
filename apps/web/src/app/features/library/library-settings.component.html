@@ -341,14 +341,6 @@
                       <input id="opensubtitles-api-key" class="admin-password-input" type="password" autocomplete="off" spellcheck="false" maxlength="256" [ngModel]="host.opensubtitlesApiKey()" (ngModelChange)="host.setOpenSubtitlesApiKey($event)" [disabled]="host.opensubtitlesBusy()">
                     </div>
                     <p class="source-connections-help">Cópiala de tu perfil de consumidor en OpenSubtitles.com. Se guarda cifrada solo en tu cuenta.</p>
-                    <div class="settings-field">
-                      <label class="language-preference-label" for="opensubtitles-username">Usuario de OpenSubtitles</label>
-                      <input id="opensubtitles-username" class="admin-password-input" type="text" autocomplete="username" spellcheck="false" maxlength="120" [ngModel]="host.opensubtitlesUsername()" (ngModelChange)="host.setOpenSubtitlesUsername($event)" [disabled]="host.opensubtitlesBusy()">
-                    </div>
-                    <div class="settings-field">
-                      <label class="language-preference-label" for="opensubtitles-password">Contraseña de OpenSubtitles</label>
-                      <input id="opensubtitles-password" class="admin-password-input" type="password" autocomplete="current-password" spellcheck="false" maxlength="256" [ngModel]="host.opensubtitlesPassword()" (ngModelChange)="host.setOpenSubtitlesPassword($event)" [disabled]="host.opensubtitlesBusy()">
-                    </div>
                     <button class="lime-button settings-action" type="button" [disabled]="!host.canConnectOpenSubtitles()" (click)="host.connectOpenSubtitles()">{{ host.opensubtitlesBusy() ? 'Conectando…' : 'Conectar OpenSubtitles' }} <svg aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg></button>
                   </div>
                 }

@@ -6,7 +6,6 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -127,17 +126,6 @@ type openSubtitlesDownloadLinkRaw struct {
 	FileName string `json:"file_name"`
 }
 
-type openSubtitlesLoginRaw struct {
-	Token   string `json:"token"`
-	BaseURL string `json:"base_url"`
-}
-
-type openSubtitlesTokenState struct {
-	token   string
-	tokenAt time.Time
-	keyHash [32]byte
-}
-
 type openSubtitlesCachedSubtitle struct {
 	response externalSubtitleDownloadResponse
 	storedAt time.Time
@@ -145,13 +133,11 @@ type openSubtitlesCachedSubtitle struct {
 }
 
 type openSubtitlesService struct {
-	client  *http.Client
-	now     func() time.Time
-	loginMu sync.Mutex
+	client *http.Client
+	now    func() time.Time
 
 	mu         sync.Mutex
 	baseURL    string
-	tokens     map[string]openSubtitlesTokenState
 	cache      map[string]openSubtitlesCachedSubtitle
 	cacheBytes int
 }
@@ -168,7 +154,6 @@ func newOpenSubtitlesService(cfg Config) *openSubtitlesService {
 	service := &openSubtitlesService{
 		baseURL: base,
 		now:     time.Now,
-		tokens:  map[string]openSubtitlesTokenState{},
 		cache:   map[string]openSubtitlesCachedSubtitle{},
 	}
 	service.client = &http.Client{
@@ -190,120 +175,33 @@ func (s *openSubtitlesService) currentBaseURL() string {
 	return s.baseURL
 }
 
-func openSubtitlesKeyHash(apiKey string) [32]byte {
-	return sha256.Sum256([]byte(strings.TrimSpace(apiKey)))
-}
-
-func (s *openSubtitlesService) cachedToken(userID, apiKey string) string {
-	if userID == "" || strings.TrimSpace(apiKey) == "" {
-		return ""
-	}
-	keyHash := openSubtitlesKeyHash(apiKey)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	state, ok := s.tokens[userID]
-	if !ok {
-		return ""
-	}
-	if state.keyHash != keyHash || s.now().Sub(state.tokenAt) >= openSubtitlesTokenLifetime {
-		delete(s.tokens, userID)
-		return ""
-	}
-	return state.token
-}
-
-func (s *openSubtitlesService) storeToken(userID, apiKey, token string) {
-	if userID == "" || token == "" || strings.TrimSpace(apiKey) == "" {
-		return
-	}
-	s.mu.Lock()
-	s.tokens[userID] = openSubtitlesTokenState{token: token, tokenAt: s.now(), keyHash: openSubtitlesKeyHash(apiKey)}
-	s.mu.Unlock()
-}
-
-func (s *openSubtitlesService) invalidateToken(userID string) {
-	if userID == "" {
-		return
-	}
-	s.mu.Lock()
-	delete(s.tokens, userID)
-	s.mu.Unlock()
-}
-
-func (s *openSubtitlesService) authenticate(ctx context.Context, userID, apiKey, username, password string, force bool) (string, error) {
+func (s *openSubtitlesService) verifyAPIKey(ctx context.Context, apiKey string) error {
 	apiKey = strings.TrimSpace(apiKey)
 	if apiKey == "" {
-		return "", errOpenSubtitlesKeyRequired
-	}
-	if !force {
-		if token := s.cachedToken(userID, apiKey); token != "" {
-			return token, nil
-		}
-	}
-	s.loginMu.Lock()
-	defer s.loginMu.Unlock()
-	if !force {
-		if token := s.cachedToken(userID, apiKey); token != "" {
-			return token, nil
-		}
-	}
-	login, err := s.login(ctx, apiKey, username, password)
-	if err != nil {
-		return "", err
-	}
-	s.storeToken(userID, apiKey, login.Token)
-	return login.Token, nil
-}
-
-func (s *openSubtitlesService) login(ctx context.Context, apiKey, username, password string) (openSubtitlesLoginRaw, error) {
-	apiKey = strings.TrimSpace(apiKey)
-	if apiKey == "" {
-		return openSubtitlesLoginRaw{}, errOpenSubtitlesKeyRequired
-	}
-	if strings.TrimSpace(username) == "" || password == "" {
-		return openSubtitlesLoginRaw{}, errOpenSubtitlesAuth
+		return errOpenSubtitlesKeyRequired
 	}
 	ctx, cancel := context.WithTimeout(ctx, openSubtitlesRequestTimeout)
 	defer cancel()
-	body, err := json.Marshal(map[string]string{"username": strings.TrimSpace(username), "password": password})
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(s.currentBaseURL(), "/")+"/api/v1/infos/formats", nil)
 	if err != nil {
-		return openSubtitlesLoginRaw{}, errOpenSubtitlesUnavailable
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(s.currentBaseURL(), "/")+"/api/v1/login", bytes.NewReader(body))
-	if err != nil {
-		return openSubtitlesLoginRaw{}, errOpenSubtitlesUnavailable
+		return errOpenSubtitlesUnavailable
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Api-Key", apiKey)
 	req.Header.Set("User-Agent", openSubtitlesUserAgent)
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return openSubtitlesLoginRaw{}, errOpenSubtitlesUnavailable
+		return errOpenSubtitlesUnavailable
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-			return openSubtitlesLoginRaw{}, errOpenSubtitlesAuth
-		}
-		return openSubtitlesLoginRaw{}, openSubtitlesStatusError(resp.StatusCode)
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	if resp.StatusCode == http.StatusOK {
+		return nil
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, openSubtitlesMaxLinkBody+1))
-	if err != nil || len(raw) > openSubtitlesMaxLinkBody {
-		return openSubtitlesLoginRaw{}, errOpenSubtitlesUnavailable
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return errOpenSubtitlesAuth
 	}
-	var login openSubtitlesLoginRaw
-	if err := json.Unmarshal(raw, &login); err != nil || strings.TrimSpace(login.Token) == "" {
-		return openSubtitlesLoginRaw{}, errOpenSubtitlesUnavailable
-	}
-	login.Token = strings.TrimSpace(login.Token)
-	if host := strings.ToLower(strings.TrimSpace(login.BaseURL)); host == "api.opensubtitles.com" || host == "vip-api.opensubtitles.com" {
-		s.mu.Lock()
-		s.baseURL = "https://" + host
-		s.mu.Unlock()
-	}
-	return login, nil
+	return openSubtitlesStatusError(resp.StatusCode)
 }
 
 func (s *openSubtitlesService) allowedURL(u *url.URL) bool {
@@ -382,8 +280,8 @@ func (s *openSubtitlesService) cachePut(key string, response externalSubtitleDow
 
 type openSubtitlesAccountStore interface {
 	Connected(ctx context.Context, userID string) (bool, error)
-	Save(ctx context.Context, userID string, usernameCiphertext, passwordCiphertext, apiKeyCiphertext []byte) error
-	Load(ctx context.Context, userID string) (usernameCiphertext, passwordCiphertext, apiKeyCiphertext []byte, ok bool, err error)
+	Save(ctx context.Context, userID string, apiKeyCiphertext []byte) error
+	Load(ctx context.Context, userID string) (apiKeyCiphertext []byte, ok bool, err error)
 	Delete(ctx context.Context, userID string) error
 }
 
@@ -406,38 +304,30 @@ func (s *postgresOpenSubtitlesAccountStore) Connected(ctx context.Context, userI
 	return connected, nil
 }
 
-func nullableBytes(value []byte) any {
-	if len(value) == 0 {
-		return nil
-	}
-	return value
-}
-
-func (s *postgresOpenSubtitlesAccountStore) Save(ctx context.Context, userID string, usernameCiphertext, passwordCiphertext, apiKeyCiphertext []byte) error {
+func (s *postgresOpenSubtitlesAccountStore) Save(ctx context.Context, userID string, apiKeyCiphertext []byte) error {
 	if s == nil || s.db == nil {
 		return errOpenSubtitlesStoreUnavailable
 	}
-	_, err := s.db.Exec(ctx, `INSERT INTO opensubtitles_accounts(user_id,username_ciphertext,password_ciphertext,api_key_ciphertext,updated_at)
-		VALUES($1,$2,$3,$4,now())
-		ON CONFLICT (user_id) DO UPDATE SET username_ciphertext=EXCLUDED.username_ciphertext,
-		password_ciphertext=EXCLUDED.password_ciphertext,api_key_ciphertext=EXCLUDED.api_key_ciphertext,updated_at=now()`,
-		userID, usernameCiphertext, passwordCiphertext, nullableBytes(apiKeyCiphertext))
+	_, err := s.db.Exec(ctx, `INSERT INTO opensubtitles_accounts(user_id,api_key_ciphertext,updated_at)
+		VALUES($1,$2,now())
+		ON CONFLICT (user_id) DO UPDATE SET api_key_ciphertext=EXCLUDED.api_key_ciphertext,updated_at=now()`,
+		userID, apiKeyCiphertext)
 	return err
 }
 
-func (s *postgresOpenSubtitlesAccountStore) Load(ctx context.Context, userID string) ([]byte, []byte, []byte, bool, error) {
+func (s *postgresOpenSubtitlesAccountStore) Load(ctx context.Context, userID string) ([]byte, bool, error) {
 	if s == nil || s.db == nil {
-		return nil, nil, nil, false, errOpenSubtitlesStoreUnavailable
+		return nil, false, errOpenSubtitlesStoreUnavailable
 	}
-	var usernameCiphertext, passwordCiphertext, apiKeyCiphertext []byte
-	err := s.db.QueryRow(ctx, `SELECT username_ciphertext,password_ciphertext,api_key_ciphertext FROM opensubtitles_accounts WHERE user_id=$1`, userID).Scan(&usernameCiphertext, &passwordCiphertext, &apiKeyCiphertext)
+	var apiKeyCiphertext []byte
+	err := s.db.QueryRow(ctx, `SELECT api_key_ciphertext FROM opensubtitles_accounts WHERE user_id=$1`, userID).Scan(&apiKeyCiphertext)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil, nil, false, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, nil, nil, false, err
+		return nil, false, err
 	}
-	return usernameCiphertext, passwordCiphertext, apiKeyCiphertext, true, nil
+	return apiKeyCiphertext, true, nil
 }
 
 func (s *postgresOpenSubtitlesAccountStore) Delete(ctx context.Context, userID string) error {
@@ -533,7 +423,7 @@ func openSubtitlesStatusError(status int) error {
 	}
 }
 
-func (s *openSubtitlesService) search(ctx context.Context, apiKey, token string, identity openSubtitlesIdentity, languages []string) ([]externalSubtitleCandidate, error) {
+func (s *openSubtitlesService) search(ctx context.Context, apiKey string, identity openSubtitlesIdentity, languages []string) ([]externalSubtitleCandidate, error) {
 	apiKey = strings.TrimSpace(apiKey)
 	if apiKey == "" {
 		return nil, errOpenSubtitlesKeyRequired
@@ -554,9 +444,6 @@ func (s *openSubtitlesService) search(ctx context.Context, apiKey, token string,
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Api-Key", apiKey)
 	req.Header.Set("User-Agent", openSubtitlesUserAgent)
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return nil, errOpenSubtitlesUnavailable
@@ -615,14 +502,14 @@ func (s *openSubtitlesService) search(ctx context.Context, apiKey, token string,
 	return candidates, nil
 }
 
-func (s *openSubtitlesService) download(ctx context.Context, apiKey, token string, fileID int64) ([]byte, string, error) {
+func (s *openSubtitlesService) download(ctx context.Context, apiKey string, fileID int64) ([]byte, string, error) {
 	apiKey = strings.TrimSpace(apiKey)
 	if apiKey == "" {
 		return nil, "", errOpenSubtitlesKeyRequired
 	}
 	ctx, cancel := context.WithTimeout(ctx, openSubtitlesRequestTimeout)
 	defer cancel()
-	link, fileName, err := s.requestDownloadLink(ctx, apiKey, fileID, token)
+	link, fileName, err := s.requestDownloadLink(ctx, apiKey, fileID)
 	if err != nil {
 		return nil, "", err
 	}
@@ -659,7 +546,7 @@ func (s *openSubtitlesService) download(ctx context.Context, apiKey, token strin
 	return data, fileName, nil
 }
 
-func (s *openSubtitlesService) requestDownloadLink(ctx context.Context, apiKey string, fileID int64, token string) (string, string, error) {
+func (s *openSubtitlesService) requestDownloadLink(ctx context.Context, apiKey string, fileID int64) (string, string, error) {
 	baseURL := s.currentBaseURL()
 	body, err := json.Marshal(map[string]int64{"file_id": fileID})
 	if err != nil {
@@ -673,9 +560,6 @@ func (s *openSubtitlesService) requestDownloadLink(ctx context.Context, apiKey s
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Api-Key", apiKey)
 	req.Header.Set("User-Agent", openSubtitlesUserAgent)
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return "", "", errOpenSubtitlesUnavailable
@@ -883,30 +767,6 @@ func (a *API) openSubtitlesStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, status)
 }
 
-func validOpenSubtitlesUsername(value string) bool {
-	if value == "" || utf8.RuneCountInString(value) > 120 || !utf8.ValidString(value) {
-		return false
-	}
-	for _, r := range value {
-		if r < 0x20 || r == 0x7f {
-			return false
-		}
-	}
-	return true
-}
-
-func validOpenSubtitlesPassword(value string) bool {
-	if len(value) == 0 || len(value) > 256 || !utf8.ValidString(value) {
-		return false
-	}
-	for _, r := range value {
-		if r == 0 || r == '\r' || r == '\n' {
-			return false
-		}
-	}
-	return true
-}
-
 func validOpenSubtitlesAPIKey(value string) bool {
 	value = strings.TrimSpace(value)
 	if len(value) < 8 || len(value) > 256 || !utf8.ValidString(value) {
@@ -926,53 +786,34 @@ func (a *API) connectOpenSubtitles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
-		APIKey   string `json:"apiKey"`
+		APIKey string `json:"apiKey"`
 	}
 	if decodeJSON(w, r, &input) != nil {
 		writeError(w, http.StatusBadRequest, "INVALID_INPUT", "La solicitud de conexión no es válida")
 		return
 	}
-	username := strings.TrimSpace(input.Username)
-	if !validOpenSubtitlesUsername(username) || !validOpenSubtitlesPassword(input.Password) {
-		writeError(w, http.StatusBadRequest, "INVALID_INPUT", "Introduce un usuario y una contraseña válidos de OpenSubtitles")
-		return
-	}
-	personalKey := strings.TrimSpace(input.APIKey)
-	if !validOpenSubtitlesAPIKey(personalKey) {
+	apiKey := strings.TrimSpace(input.APIKey)
+	if !validOpenSubtitlesAPIKey(apiKey) {
 		writeError(w, http.StatusBadRequest, "INVALID_INPUT", "Introduce una clave API válida de OpenSubtitles")
 		return
 	}
-	apiKey := personalKey
 	ctx, cancel := requestContext(r, 15*time.Second)
 	defer cancel()
 	userID := requestSession(r).User.ID
-	if _, err := a.subtitles.authenticate(ctx, userID, apiKey, username, input.Password, true); err != nil {
+	if err := a.subtitles.verifyAPIKey(ctx, apiKey); err != nil {
 		if errors.Is(err, errOpenSubtitlesAuth) {
-			writeError(w, http.StatusBadRequest, "OPENSUBTITLES_INVALID_CREDENTIALS", "Usuario, contraseña o clave API de OpenSubtitles incorrectos")
+			writeError(w, http.StatusBadRequest, "OPENSUBTITLES_INVALID_CREDENTIALS", "Clave API de OpenSubtitles incorrecta")
 			return
 		}
 		writeExternalSubtitleError(w, err)
 		return
 	}
-	usernameCipher, err := encryptOpenSubtitlesCredential(a.cfg.EncryptionKey, userID, "username", []byte(username))
+	apiKeyCipher, err := encryptOpenSubtitlesCredential(a.cfg.EncryptionKey, userID, "apiKey", []byte(apiKey))
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "INTEGRATION_STORE_UNAVAILABLE", "No se pudo guardar la cuenta de OpenSubtitles.")
 		return
 	}
-	passwordCipher, err := encryptOpenSubtitlesCredential(a.cfg.EncryptionKey, userID, "password", []byte(input.Password))
-	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "INTEGRATION_STORE_UNAVAILABLE", "No se pudo guardar la cuenta de OpenSubtitles.")
-		return
-	}
-	apiKeyCipher, err := encryptOpenSubtitlesCredential(a.cfg.EncryptionKey, userID, "apiKey", []byte(personalKey))
-	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "INTEGRATION_STORE_UNAVAILABLE", "No se pudo guardar la cuenta de OpenSubtitles.")
-		return
-	}
-	if err := a.openSubtitlesAccounts.Save(ctx, userID, usernameCipher, passwordCipher, apiKeyCipher); err != nil {
-		a.subtitles.invalidateToken(userID)
+	if err := a.openSubtitlesAccounts.Save(ctx, userID, apiKeyCipher); err != nil {
 		writeError(w, http.StatusServiceUnavailable, "INTEGRATION_STORE_UNAVAILABLE", "No se pudo guardar la cuenta de OpenSubtitles.")
 		return
 	}
@@ -992,92 +833,48 @@ func (a *API) disconnectOpenSubtitles(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "INTEGRATION_STORE_UNAVAILABLE", "No se pudo desconectar OpenSubtitles.")
 		return
 	}
-	if a.subtitles != nil {
-		a.subtitles.invalidateToken(userID)
-	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (a *API) loadOpenSubtitlesCredentials(ctx context.Context, userID string) (username, password, apiKey string, err error) {
+func (a *API) loadOpenSubtitlesCredentials(ctx context.Context, userID string) (string, error) {
 	if a.openSubtitlesAccounts == nil {
-		return "", "", "", errOpenSubtitlesStoreUnavailable
+		return "", errOpenSubtitlesStoreUnavailable
 	}
-	usernameCipher, passwordCipher, apiKeyCipher, ok, err := a.openSubtitlesAccounts.Load(ctx, userID)
+	apiKeyCipher, ok, err := a.openSubtitlesAccounts.Load(ctx, userID)
 	if err != nil {
-		return "", "", "", errOpenSubtitlesStoreUnavailable
+		return "", errOpenSubtitlesStoreUnavailable
 	}
-	if !ok || len(usernameCipher) == 0 || len(passwordCipher) == 0 {
-		return "", "", "", errOpenSubtitlesNotConnected
-	}
-	usernameBytes, err := decryptOpenSubtitlesCredential(a.cfg.EncryptionKey, userID, "username", usernameCipher)
-	if err != nil {
-		return "", "", "", errOpenSubtitlesNotConnected
-	}
-	passwordBytes, err := decryptOpenSubtitlesCredential(a.cfg.EncryptionKey, userID, "password", passwordCipher)
-	if err != nil {
-		return "", "", "", errOpenSubtitlesNotConnected
+	if !ok {
+		return "", errOpenSubtitlesNotConnected
 	}
 	if len(apiKeyCipher) == 0 {
-		return "", "", "", errOpenSubtitlesKeyRequired
+		return "", errOpenSubtitlesKeyRequired
 	}
-	apiKeyBytes, decryptErr := decryptOpenSubtitlesCredential(a.cfg.EncryptionKey, userID, "apiKey", apiKeyCipher)
-	if decryptErr != nil {
-		return "", "", "", errOpenSubtitlesNotConnected
-	}
-	apiKey = strings.TrimSpace(string(apiKeyBytes))
-	if apiKey == "" {
-		return "", "", "", errOpenSubtitlesKeyRequired
-	}
-	return string(usernameBytes), string(passwordBytes), apiKey, nil
-}
-
-func (a *API) openSubtitlesSession(ctx context.Context, userID string, force bool) (apiKey, token string, err error) {
-	username, password, apiKey, err := a.loadOpenSubtitlesCredentials(ctx, userID)
+	apiKeyBytes, err := decryptOpenSubtitlesCredential(a.cfg.EncryptionKey, userID, "apiKey", apiKeyCipher)
 	if err != nil {
-		return "", "", err
+		return "", errOpenSubtitlesNotConnected
 	}
-	token, err = a.subtitles.authenticate(ctx, userID, apiKey, username, password, force)
-	return apiKey, token, err
+	apiKey := strings.TrimSpace(string(apiKeyBytes))
+	if apiKey == "" {
+		return "", errOpenSubtitlesKeyRequired
+	}
+	return apiKey, nil
 }
 
 func (a *API) searchOpenSubtitlesAsUser(ctx context.Context, userID string, identity openSubtitlesIdentity, languages []string) ([]externalSubtitleCandidate, error) {
-	apiKey, token, err := a.openSubtitlesSession(ctx, userID, false)
+	apiKey, err := a.loadOpenSubtitlesCredentials(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
-	items, err := a.subtitles.search(ctx, apiKey, token, identity, languages)
-	if errors.Is(err, errOpenSubtitlesAuth) {
-		a.subtitles.invalidateToken(userID)
-		apiKey, token, err = a.openSubtitlesSession(ctx, userID, true)
-		if err != nil {
-			return nil, err
-		}
-		items, err = a.subtitles.search(ctx, apiKey, token, identity, languages)
-		if errors.Is(err, errOpenSubtitlesAuth) {
-			a.subtitles.invalidateToken(userID)
-		}
-	}
-	return items, err
+	return a.subtitles.search(ctx, apiKey, identity, languages)
 }
 
 func (a *API) downloadOpenSubtitlesAsUser(ctx context.Context, userID string, fileID int64) ([]byte, string, error) {
-	apiKey, token, err := a.openSubtitlesSession(ctx, userID, false)
+	apiKey, err := a.loadOpenSubtitlesCredentials(ctx, userID)
 	if err != nil {
 		return nil, "", err
 	}
-	data, fileName, err := a.subtitles.download(ctx, apiKey, token, fileID)
-	if errors.Is(err, errOpenSubtitlesAuth) {
-		a.subtitles.invalidateToken(userID)
-		apiKey, token, err = a.openSubtitlesSession(ctx, userID, true)
-		if err != nil {
-			return nil, "", err
-		}
-		data, fileName, err = a.subtitles.download(ctx, apiKey, token, fileID)
-		if errors.Is(err, errOpenSubtitlesAuth) {
-			a.subtitles.invalidateToken(userID)
-		}
-	}
-	return data, fileName, err
+	return a.subtitles.download(ctx, apiKey, fileID)
 }
 
 func (a *API) searchExternalSubtitles(w http.ResponseWriter, r *http.Request) {
@@ -1356,7 +1153,7 @@ func writeExternalSubtitleError(w http.ResponseWriter, err error) {
 	case errors.Is(err, errOpenSubtitlesKeyRequired):
 		writeError(w, http.StatusConflict, "OPENSUBTITLES_KEY_REQUIRED", "Introduce tu clave API de OpenSubtitles en Ajustes → Cuenta")
 	case errors.Is(err, errOpenSubtitlesAuth):
-		writeError(w, http.StatusConflict, "OPENSUBTITLES_REAUTH", "Vuelve a conectar tu cuenta de OpenSubtitles en Ajustes → Cuenta")
+		writeError(w, http.StatusConflict, "OPENSUBTITLES_REAUTH", "OpenSubtitles rechazó la autenticación. Revisa tu clave API o vuelve a conectar tu cuenta en Ajustes → Cuenta")
 	case errors.Is(err, errOpenSubtitlesStoreUnavailable):
 		writeError(w, http.StatusServiceUnavailable, "INTEGRATION_STORE_UNAVAILABLE", "No se pudo acceder a la cuenta de OpenSubtitles")
 	case errors.Is(err, errOpenSubtitlesQuota):

@@ -16,42 +16,42 @@ import (
 )
 
 type memoryOpenSubtitlesAccounts struct {
-	mu       sync.Mutex
-	accounts map[string][3][]byte
+	mu      sync.Mutex
+	entries map[string][]byte
 }
 
 func newMemoryOpenSubtitlesAccounts() *memoryOpenSubtitlesAccounts {
-	return &memoryOpenSubtitlesAccounts{accounts: map[string][3][]byte{}}
+	return &memoryOpenSubtitlesAccounts{entries: map[string][]byte{}}
 }
 
 func (m *memoryOpenSubtitlesAccounts) Connected(_ context.Context, userID string) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	_, ok := m.accounts[userID]
+	_, ok := m.entries[userID]
 	return ok, nil
 }
 
-func (m *memoryOpenSubtitlesAccounts) Save(_ context.Context, userID string, usernameCiphertext, passwordCiphertext, apiKeyCiphertext []byte) error {
+func (m *memoryOpenSubtitlesAccounts) Save(_ context.Context, userID string, apiKeyCiphertext []byte) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.accounts[userID] = [3][]byte{append([]byte(nil), usernameCiphertext...), append([]byte(nil), passwordCiphertext...), append([]byte(nil), apiKeyCiphertext...)}
+	m.entries[userID] = append([]byte(nil), apiKeyCiphertext...)
 	return nil
 }
 
-func (m *memoryOpenSubtitlesAccounts) Load(_ context.Context, userID string) ([]byte, []byte, []byte, bool, error) {
+func (m *memoryOpenSubtitlesAccounts) Load(_ context.Context, userID string) ([]byte, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	entry, ok := m.accounts[userID]
+	entry, ok := m.entries[userID]
 	if !ok {
-		return nil, nil, nil, false, nil
+		return nil, false, nil
 	}
-	return append([]byte(nil), entry[0]...), append([]byte(nil), entry[1]...), append([]byte(nil), entry[2]...), true, nil
+	return append([]byte(nil), entry...), true, nil
 }
 
 func (m *memoryOpenSubtitlesAccounts) Delete(_ context.Context, userID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	delete(m.accounts, userID)
+	delete(m.entries, userID)
 	return nil
 }
 
@@ -66,35 +66,24 @@ func subtitleTestPlayback(id, owner string) *playback {
 	}
 }
 
-func configureSubtitles(a *API, baseURL string) {
-	a.cfg.OpenSubtitlesBaseURL = baseURL
-	a.subtitles = newOpenSubtitlesService(a.cfg)
-}
-
 func addSubtitleTestPlayback(a *API, p *playback) {
 	a.private.mu.Lock()
 	a.private.playbacks[p.ID] = p
 	a.private.mu.Unlock()
 }
 
-func seedOpenSubtitlesAccount(t *testing.T, a *API, store *memoryOpenSubtitlesAccounts, userID, username, password string, apiKey ...string) {
+func configureSubtitles(a *API, baseURL string) {
+	a.cfg.OpenSubtitlesBaseURL = baseURL
+	a.subtitles = newOpenSubtitlesService(a.cfg)
+}
+
+func seedOpenSubtitlesAccount(t *testing.T, a *API, store *memoryOpenSubtitlesAccounts, userID, apiKey string) {
 	t.Helper()
-	usernameCipher, err := encryptOpenSubtitlesCredential(a.cfg.EncryptionKey, userID, "username", []byte(username))
+	apiKeyCipher, err := encryptOpenSubtitlesCredential(a.cfg.EncryptionKey, userID, "apiKey", []byte(apiKey))
 	if err != nil {
 		t.Fatal(err)
 	}
-	passwordCipher, err := encryptOpenSubtitlesCredential(a.cfg.EncryptionKey, userID, "password", []byte(password))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var apiKeyCipher []byte
-	if len(apiKey) > 0 && apiKey[0] != "" {
-		apiKeyCipher, err = encryptOpenSubtitlesCredential(a.cfg.EncryptionKey, userID, "apiKey", []byte(apiKey[0]))
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := store.Save(context.Background(), userID, usernameCipher, passwordCipher, apiKeyCipher); err != nil {
+	if err := store.Save(context.Background(), userID, apiKeyCipher); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -109,16 +98,10 @@ func TestExternalSubtitleSearchAndDownloadUseSanitizedContract(t *testing.T) {
 			t.Fatalf("missing OpenSubtitles headers: %v", r.Header)
 		}
 		switch r.URL.Path {
-		case "/api/v1/login":
-			raw, _ := io.ReadAll(r.Body)
-			if !strings.Contains(string(raw), `"username":"usuario"`) || !strings.Contains(string(raw), `"password":"secreto"`) {
-				t.Fatalf("unexpected login payload")
-			}
-			return jsonResponse(http.StatusOK, `{"token":"jwt-1","base_url":"open.subtitles.test"}`), nil
 		case "/api/v1/subtitles":
 			searchSeen.Add(1)
-			if r.Header.Get("Authorization") != "Bearer jwt-1" {
-				t.Fatalf("search did not use the user's OpenSubtitles token")
+			if r.Header.Get("Authorization") != "" {
+				t.Fatalf("API-key-only search sent Authorization")
 			}
 			q := r.URL.Query()
 			if q.Get("type") != "episode" || q.Get("parent_imdb_id") != "123456" || q.Get("season_number") != "2" || q.Get("episode_number") != "3" || q.Get("languages") != "en,es" {
@@ -127,7 +110,7 @@ func TestExternalSubtitleSearchAndDownloadUseSanitizedContract(t *testing.T) {
 			return jsonResponse(http.StatusOK, `{"data":[{"attributes":{"language":"spa","download_count":42,"hearing_impaired":false,"foreign_parts_only":false,"release":"Serie S02E03 [1080p]","files":[{"file_id":456,"file_name":"serie.s02e03.srt"}]}},{"attributes":{"language":"eng","release":"Other","files":[]}}]}`), nil
 		case "/api/v1/download":
 			downloadSeen.Add(1)
-			if r.Method != http.MethodPost || r.Header.Get("Api-Key") != "test-key" || r.Header.Get("Authorization") != "Bearer jwt-1" {
+			if r.Method != http.MethodPost || r.Header.Get("Api-Key") != "test-key" || r.Header.Get("Authorization") != "" {
 				t.Fatalf("unexpected download request: %s %v", r.Method, r.Header)
 			}
 			raw, _ := io.ReadAll(r.Body)
@@ -150,7 +133,7 @@ func TestExternalSubtitleSearchAndDownloadUseSanitizedContract(t *testing.T) {
 	accounts := newMemoryOpenSubtitlesAccounts()
 	a.openSubtitlesAccounts = accounts
 	configureSubtitles(a, "https://open.subtitles.test")
-	seedOpenSubtitlesAccount(t, a, accounts, "owner", "usuario", "secreto", "test-key")
+	seedOpenSubtitlesAccount(t, a, accounts, "owner", "test-key")
 	p := subtitleTestPlayback("playback-ext", "owner")
 	addSubtitleTestPlayback(a, p)
 
@@ -211,12 +194,11 @@ func TestExternalSubtitleSearchAndDownloadUseSanitizedContract(t *testing.T) {
 
 func TestOpenSubtitlesAccountConnectionIsPerUserAndEncrypted(t *testing.T) {
 	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		if r.URL.Path == "/api/v1/login" {
-			raw, _ := io.ReadAll(r.Body)
-			if !strings.Contains(string(raw), `"username":"usuario"`) || r.Header.Get("Api-Key") != "test-api-key" {
-				t.Fatalf("unexpected login request: %s %v", raw, r.Header)
+		if r.URL.Path == "/api/v1/infos/formats" {
+			if r.Header.Get("Api-Key") != "test-api-key" || r.Header.Get("Authorization") != "" {
+				t.Fatalf("unexpected key verification headers: %v", r.Header)
 			}
-			return jsonResponse(http.StatusOK, `{"token":"jwt-1","base_url":"open.subtitles.test"}`), nil
+			return jsonResponse(http.StatusOK, `{"data":{}}`), nil
 		}
 		return nil, nil
 	})}
@@ -225,22 +207,22 @@ func TestOpenSubtitlesAccountConnectionIsPerUserAndEncrypted(t *testing.T) {
 	a.openSubtitlesAccounts = accounts
 	configureSubtitles(a, "https://open.subtitles.test")
 
-	connect := sessionRequest(http.MethodPost, "/api/v1/integrations/opensubtitles", "owner", strings.NewReader(`{"username":" usuario ","password":"secreto","apiKey":"test-api-key"}`))
+	connect := sessionRequest(http.MethodPost, "/api/v1/integrations/opensubtitles", "owner", strings.NewReader(`{"apiKey":"test-api-key"}`))
 	connectResponse := httptest.NewRecorder()
 	a.connectOpenSubtitles(connectResponse, connect)
 	if connectResponse.Code != http.StatusOK || !strings.Contains(connectResponse.Body.String(), `"connected":true`) {
 		t.Fatalf("connect returned %d: %s", connectResponse.Code, connectResponse.Body.String())
 	}
-	usernameCipher, passwordCipher, apiKeyCipher, ok, err := accounts.Load(context.Background(), "owner")
-	if err != nil || !ok {
-		t.Fatalf("credentials were not stored: ok=%v err=%v", ok, err)
+	apiKeyCipher, ok, err := accounts.Load(context.Background(), "owner")
+	if err != nil || !ok || len(apiKeyCipher) == 0 {
+		t.Fatalf("API key was not stored: ok=%v err=%v", ok, err)
 	}
-	if bytes.Contains(usernameCipher, []byte("usuario")) || bytes.Contains(passwordCipher, []byte("secreto")) || len(apiKeyCipher) == 0 {
-		t.Fatal("stored credentials were not encrypted or personal API key missing")
+	if bytes.Contains(apiKeyCipher, []byte("test-api-key")) {
+		t.Fatal("stored API key was not encrypted")
 	}
 	statusResponse := httptest.NewRecorder()
 	a.openSubtitlesStatus(statusResponse, sessionRequest(http.MethodGet, "/api/v1/integrations/opensubtitles", "owner", nil))
-	if statusResponse.Code != http.StatusOK || !strings.Contains(statusResponse.Body.String(), `"state":"connected"`) || strings.Contains(statusResponse.Body.String(), "usuario") {
+	if statusResponse.Code != http.StatusOK || !strings.Contains(statusResponse.Body.String(), `"state":"connected"`) || strings.Contains(statusResponse.Body.String(), "test-api-key") {
 		t.Fatalf("unexpected status: %d %s", statusResponse.Code, statusResponse.Body.String())
 	}
 	otherStatus := httptest.NewRecorder()
@@ -261,44 +243,10 @@ func TestOpenSubtitlesAccountConnectionIsPerUserAndEncrypted(t *testing.T) {
 	}
 }
 
-func TestOpenSubtitlesInvalidCredentialsDoNotExpireWebSession(t *testing.T) {
+func TestOpenSubtitlesInvalidAPIKeyDoesNotExpireWebSession(t *testing.T) {
 	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		if r.URL.Path == "/api/v1/login" {
+		if r.URL.Path == "/api/v1/infos/formats" {
 			return jsonResponse(http.StatusUnauthorized, `{"message":"invalid"}`), nil
-		}
-		return nil, nil
-	})}
-	a := testAPI(client)
-	a.openSubtitlesAccounts = newMemoryOpenSubtitlesAccounts()
-	configureSubtitles(a, "https://open.subtitles.test")
-	req := sessionRequest(http.MethodPost, "/api/v1/integrations/opensubtitles", "owner", strings.NewReader(`{"username":"usuario","password":"mal","apiKey":"test-api-key"}`))
-	rec := httptest.NewRecorder()
-	a.connectOpenSubtitles(rec, req)
-	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "OPENSUBTITLES_INVALID_CREDENTIALS") {
-		t.Fatalf("unexpected invalid-credentials response: %d %s", rec.Code, rec.Body.String())
-	}
-}
-
-func TestExternalSubtitleDownloadRetriesAuthenticationWithFreshLogin(t *testing.T) {
-	var loginCalls, downloadCalls atomic.Int32
-	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		switch r.URL.Path {
-		case "/api/v1/login":
-			call := loginCalls.Add(1)
-			return jsonResponse(http.StatusOK, `{"token":"jwt-`+string(rune('0'+int(call)))+`","base_url":"open.subtitles.test"}`), nil
-		case "/api/v1/download":
-			call := downloadCalls.Add(1)
-			if call == 1 {
-				return jsonResponse(http.StatusUnauthorized, `{"message":"unauthorized"}`), nil
-			}
-			if r.Header.Get("Authorization") != "Bearer jwt-2" {
-				t.Fatalf("retry did not use refreshed token: %q", r.Header.Get("Authorization"))
-			}
-			return jsonResponse(http.StatusOK, `{"link":"https://open.subtitles.test/sub.srt","file_name":"sub.srt"}`), nil
-		case "/sub.srt":
-			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("1\n00:00:01,000 --> 00:00:02,000\nHola\n")), Request: r}, nil
-		default:
-			t.Fatalf("unexpected path %s", r.URL.Path)
 		}
 		return nil, nil
 	})}
@@ -306,21 +254,21 @@ func TestExternalSubtitleDownloadRetriesAuthenticationWithFreshLogin(t *testing.
 	accounts := newMemoryOpenSubtitlesAccounts()
 	a.openSubtitlesAccounts = accounts
 	configureSubtitles(a, "https://open.subtitles.test")
-	seedOpenSubtitlesAccount(t, a, accounts, "owner", "usuario", "secreto", "key")
-	data, name, err := a.downloadOpenSubtitlesAsUser(context.Background(), "owner", 77)
-	if err != nil {
-		t.Fatal(err)
+	req := sessionRequest(http.MethodPost, "/api/v1/integrations/opensubtitles", "owner", strings.NewReader(`{"apiKey":"bad-api-key"}`))
+	rec := httptest.NewRecorder()
+	a.connectOpenSubtitles(rec, req)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "OPENSUBTITLES_INVALID_CREDENTIALS") {
+		t.Fatalf("unexpected invalid-key response: %d %s", rec.Code, rec.Body.String())
 	}
-	if name != "sub.srt" || !strings.Contains(string(data), "Hola") || loginCalls.Load() != 2 || downloadCalls.Load() != 2 {
-		t.Fatalf("unexpected login/download result: name=%q data=%q login=%d download=%d", name, data, loginCalls.Load(), downloadCalls.Load())
+	connected, _ := accounts.Connected(context.Background(), "owner")
+	if connected {
+		t.Fatal("invalid API key was stored")
 	}
 }
 
 func TestExternalSubtitleEndpointsAuthorizeOwnershipAndMapLimits(t *testing.T) {
 	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		switch r.URL.Path {
-		case "/api/v1/login":
-			return jsonResponse(http.StatusOK, `{"token":"jwt-1","base_url":"open.subtitles.test"}`), nil
 		case "/api/v1/subtitles":
 			return jsonResponse(http.StatusOK, `{"data":[]}`), nil
 		case "/api/v1/download":
@@ -332,7 +280,7 @@ func TestExternalSubtitleEndpointsAuthorizeOwnershipAndMapLimits(t *testing.T) {
 	accounts := newMemoryOpenSubtitlesAccounts()
 	a.openSubtitlesAccounts = accounts
 	configureSubtitles(a, "https://open.subtitles.test")
-	seedOpenSubtitlesAccount(t, a, accounts, "owner", "usuario", "secreto", "key")
+	seedOpenSubtitlesAccount(t, a, accounts, "owner", "test-api-key")
 	p := subtitleTestPlayback("playback-owner", "owner")
 	addSubtitleTestPlayback(a, p)
 
@@ -360,7 +308,7 @@ func TestExternalSubtitleEndpointsAuthorizeOwnershipAndMapLimits(t *testing.T) {
 		t.Fatalf("empty search returned %d: %s", emptyResponse.Code, emptyResponse.Body.String())
 	}
 
-	// A user without a connected account receives an actionable conflict, not a session error.
+	// A user without a connected API key receives an actionable conflict, not a session error.
 	p2 := subtitleTestPlayback("playback-unconnected", "other")
 	addSubtitleTestPlayback(a, p2)
 	unconnected := sessionRequest(http.MethodPost, "/api/v1/playbacks/"+p2.ID+"/subtitles/search", "other", strings.NewReader(`{"languages":["es"]}`))
@@ -395,8 +343,6 @@ func TestExternalSubtitleAutoReusesEpisodeSubtitleAcrossPlaybacks(t *testing.T) 
 	var downloads, searches atomic.Int32
 	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		switch r.URL.Path {
-		case "/api/v1/login":
-			return jsonResponse(http.StatusOK, `{"token":"jwt-1","base_url":"open.subtitles.test"}`), nil
 		case "/api/v1/subtitles":
 			searches.Add(1)
 			if r.URL.Query().Get("languages") != "es" || r.URL.Query().Get("parent_imdb_id") != "123456" || r.URL.Query().Get("season_number") != "2" || r.URL.Query().Get("episode_number") != "3" {
@@ -415,7 +361,7 @@ func TestExternalSubtitleAutoReusesEpisodeSubtitleAcrossPlaybacks(t *testing.T) 
 	accounts := newMemoryOpenSubtitlesAccounts()
 	a.openSubtitlesAccounts = accounts
 	configureSubtitles(a, "https://open.subtitles.test")
-	seedOpenSubtitlesAccount(t, a, accounts, "owner", "usuario", "secreto", "key")
+	seedOpenSubtitlesAccount(t, a, accounts, "owner", "test-api-key")
 	p1 := subtitleTestPlayback("playback-version-1", "owner")
 	p1.Assets = map[string]string{"root": "https://provider.example/movie-1.mkv"}
 	p2 := subtitleTestPlayback("playback-version-2", "owner")
@@ -467,18 +413,27 @@ func TestOpenSubtitlesCandidateSelectionPrefersRequestedVariant(t *testing.T) {
 	}
 }
 
-func TestOpenSubtitlesConnectAndSearchUsePersonalKeyWhenServerKeyMissing(t *testing.T) {
-	var searchSeen atomic.Int32
+func TestOpenSubtitlesAPIKeyOnlyConnectionSearchesAndDownloadsAnonymously(t *testing.T) {
+	var verifyCalls, searchCalls, downloadCalls atomic.Int32
 	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		if r.Header.Get("Api-Key") != "personal-key-123" {
-			t.Fatalf("expected personal API key, got %q on %s", r.Header.Get("Api-Key"), r.URL.Path)
+		if r.URL.Path != "/s01e01.srt" && r.Header.Get("Api-Key") != "only-key-123" {
+			t.Fatalf("unexpected API key on %s: %q", r.URL.Path, r.Header.Get("Api-Key"))
+		}
+		if r.Header.Get("Authorization") != "" {
+			t.Fatalf("unexpected Authorization on %s", r.URL.Path)
 		}
 		switch r.URL.Path {
-		case "/api/v1/login":
-			return jsonResponse(http.StatusOK, `{"token":"jwt-personal","base_url":"open.subtitles.test"}`), nil
+		case "/api/v1/infos/formats":
+			verifyCalls.Add(1)
+			return jsonResponse(http.StatusOK, `{"data":{}}`), nil
 		case "/api/v1/subtitles":
-			searchSeen.Add(1)
-			return jsonResponse(http.StatusOK, `{"data":[]}`), nil
+			searchCalls.Add(1)
+			return jsonResponse(http.StatusOK, `{"data":[{"attributes":{"language":"es","download_count":10,"release":"S01E01","files":[{"file_id":99,"file_name":"s01e01.srt"}]}}]}`), nil
+		case "/api/v1/download":
+			downloadCalls.Add(1)
+			return jsonResponse(http.StatusOK, `{"link":"https://open.subtitles.test/s01e01.srt","file_name":"s01e01.srt"}`), nil
+		case "/s01e01.srt":
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("1\n00:00:01,000 --> 00:00:02,000\nHola\n")), Request: r}, nil
 		}
 		return nil, nil
 	})}
@@ -486,24 +441,38 @@ func TestOpenSubtitlesConnectAndSearchUsePersonalKeyWhenServerKeyMissing(t *test
 	accounts := newMemoryOpenSubtitlesAccounts()
 	a.openSubtitlesAccounts = accounts
 	configureSubtitles(a, "https://open.subtitles.test")
-	connect := sessionRequest(http.MethodPost, "/api/v1/integrations/opensubtitles", "owner", strings.NewReader(`{"username":"usuario","password":"secreto","apiKey":"personal-key-123"}`))
+	connect := sessionRequest(http.MethodPost, "/api/v1/integrations/opensubtitles", "owner", strings.NewReader(`{"apiKey":"only-key-123"}`))
 	connectResponse := httptest.NewRecorder()
 	a.connectOpenSubtitles(connectResponse, connect)
 	if connectResponse.Code != http.StatusOK || !strings.Contains(connectResponse.Body.String(), `"connected":true`) {
-		t.Fatalf("personal-key connect returned %d: %s", connectResponse.Code, connectResponse.Body.String())
+		t.Fatalf("api-key-only connect returned %d: %s", connectResponse.Code, connectResponse.Body.String())
 	}
-	_, _, apiKeyCipher, ok, err := accounts.Load(context.Background(), "owner")
-	if err != nil || !ok || len(apiKeyCipher) == 0 || bytes.Contains(apiKeyCipher, []byte("personal-key-123")) {
-		t.Fatalf("personal API key was not stored encrypted: ok=%v len=%d err=%v", ok, len(apiKeyCipher), err)
+	apiKeyCipher, ok, err := accounts.Load(context.Background(), "owner")
+	if err != nil || !ok || len(apiKeyCipher) == 0 || bytes.Contains(apiKeyCipher, []byte("only-key-123")) {
+		t.Fatalf("unexpected stored key-only credentials: ok=%v len=%d err=%v", ok, len(apiKeyCipher), err)
 	}
-	p := subtitleTestPlayback("playback-personal", "owner")
+	if verifyCalls.Load() != 1 {
+		t.Fatalf("API key was not verified")
+	}
+	p := subtitleTestPlayback("playback-key-only", "owner")
 	addSubtitleTestPlayback(a, p)
 	search := sessionRequest(http.MethodPost, "/api/v1/playbacks/"+p.ID+"/subtitles/search", "owner", strings.NewReader(`{"languages":["es"]}`))
 	search.SetPathValue("id", p.ID)
 	searchResponse := httptest.NewRecorder()
 	a.searchExternalSubtitles(searchResponse, search)
-	if searchResponse.Code != http.StatusOK || searchSeen.Load() != 1 {
-		t.Fatalf("personal-key search returned %d %s", searchResponse.Code, searchResponse.Body.String())
+	if searchResponse.Code != http.StatusOK || searchCalls.Load() != 1 {
+		t.Fatalf("key-only search returned %d %s", searchResponse.Code, searchResponse.Body.String())
+	}
+	var body externalSubtitleSearchResponse
+	if err := json.Unmarshal(searchResponse.Body.Bytes(), &body); err != nil || len(body.Results) != 1 {
+		t.Fatalf("unexpected key-only search body: %s (%v)", searchResponse.Body.String(), err)
+	}
+	download := sessionRequest(http.MethodPost, "/api/v1/playbacks/"+p.ID+"/subtitles/download", "owner", strings.NewReader(`{"candidateId":"`+body.Results[0].ID+`"}`))
+	download.SetPathValue("id", p.ID)
+	downloadResponse := httptest.NewRecorder()
+	a.downloadExternalSubtitle(downloadResponse, download)
+	if downloadResponse.Code != http.StatusOK || downloadCalls.Load() != 1 {
+		t.Fatalf("key-only download returned %d %s", downloadResponse.Code, downloadResponse.Body.String())
 	}
 }
 
