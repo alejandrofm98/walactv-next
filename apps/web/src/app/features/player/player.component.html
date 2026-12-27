@@ -2,7 +2,39 @@
       <header><a class="brand" href="/" aria-label="WalacTV, ir a Inicio" (click)="openHome($event)"><span class="brand-mark"><img src="/logo.png" alt="" width="36" height="19"></span><span>walac<span>tv</span></span></a></header>
       <section class="player-content" [attr.aria-busy]="loading() || transcodeBusy()">
         @if (playbackState.kind() === 'live') { <button class="back-link" (click)="exit()"><svg aria-hidden="true"><use href="/icons.svg#arrow-left"/></svg><span>Volver al catálogo</span></button> }
-        @if (playbackState.kind() === 'live') { <div class="player-title"><div><h1>{{ playbackState.title() }}</h1><div class="live-title-meta"><small class="live-state" role="status">{{ liveStateLabel() }}</small>@if (liveChannelPositionLabel(); as position) { <small class="live-channel-position">{{ position }}</small> }</div>@if (mediaChips().length) { <div class="media-tech" role="status" aria-label="Calidad y formato"><span class="media-tech-label">Calidad</span>@for (chip of mediaChips(); track $index) { <span class="media-tech-chip">{{ chip }}</span> }</div> }</div><span class="live-badge"><i></i> En directo</span></div> }
+        @if (playbackState.kind() === 'live') {
+          <div class="player-title" [class.is-event]="!!liveEventActive()">
+            <div class="live-title-main">
+              @if (liveEventActive(); as event) {
+                <p class="live-event-kicker">
+                  <span>{{ event.sport }}</span>
+                  @if (event.competition) { <i aria-hidden="true"></i><span>{{ event.competition }}</span> }
+                  @if (event.competitionStage) { <i aria-hidden="true"></i><span>{{ event.competitionStage }}</span> }
+                </p>
+                <h1>{{ event.teams }}</h1>
+                <div class="live-title-meta">
+                  <span class="live-event-channel"><span class="live-event-channel-label">Canal</span><strong>{{ event.channelName }}</strong></span>
+                  <span class="live-event-when">{{ liveEventScheduleLabel() }}</span>
+                  <small class="live-state" role="status">{{ liveStateLabel() }}</small>
+                </div>
+              } @else {
+                <h1>{{ playbackState.title() }}</h1>
+                <div class="live-title-meta"><small class="live-state" role="status">{{ liveStateLabel() }}</small>@if (liveChannelPositionLabel(); as position) { <small class="live-channel-position">{{ position }}</small> }</div>
+              }
+              @if (mediaChips().length) { <div class="media-tech" role="status" aria-label="Calidad y formato"><span class="media-tech-label">Calidad</span>@for (chip of mediaChips(); track $index) { <span class="media-tech-chip">{{ chip }}</span> }</div> }
+            </div>
+            <div class="live-title-actions">
+              @if (liveEventActive() && liveEventHasOtherSignals()) {
+                <button type="button" class="live-event-switch" [attr.aria-expanded]="liveChannelListOpen() && liveChannelPanelTab() === 'event'" aria-controls="live-channel-panel" (click)="openLiveEventPanel($event)">
+                  <svg aria-hidden="true"><use href="/icons.svg#list"/></svg>
+                  <span>{{ liveEventSwitchLabel() }}</span>
+                  <b aria-hidden="true">{{ liveEventSwitchCount() }}</b>
+                </button>
+              }
+              <span class="live-badge"><i></i> En directo</span>
+            </div>
+          </div>
+        }
         <div #playerSurface [attr.tabindex]="playbackState.kind() === 'live' ? null : 0" [attr.aria-label]="playbackState.kind() === 'live' ? 'Reproductor de televisión en directo' : 'Reproductor de vídeo. Usa las flechas izquierda y derecha para saltar 10 segundos y la barra espaciadora para reproducir o pausar.'" class="playback-surface" [class.css-fullscreen]="cssFullscreen()" [class.rotated-fullscreen]="rotatedFullscreen()" [class.live-playback-surface]="playbackState.kind() === 'live'" [class.vod-playback-surface]="playbackState.kind() !== 'live'" [class.controls-hidden]="!controlsVisible()" (fullscreenchange)="syncFullscreen()" (mousemove)="revealControls()" (touchstart)="revealControls()" (click)="onPlayerSurfaceClick($event)" (keydown)="onPlayerKeydown($event)" (focusin)="revealControls()" (focusout)="scheduleControlHide()">
         @if (playbackState.kind() !== 'live') { <div class="player-title vod-overlay-title"><button class="back-link vod-heading-back" type="button" aria-label="Volver" (click)="exit()"><svg aria-hidden="true"><use href="/icons.svg#arrow-left"/></svg><span>Volver</span></button><div class="player-title-copy"><h1>{{ playbackState.title() }}</h1>@if (mediaChips().length) { <div class="media-tech" role="status" aria-label="Calidad y formato">@for (chip of mediaChips(); track $index) { <span class="media-tech-chip">{{ chip }}</span> }</div> }</div></div> }
         <div class="video-shell" [class.is-loading]="loading()" [attr.aria-busy]="loading()" [attr.data-cue-position]="subtitleCuePosition()"

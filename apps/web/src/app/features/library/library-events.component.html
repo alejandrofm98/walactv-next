@@ -222,9 +222,9 @@
                     </div>
                     <a class="tuner-watch"
                        [routerLink]="channelUrl(variant)"
-                       [state]="host.contentNavigationState('live:' + variant.id)"
+                       [state]="eventNavigationState(event, channel, variant)"
                        (click)="openChannel($event, variant)"
-                       [attr.aria-label]="'Ver ' + channel.name + ' en directo' + (qualityLabel(variant) ? ', calidad ' + qualityLabel(variant) : '')">
+                       [attr.aria-label]="'Ver ' + event.teams + ' en ' + channel.name + ' en directo' + (qualityLabel(variant) ? ', calidad ' + qualityLabel(variant) : '')">
                       <svg aria-hidden="true"><use href="/icons.svg#play"/></svg>Ver en directo
                     </a>
                   </div>

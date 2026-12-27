@@ -6,6 +6,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ApiService } from '../../core/api.service';
 import { apiErrorMessage } from '../../core/api-error';
 import { ContentRoutes } from '../../core/content-routes';
+import { buildLiveEventContext } from '../../core/live-event-context';
 import { inferMediaQuality } from '../../core/media-info';
 import type { CatalogItem, SportsEvent, SportsEventChannel, SportsEventsResponse } from '../../models';
 import type { LibraryComponent } from './library.component';
@@ -450,6 +451,14 @@ export class LibraryEventsComponent {
   openChannel(event: MouseEvent, provider: CatalogItem): void {
     this.host.rememberLiveRecent(provider);
     this.host.rememberCatalogContext(event, 'live:' + provider.id);
+  }
+
+  eventNavigationState(event: SportsEvent, channel: SportsEventChannel, variant: CatalogItem): Record<string, unknown> {
+    const state = this.host.contentNavigationState('live:' + variant.id);
+    const source = this.host.source();
+    const userId = this.host.auth.user()?.id || '';
+    const liveEvent = source && userId ? buildLiveEventContext(event, channel.name, variant, userId, source.id) : null;
+    return liveEvent ? { ...state, liveEvent } : state;
   }
 
   dayRelativeLabel(date: string): string {

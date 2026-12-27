@@ -282,15 +282,68 @@ test('deshacer conserva el progreso y confirmar sí lo quita', async ({ page }) 
   expect(errors).toEqual([]);
 });
 
+test('Seguir viendo muestra una sola tarjeta por serie con el episodio más reciente', async ({ page }) => {
+  const { errors } = await mock(page);
+  const episode = (overrides: Partial<Progress> & Pick<Progress, 'contentKey' | 'title' | 'catalogTitle'>): Progress => ({
+    progressId: `local:${overrides.contentKey}`, kind: 'episode', positionSeconds: 120, durationSeconds: 3000,
+    resolutionStatus: 'exact', destination: { sourceId: source.id, itemId: 'episode', seriesId: 'series', season: 1, episode: 1 },
+    ...overrides,
+    updatedAt: overrides.updatedAt ?? '2026-12-27T00:00:00.000Z',
+  });
+  const entries: Progress[] = [
+    episode({
+      contentKey: 'episode:loki:s2e3', title: 'T02E03 · Glorioso propósito', catalogTitle: 'Loki',
+      positionSeconds: 600, durationSeconds: 3000, updatedAt: '2026-12-27T12:00:00.000Z',
+      identityKeys: ['tmdb:84958:s02e03'],
+      destination: { sourceId: source.id, itemId: '203', seriesId: '1', season: 2, episode: 3 },
+    }),
+    episode({
+      contentKey: 'episode:loki:s1e1', title: 'T01E01 · Piloto', catalogTitle: 'ES - Loki',
+      updatedAt: '2026-12-26T12:00:00.000Z',
+      destination: { sourceId: source.id, itemId: '101', seriesId: '1', season: 1, episode: 1 },
+    }),
+    episode({
+      progressId: 'episode:tmdb:84958:s01e02', contentKey: '', title: 'Loki · S01E02 · La variante', catalogTitle: 'Loki (2021)',
+      resolutionStatus: 'unavailable', destination: undefined, identityKeys: ['tmdb:84958:s01e02'],
+      updatedAt: '2026-12-25T12:00:00.000Z',
+    }),
+    episode({
+      contentKey: 'episode:dexter:s1e2', title: 'T01E02 · Crocodile', catalogTitle: 'Dexter',
+      updatedAt: '2026-12-27T08:00:00.000Z',
+      destination: { sourceId: source.id, itemId: '302', seriesId: '2', season: 1, episode: 2 },
+    }),
+    { ...progress, updatedAt: '2026-12-27T06:00:00.000Z' },
+  ];
+  await page.route('**/api/v1/progress', route => route.request().method() === 'GET'
+    ? route.fulfill({ json: { progress: entries, source: 'local' } })
+    : route.fallback());
+  await page.goto('/');
+  const cards = page.locator('.home-progress-card');
+  await expect(cards).toHaveCount(3);
+  await expect(cards.filter({ hasText: 'Loki' })).toHaveCount(1);
+  await expect(cards.filter({ hasText: 'Dexter' })).toHaveCount(1);
+  await expect(cards.filter({ hasText: 'Horizonte' })).toHaveCount(1);
+  const loki = cards.filter({ hasText: 'Loki' });
+  await expect(loki).toContainText('T02 E03 · Glorioso propósito');
+  await expect(loki).not.toContainText('T01 E01');
+  await expect(page.locator('.home-progress-list')).not.toContainText('La variante');
+  expect(errors).toEqual([]);
+});
+
 test('guía, estados vacíos y secciones diferidas', async ({ page }) => {
   const { errors } = await mock(page);
   for (const [path, selector] of [
-    ['/', '.home-featured'], ['/directo', '.channel-next'], ['/mi-lista', '.library-empty'],
+    ['/', '.home-featured'], ['/directo', '.channel-now'], ['/mi-lista', '.library-empty'],
     ['/eventos', '.events-page'], ['/cuenta', 'wtv-library-settings h1'], ['/multivista', '.mv-grid'],
   ]) {
     await page.goto(path);
     await expect(page.locator(selector).first()).toBeVisible();
-    if (path === '/directo') await expect(page.locator('.channel-next').first()).toContainText('El tiempo');
+    if (path === '/directo') {
+      await expect(page.locator('.channel-now').first()).toContainText('Noticias');
+      await page.locator('.live-guide-toggle').first().click();
+      await expect(page.locator('.live-guide-panel')).toContainText('El tiempo');
+      await page.locator('.live-guide-panel .live-guide-close').click();
+    }
     if (path === '/mi-lista') await expect(page.locator('.library-toolbar')).toHaveCount(0);
     if (path === '/') {
       await revealSportsRow(page);
@@ -377,6 +430,145 @@ test('Deportes ahora muestra eventos cercanos y abre el canal en directo', async
   const recent = await page.evaluate(() => Object.keys(localStorage)
     .filter(key => key.includes('live-recent')).map(key => localStorage.getItem(key) || ''));
   expect(recent.join(' ')).toContain('101');
+  expect(errors).toEqual([]);
+});
+
+test('evento en directo: el reproductor muestra el evento y permite cambiar de canal', async ({ page }) => {
+  const base = new Date(2026, 11, 27, 18, 0, 0, 0);
+  await page.clock.setFixedTime(base);
+  const { errors } = await mock(page, base);
+  const clip = execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=black:s=160x90:r=5',
+    '-t', '12', '-c:v', 'libvpx', '-threads', '1', '-f', 'webm', 'pipe:1']);
+  const liveItems: Record<string, CatalogItem> = {
+    '101': eventVariant('101', 'Deportes Uno FHD'),
+    '102': eventVariant('102', 'Deportes Dos HD'),
+    '103': eventVariant('103', 'Deportes Uno HD'),
+    '1': eventVariant('1', 'Canal 1 HD'),
+  };
+  const itemFor = (id: string) => liveItems[id] || eventVariant(id, `Canal ${id} HD`);
+  let playbackBody: { kind: string; itemId: string } | null = null;
+  await page.route(/\/api\/v1\/sources\/a\/items\/live\/[0-9]+$/, route => {
+    const id = route.request().url().split('/').pop() || '';
+    return route.fulfill({ json: itemFor(id) });
+  });
+  await page.route('**/api/v1/playbacks**', route => {
+    const request = route.request();
+    if (request.url().endsWith('/playbacks') && request.method() === 'POST') {
+      playbackBody = request.postDataJSON() as { kind: string; itemId: string };
+      const item = itemFor(playbackBody.itemId);
+      return route.fulfill({ json: {
+        id: `live-${playbackBody.itemId}`, title: item.title, format: 'file',
+        contentKey: item.contentKey || `live:${playbackBody.itemId}`,
+        url: `/api/v1/media/live-${playbackBody.itemId}/root`, expiresAt: new Date(base.getTime() + 60000).toISOString(),
+      } });
+    }
+    if (request.method() === 'DELETE') return route.fulfill({ json: {} });
+    if (request.url().endsWith('/heartbeat')) return route.fulfill({ json: {} });
+    if (request.url().endsWith('/diagnostic')) return route.fulfill({ json: { cause: 'unknown' } });
+    return route.fulfill({ json: { status: 'unavailable', tracks: [] } });
+  });
+  await page.route('**/api/v1/media/**', route => route.fulfill({ contentType: 'video/webm', body: clip }));
+
+  await page.goto('/');
+  const sports = await revealSportsRow(page);
+  await sports.locator('.home-sport-card').filter({ hasText: 'Río FC vs Costa United' }).click();
+  await page.waitForURL(/\/directo\/deportes-uno-fhd-101\?o=/);
+  await expect.poll(() => playbackBody?.itemId).toBe('101');
+
+  await expect(page.locator('.player-title h1')).toHaveText('Río FC vs Costa United');
+  const title = page.locator('.player-title');
+  await expect(title).toContainText('Fútbol');
+  await expect(title).toContainText('Liga de prueba');
+  await expect(title).toContainText('Jornada 1');
+  await expect(title.locator('.live-event-channel')).toContainText('Deportes Uno');
+  await expect(title.locator('.live-event-when')).toContainText('Hoy');
+  await expect(title.locator('.live-event-when')).toContainText('17:40');
+  const switchButton = page.getByRole('button', { name: 'Otros canales', exact: true });
+  await expect(switchButton).toBeVisible();
+  await switchButton.click();
+  await expect(page.locator('#live-channel-panel')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Canales del evento' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Del evento' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('button', { name: /^Deportes Uno · FHD · Deportes Uno FHD · En emisión$/ })).toBeDisabled();
+  await page.getByRole('button', { name: /^Deportes Dos · HD · Deportes Dos HD$/ }).click();
+  await page.waitForURL(/\/directo\/deportes-dos-hd-102\?o=/);
+  await expect.poll(() => playbackBody?.itemId).toBe('102');
+  await expect(page.locator('.player-title h1')).toHaveText('Río FC vs Costa United');
+  await expect(page.locator('.live-event-channel')).toContainText('Deportes Dos');
+  await expect(page.locator('.live-event-kicker')).toContainText('Fútbol');
+
+  await page.getByRole('button', { name: 'Otros canales', exact: true }).click();
+  await page.getByRole('button', { name: /^Deportes Uno · HD · Deportes Uno HD$/ }).click();
+  await page.waitForURL(/\/directo\/deportes-uno-hd-103\?o=/);
+  await expect.poll(() => playbackBody?.itemId).toBe('103');
+  await expect(page.locator('.live-event-channel')).toContainText('Deportes Uno');
+  await expect(page.locator('.player-title h1')).toHaveText('Río FC vs Costa United');
+
+  await page.getByRole('button', { name: 'Canales', exact: true }).click();
+  await page.getByRole('tab', { name: 'Todos los canales' }).click();
+  await expect(page.locator('.live-tune-list button').filter({ hasText: 'Horizonte' })).toBeVisible();
+  await page.locator('.live-tune-list button').filter({ hasText: 'Horizonte' }).click();
+  await page.waitForURL(/\/directo\/horizonte-1\?o=/);
+  await expect.poll(() => playbackBody?.itemId).toBe('1');
+  await expect(page.locator('.player-title h1')).toHaveText('Canal 1 HD');
+  await expect(page.locator('.live-event-kicker')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Otros canales', exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => (history.state as { liveEvent?: unknown }).liveEvent)).toBeUndefined();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('Eventos: abrir un canal conserva el evento y volver regresa a la cartelera', async ({ page }) => {
+  const base = new Date(2026, 11, 27, 18, 0, 0, 0);
+  await page.clock.setFixedTime(base);
+  const { errors } = await mock(page, base);
+  const clip = execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=black:s=160x90:r=5',
+    '-t', '12', '-c:v', 'libvpx', '-threads', '1', '-f', 'webm', 'pipe:1']);
+  const liveItems: Record<string, CatalogItem> = {
+    '101': eventVariant('101', 'Deportes Uno FHD'),
+    '102': eventVariant('102', 'Deportes Dos HD'),
+  };
+  let playbackBody: { kind: string; itemId: string } | null = null;
+  await page.route(/\/api\/v1\/sources\/a\/items\/live\/[0-9]+$/, route => {
+    const id = route.request().url().split('/').pop() || '';
+    return route.fulfill({ json: liveItems[id] || eventVariant(id, `Canal ${id} HD`) });
+  });
+  await page.route('**/api/v1/playbacks**', route => {
+    const request = route.request();
+    if (request.url().endsWith('/playbacks') && request.method() === 'POST') {
+      playbackBody = request.postDataJSON() as { kind: string; itemId: string };
+      const item = liveItems[playbackBody.itemId] || eventVariant(playbackBody.itemId, `Canal ${playbackBody.itemId} HD`);
+      return route.fulfill({ json: {
+        id: `live-${playbackBody.itemId}`, title: item.title, format: 'file',
+        contentKey: item.contentKey || `live:${playbackBody.itemId}`,
+        url: `/api/v1/media/live-${playbackBody.itemId}/root`, expiresAt: new Date(base.getTime() + 60000).toISOString(),
+      } });
+    }
+    if (request.method() === 'DELETE') return route.fulfill({ json: {} });
+    if (request.url().endsWith('/heartbeat')) return route.fulfill({ json: {} });
+    if (request.url().endsWith('/diagnostic')) return route.fulfill({ json: { cause: 'unknown' } });
+    return route.fulfill({ json: { status: 'unavailable', tracks: [] } });
+  });
+  await page.route('**/api/v1/media/**', route => route.fulfill({ contentType: 'video/webm', body: clip }));
+
+  await page.goto('/eventos');
+  await expect(page.locator('.events-page')).toBeVisible();
+  await page.locator('.events-row-button').filter({ hasText: 'Río FC vs Costa United' }).click();
+  await expect(page.locator('.tuner-title h2')).toHaveText('Río FC vs Costa United');
+  await page.locator('.tuner-channel').filter({ hasText: 'Deportes Dos' }).click();
+  await expect(page.getByRole('link', { name: /Ver Río FC vs Costa United en Deportes Dos en directo/ })).toBeVisible();
+  await page.locator('.tuner-watch').click();
+  await page.waitForURL(/\/directo\/deportes-dos-hd-102\?o=/);
+  await expect.poll(() => playbackBody?.itemId).toBe('102');
+  await expect(page.locator('.player-title h1')).toHaveText('Río FC vs Costa United');
+  await expect(page.locator('.live-event-channel')).toContainText('Deportes Dos');
+  await expect(page.getByRole('button', { name: 'Otros canales', exact: true })).toBeVisible();
+  expect(await page.evaluate(() => (history.state as { catalogContext?: { section?: string } }).catalogContext?.section)).toBe('events');
+
+  await page.locator('.back-link').click();
+  await page.waitForURL(/\/eventos$/);
+  await expect(page.locator('.events-page')).toBeVisible();
+  await expect(page.locator('.events-row-button').filter({ hasText: 'Río FC vs Costa United' })).toBeVisible();
   expect(errors).toEqual([]);
 });
 

@@ -1,4 +1,4 @@
-<section class="content-page catalog-page">
+<section class="content-page catalog-page" [class.is-live-catalog]="host.section() === 'live'">
   <header class="catalog-heading">
     <div class="catalog-heading-row">
       <h1>{{ host.sectionLabel() }}</h1>
@@ -25,7 +25,16 @@
         }
       </div>
     </div>
-    @if (host.section() === 'live') { <p class="catalog-sub">Canales en directo y programación de tu fuente.</p> }
+    @if (host.section() === 'live') {
+      <p class="catalog-sub live-summary">
+        <span class="live-indicator is-live" aria-hidden="true"></span>
+        <span aria-live="polite">{{ host.catalogResultLabel() }}</span>
+        @if (liveOnAirCount(); as onAir) {
+          <span class="live-summary-sep" aria-hidden="true">·</span>
+          <span>{{ onAir }} con programación ahora</span>
+        }
+      </p>
+    }
     @if (host.catalogStatus() && host.catalogStatus()?.status !== 'ready') {
       <div class="catalog-status" [class.status-syncing]="host.catalogStatus()?.status === 'syncing'" [class.status-error]="host.catalogStatus()?.status === 'error'" aria-live="polite">
         <span class="status-orb"></span>
@@ -149,48 +158,40 @@
       } @else {
       <div class="media-grid live-grid" [class.live-list]="host.liveLayout() === 'list'">
         @for (item of host.visibleCatalogItems(); track item.kind + ':' + item.id + ':' + item.categoryId; let i = $index) {
-          <article class="media-card channel-card" (mouseenter)="host.prefetchLiveGuide(item)" (focusin)="host.prefetchLiveGuide(item)">
-            <a class="poster poster-live" [routerLink]="host.itemUrl(item)" [state]="host.contentNavigationState(item.kind + ':' + item.id)" [attr.data-content-key]="item.kind + ':' + item.id" (click)="host.rememberLiveRecent(item); host.rememberCatalogContext($event, item.kind + ':' + item.id)" [attr.aria-label]="'Reproducir ' + host.displayTitle(item.title, item.kind)">
-              <span class="poster-tag"><i aria-hidden="true"></i><span class="visually-hidden">En directo</span></span>
-              @if (host.qualityLabel(item); as quality) { <span class="poster-quality">{{ quality }}</span> }
-              <span class="live-logo-fallback" aria-hidden="true">{{ host.displayTitle(item.title, item.kind) }}</span>
-              @if (item.imageUrl) {
-                <img class="poster-art" [src]="item.imageUrl" [alt]="'Imagen de ' + host.displayTitle(item.title, item.kind)" loading="lazy" decoding="async" (error)="host.showPosterFallback($event, item.fallbackImageUrl)">
-              }
+          <article class="media-card channel-card" [class.is-guide-open]="host.isLiveGuideOpen(item)" (mouseenter)="host.prefetchLiveGuide(item)" (focusin)="host.prefetchLiveGuide(item)">
+            <a class="poster poster-live" [routerLink]="host.itemUrl(item)" [state]="host.contentNavigationState(item.kind + ':' + item.id)" [attr.data-content-key]="item.kind + ':' + item.id" (click)="host.rememberLiveRecent(item); host.rememberCatalogContext($event, item.kind + ':' + item.id)" [attr.aria-label]="'Reproducir ' + liveTitle(item)">
+              <span class="live-logo-plate" aria-hidden="true">
+                @if (item.imageUrl) {
+                  <img class="poster-art" [src]="item.imageUrl" alt="" loading="lazy" decoding="async" (error)="host.showPosterFallback($event, item.fallbackImageUrl)">
+                }
+                <span class="live-logo-fallback">{{ liveMonogram(item) }}</span>
+              </span>
               <span class="channel-play" aria-hidden="true"><svg><use href="/icons.svg#play"/></svg></span>
+              @if (host.liveGuideFor(item); as guide) {
+                @if (host.liveGuideCurrent(guide); as current) {
+                  <span class="channel-live-progress" aria-hidden="true"><i [style.width.%]="host.liveGuideProgress(current)"></i></span>
+                }
+              }
             </a>
             <div class="channel-meta">
-              <strong [title]="host.displayTitle(item.title, item.kind)">{{ host.displayTitle(item.title, item.kind) }}</strong>
+              <strong [title]="liveTitle(item)">{{ liveTitle(item) }}</strong>
+              <button class="live-guide-toggle" type="button" [attr.aria-expanded]="host.isLiveGuideOpen(item)" [attr.aria-controls]="host.isLiveGuideOpen(item) ? 'live-guide-' + item.id : null" [attr.aria-label]="(host.isLiveGuideOpen(item) ? 'Ocultar programación de ' : 'Ver programación de ') + liveTitle(item)" [attr.title]="host.isLiveGuideOpen(item) ? 'Ocultar programación' : 'Programación'" (click)="host.toggleLiveGuide(item)">
+                <svg aria-hidden="true"><use href="/icons.svg#calendar"/></svg>
+              </button>
               <button class="favorite" [class.active]="host.isFavorite(item.contentKey)" [disabled]="!item.contentKey || host.favoriteBusy(item.contentKey)" [attr.aria-busy]="host.favoriteBusy(item.contentKey) ? 'true' : null" [attr.aria-label]="host.isFavorite(item.contentKey) ? 'Quitar de mi lista' : 'Añadir a mi lista'" (click)="host.toggleFavorite(item)"><svg aria-hidden="true"><use [attr.href]="host.isFavorite(item.contentKey) ? '/icons.svg#heart-fill' : '/icons.svg#heart'"/></svg></button>
             </div>
             <div class="channel-guide">
               @if (host.liveGuideFor(item); as guide) {
                 @if (host.liveGuideCurrent(guide); as current) {
                   <p class="channel-now" [title]="current.title"><span class="channel-now-dot" aria-hidden="true"></span><span>{{ current.title }}</span></p>
-                  <span class="channel-now-progress" aria-hidden="true"><i [style.width.%]="host.liveGuideProgress(current)"></i></span>
-                } @else if (guide.status === 'ready' || guide.status === 'empty') {
-                  <p class="channel-now channel-now-empty">Sin programación</p>
-                  <span class="channel-now-progress is-empty" aria-hidden="true"><i></i></span>
-                } @else {
-                  <p class="channel-now channel-now-empty channel-now-muted" aria-hidden="true">&nbsp;</p>
-                  <span class="channel-now-progress is-empty" aria-hidden="true"><i></i></span>
                 }
                 @if (host.liveGuideNext(guide); as next) {
                   <p class="channel-next" [title]="next.title">Después · <time [attr.datetime]="next.startsAt">{{ host.guideStartTime(next) }}</time> · {{ next.title }}</p>
-                } @else if (guide.status === 'ready' || guide.status === 'empty') {
-                  <p class="channel-next channel-next-empty">Sin más programas</p>
-                } @else {
-                  <p class="channel-next channel-next-empty" [class.channel-next-muted]="guide.status !== 'unsupported'">{{ guide.status === 'unsupported' ? 'Sin guía en esta fuente' : 'No se pudo consultar la guía' }}</p>
                 }
-              } @else {
-                <div class="channel-guide-placeholder" aria-hidden="true"><span></span><i></i><span></span></div>
               }
             </div>
             <small class="media-sub">{{ host.categoryName(item.categoryId) }} <span aria-hidden="true">·</span> {{ host.languageName(item.language) }}</small>
             <div class="live-guide">
-              <button class="live-guide-toggle" type="button" [attr.aria-expanded]="host.isLiveGuideOpen(item)" [attr.aria-controls]="host.isLiveGuideOpen(item) ? 'live-guide-' + item.id : null" (click)="host.toggleLiveGuide(item)">
-                <svg aria-hidden="true"><use href="/icons.svg#calendar"/></svg>{{ host.isLiveGuideOpen(item) ? 'Ocultar programación' : 'Ver programación' }}
-              </button>
               @if (host.isLiveGuideOpen(item)) {
                 <section class="live-guide-panel" [id]="'live-guide-' + item.id" aria-live="polite" [attr.aria-busy]="host.liveGuideLoading() ? 'true' : 'false'">
                   <header class="live-guide-panel-head">
@@ -257,23 +258,17 @@
     </div>
   }
 
-  @if (!host.busy() && host.section() === 'live' && host.liveView() === 'favorites' && host.otherHasMore()) {
-    <button class="outline-button saved-live-more" type="button" (click)="host.loadMoreSavedLiveChannels()">Cargar más favoritos</button>
+  @if (!host.busy() && !host.error() && (host.hasNextCatalogPage() || host.loadingMore() || host.loadMoreError())) {
+    <div class="catalog-infinite" [attr.aria-busy]="host.loadingMore() ? 'true' : null">
+      @if (host.loadMoreError()) {
+        <p class="catalog-infinite-error" role="alert">{{ host.loadMoreError() }}</p>
+        <button class="outline-button" type="button" (click)="host.retryLoadMoreCatalog()">Reintentar</button>
+      } @else if (host.loadingMore()) {
+        <span class="catalog-infinite-loading" role="status"><span class="catalog-infinite-spinner" aria-hidden="true"></span>Cargando más…</span>
+      } @else if (host.hasNextCatalogPage()) {
+        <button class="outline-button catalog-load-more" type="button" (click)="host.loadMoreCatalog()">Cargar más</button>
+      }
+    </div>
   }
-
-  @if (!host.busy() && !host.error() && (host.section() !== 'live' || host.liveView() === 'all') && host.paginationLastPage() > 1) {
-    <nav class="pagination catalog-pagination" aria-label="Páginas del catálogo">
-      <button class="pagination-arrow" type="button" [disabled]="host.page() <= 1" (click)="host.goToCatalogPage(host.page() - 1)" aria-label="Página anterior" title="Página anterior"><svg aria-hidden="true"><use href="/icons.svg#arrow-left"/></svg></button>
-      <div class="pagination-pages">
-        @for (number of host.paginationPages(); track $index) {
-          @if (number === null) {
-            <span class="pagination-ellipsis" aria-hidden="true">…</span>
-          } @else {
-            <button class="pagination-number" type="button" [class.is-current]="number === host.page()" [class.pagination-boundary]="number < host.page() - 1 || number > host.page() + 1" [attr.aria-current]="number === host.page() ? 'page' : null" [attr.aria-label]="'Página ' + number" (click)="host.goToCatalogPage(number)">{{ number }}</button>
-          }
-        }
-      </div>
-      <button class="pagination-arrow" type="button" [disabled]="!host.hasNextCatalogPage()" (click)="host.goToCatalogPage(host.page() + 1)" aria-label="Página siguiente" title="Página siguiente"><svg aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg></button>
-    </nav>
-  }
+  <div #catalogSentinel class="catalog-sentinel" aria-hidden="true"></div>
 </section>

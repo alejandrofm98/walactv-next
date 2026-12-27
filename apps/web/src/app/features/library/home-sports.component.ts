@@ -4,6 +4,7 @@ import { Subscription } from 'rxjs';
 import { ApiService } from '../../core/api.service';
 import { apiErrorMessage } from '../../core/api-error';
 import { ContentRoutes } from '../../core/content-routes';
+import { buildLiveEventContext } from '../../core/live-event-context';
 import { inferMediaQuality } from '../../core/media-info';
 import type { CatalogItem, SportsEvent, SportsEventChannel, SportsEventsResponse } from '../../models';
 import type { LibraryComponent } from './library.component';
@@ -194,11 +195,14 @@ export class HomeSportsComponent {
     this.actionError.set('');
     this.openingEventId.set(row.event.id);
     const sourceId = source.id;
+    const state = this.host().contentNavigationState('live:' + variant.id);
+    const userId = this.host().auth.user()?.id || '';
+    const liveEvent = userId && row.channelName ? buildLiveEventContext(row.event, row.channelName, variant, userId, sourceId) : null;
     try {
       const target = await this.contentRoutes.item(source, variant);
       if (this.host().source()?.id !== sourceId) return;
       this.host().rememberLiveRecent(variant);
-      await this.router.navigateByUrl(target, { state: this.host().contentNavigationState('live:' + variant.id) });
+      await this.router.navigateByUrl(target, { state: liveEvent ? { ...state, liveEvent } : state });
     } catch {
       if (this.host().source()?.id === sourceId) this.actionError.set('No se pudo abrir el evento. Inténtalo de nuevo.');
     } finally {

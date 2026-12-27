@@ -9,6 +9,7 @@ import { ApiService } from '../../core/api.service';
 import { PlaybackStateService } from '../../core/playback-state.service';
 import type { CatalogItem, CatalogKind, Episode, EpisodeSegments, ExternalSubtitleCandidate, ExternalSubtitleDownload, LiveChannelNavigation, MetadataEpisode, Playback, PlaybackKind, PlaybackSegment, SeriesContinuation, Source, TranscodePlayback, VodTrack, VodTracks } from '../../models';
 import { ContentRoutes } from '../../core/content-routes';
+import { liveEventOtherChannelCount, liveEventOtherSignalCount, liveEventWhenLabel, readLiveEventContext, selectLiveEventVariant, type LiveEventContext } from '../../core/live-event-context';
 import { AuthService } from '../../core/auth.service';
 import { PlayerTimers } from '../../core/player-timers';
 import { ConfirmDialogComponent } from '../../shared/confirm-dialog.component';
@@ -156,6 +157,25 @@ export class PlayerComponent implements OnInit, OnDestroy {
   readonly liveChannelNavigation = signal<LiveChannelNavigation | null>(null);
   readonly liveChannelNavigationLoading = signal(false);
   readonly liveChannelNavigationError = signal('');
+  readonly liveEventContext = signal<LiveEventContext | null>(null);
+  readonly liveEventActive = computed(() => this.playbackState.kind() === 'live' ? this.liveEventContext() : null);
+  readonly liveEventChannels = computed(() => this.liveEventActive()?.channels || []);
+  readonly liveEventHasOtherSignals = computed(() => {
+    const context = this.liveEventActive();
+    return !!context && liveEventOtherSignalCount(context) > 0;
+  });
+  readonly liveEventSwitchLabel = computed(() => {
+    const context = this.liveEventActive();
+    if (!context) return '';
+    return liveEventOtherChannelCount(context) > 0 ? 'Otros canales' : 'Otras señales';
+  });
+  readonly liveEventSwitchCount = computed(() => {
+    const context = this.liveEventActive();
+    if (!context) return 0;
+    const channels = liveEventOtherChannelCount(context);
+    return channels > 0 ? channels : liveEventOtherSignalCount(context);
+  });
+  readonly liveChannelPanelTab = signal<'event' | 'all'>('all');
   readonly transcoding = signal(false);
   readonly transcodeBusy = signal(false);
   readonly transcodeDuration = signal(0);
@@ -335,22 +355,31 @@ export class PlayerComponent implements OnInit, OnDestroy {
   private skipPromptSegmentKey = '';
   private nextEpisodeMetadataGeneration = 0;
   private nextEpisodeCountdownKey = '';
+  private liveTuneTrigger: HTMLElement | null = null;
 
   displayPlaybackTitle(title: string, kind: PlaybackKind): string {
     return displayMediaTitle(title, kind);
+  }
+
+  private syncMediaSessionMetadata(): void {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    try {
+      const artwork = [{ src: `${location.origin}/logo.png`, sizes: '875x458', type: 'image/png' }];
+      const event = this.playbackState.kind() === 'live' ? this.liveEventContext() : null;
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: event?.teams || this.playbackState.title() || 'WalacTV',
+        artist: event ? [event.channelName, event.competition].filter(Boolean).join(' · ') : this.playbackState.kind() === 'live' ? 'En directo' : 'WalacTV',
+        album: event ? 'Evento en directo' : 'WalacTV',
+        artwork,
+      });
+    } catch { /* media session is an optional enhancement */ }
   }
 
   private setupMediaSession(): void {
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
     try {
       const session = navigator.mediaSession;
-      const artwork = [{ src: `${location.origin}/logo.png`, sizes: '875x458', type: 'image/png' }];
-      session.metadata = new MediaMetadata({
-        title: this.playbackState.title() || 'WalacTV',
-        artist: this.playbackState.kind() === 'live' ? 'En directo' : 'WalacTV',
-        album: 'WalacTV',
-        artwork,
-      });
+      this.syncMediaSessionMetadata();
       session.setActionHandler('play', () => { void this.play(); });
       session.setActionHandler('pause', () => { this.videoRef?.nativeElement?.pause(); });
       session.setActionHandler('seekbackward', () => { if (this.playbackState.kind() !== 'live') this.skipSeconds(-10); });
@@ -627,18 +656,62 @@ export class PlayerComponent implements OnInit, OnDestroy {
     });
   }
 
-  toggleLiveChannelList(): void {
+  toggleLiveChannelList(event?: Event): void {
     if (this.liveChannelListOpen()) {
-      this.closeLiveChannelList();
+      this.closeLiveChannelList(true);
       this.revealControls();
       return;
     }
+    const initialTab: 'event' | 'all' = this.liveEventActive() && this.liveEventHasOtherSignals() ? 'event' : 'all';
+    this.openLiveChannelPanel(initialTab, event);
+  }
+
+  openLiveEventPanel(event?: Event): void {
+    if (!this.liveEventActive() || !this.liveEventHasOtherSignals()) return;
+    if (this.liveChannelListOpen() && this.liveChannelPanelTab() === 'event') {
+      this.closeLiveChannelList(true);
+      this.revealControls();
+      return;
+    }
+    this.openLiveChannelPanel('event', event);
+  }
+
+  selectLiveChannelPanelTab(tab: 'event' | 'all'): void {
+    if (!this.liveChannelListOpen() || this.liveChannelPanelTab() === tab) return;
+    this.liveChannelPanelTab.set(tab);
+    this.revealControls();
+    this.timers.clearTimeout('controlHide');
+    if (tab === 'all') {
+      if (!this.liveChannelNavigation() && !this.liveChannelNavigationLoading()) this.loadLiveChannelNavigation();
+      if (!this.liveChannelItems().length) this.loadLiveChannelList();
+      this.timers.setTimeout('channelFocus', () => this.liveChannelSearchInputElement()?.focus(), 0);
+    } else {
+      this.focusLiveEventPanel();
+    }
+  }
+
+  private openLiveChannelPanel(tab: 'event' | 'all', event?: Event): void {
+    this.liveTuneTrigger = event?.currentTarget instanceof HTMLElement ? event.currentTarget : null;
     this.controlsVisible.set(true);
     this.timers.clearTimeout('controlHide');
+    this.liveChannelPanelTab.set(tab);
     this.liveChannelListOpen.set(true);
-    if (!this.liveChannelNavigation() && !this.liveChannelNavigationLoading()) this.loadLiveChannelNavigation();
-    this.loadLiveChannelList();
-    this.timers.setTimeout('channelFocus', () => this.liveChannelSearchInputElement()?.focus(), 0);
+    if (tab === 'all') {
+      if (!this.liveChannelNavigation() && !this.liveChannelNavigationLoading()) this.loadLiveChannelNavigation();
+      if (!this.liveChannelItems().length) this.loadLiveChannelList();
+      this.timers.setTimeout('channelFocus', () => this.liveChannelSearchInputElement()?.focus(), 0);
+    } else {
+      this.focusLiveEventPanel();
+    }
+  }
+
+  private focusLiveEventPanel(): void {
+    this.timers.setTimeout('channelFocus', () => {
+      const surface = this.playerSurfaceRef?.nativeElement;
+      const target = surface?.querySelector<HTMLElement>('.live-event-signal:not(:disabled)')
+        || surface?.querySelector<HTMLElement>('.live-tune-close');
+      target?.focus();
+    }, 0);
   }
 
   onLiveChannelEscape(event: Event): void {
@@ -660,6 +733,45 @@ export class PlayerComponent implements OnInit, OnDestroy {
     const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
     const normalizedQuery = normalize(query);
     return this.liveChannelItems().filter(item => item.kind === 'live' && (!normalizedQuery || normalize(item.title).includes(normalizedQuery)));
+  }
+
+  liveEventScheduleLabel(): string {
+    const event = this.liveEventActive();
+    return event ? liveEventWhenLabel(event.date, event.time) : '';
+  }
+
+  liveEventChannelMark(channelName: string): string {
+    const words = channelName.replace(/[^A-Za-z0-9+]+/g, ' ').trim().split(/\s+/).filter(Boolean);
+    if (!words.length) return 'TV';
+    if (words.length === 1) return words[0].slice(0, 3).toUpperCase();
+    return words.slice(0, 2).map(word => word[0]).join('').toUpperCase();
+  }
+
+  liveEventVariantLabel(variant: CatalogItem, variants: CatalogItem[]): string {
+    const label = this.displayPlaybackTitle(variant.title, 'live');
+    const duplicates = variants.filter(candidate => this.displayPlaybackTitle(candidate.title, 'live') === label);
+    if (duplicates.length <= 1) return label;
+    const occurrence = duplicates.findIndex(candidate => candidate.id === variant.id) + 1;
+    return `${label} · Opción ${occurrence}`;
+  }
+
+  liveEventQuality(variant: CatalogItem): string {
+    return inferMediaQuality(variant.title) || 'Señal';
+  }
+
+  liveEventVariantMeta(variant: CatalogItem): string {
+    return variant.categoryName || 'Señal del proveedor';
+  }
+
+  isCurrentLiveEventVariant(variantId: string): boolean {
+    return this.liveEventActive()?.variantId === variantId;
+  }
+
+  liveEventSignalAriaLabel(channelName: string, variant: CatalogItem, variants: CatalogItem[]): string {
+    const quality = this.liveEventQuality(variant);
+    const title = this.liveEventVariantLabel(variant, variants);
+    const current = this.isCurrentLiveEventVariant(variant.id) ? ' · En emisión' : '';
+    return `${channelName} · ${quality} · ${title}${current}`;
   }
 
   currentLiveSourceId(): string {
@@ -771,6 +883,8 @@ export class PlayerComponent implements OnInit, OnDestroy {
   }
 
   closeLiveChannelList(restoreFocus = false): void {
+    const trigger = this.liveTuneTrigger;
+    this.liveTuneTrigger = null;
     this.liveChannelGeneration++;
     this.liveChannelRequest?.unsubscribe();
     this.liveChannelRequest = undefined;
@@ -782,10 +896,28 @@ export class PlayerComponent implements OnInit, OnDestroy {
     this.liveChannelItems.set([]);
     this.liveChannelListNumbers.set({});
     this.liveChannelSource = undefined;
-    if (restoreFocus) this.timers.setTimeout('channelFocus', () => this.liveChannelToggleElement()?.focus(), 0);
+    this.liveChannelPanelTab.set('all');
+    if (restoreFocus) {
+      this.timers.setTimeout('channelFocus', () => {
+        const target = trigger?.isConnected ? trigger : this.liveChannelToggleElement();
+        target?.focus();
+      }, 0);
+    }
   }
 
   async switchLiveChannel(channel: CatalogItem): Promise<void> {
+    await this.switchLivePlayback(channel);
+  }
+
+  async switchLiveEventSignal(channelName: string, variant: CatalogItem): Promise<void> {
+    const current = this.liveEventContext();
+    if (!current || variant.kind !== 'live' || variant.id === this.currentLiveItemId() || this.liveChannelSelectionPending()) return;
+    const nextContext = selectLiveEventVariant(current, channelName, variant.id);
+    if (!nextContext) return;
+    await this.switchLivePlayback(variant, nextContext);
+  }
+
+  private async switchLivePlayback(channel: CatalogItem, nextEventContext?: LiveEventContext): Promise<void> {
     const sourceId = this.currentLiveSourceId();
     const currentId = this.currentLiveItemId();
     if (!sourceId || channel.kind !== 'live' || channel.id === currentId || this.liveChannelSelectionPending()) return;
@@ -808,7 +940,8 @@ export class PlayerComponent implements OnInit, OnDestroy {
       this.liveChannelSource = source;
       const destination = await this.contentRoutes.item(source, channel);
       if (!isCurrent()) return;
-      const navigated = await this.router.navigateByUrl(destination, { state: this.returnContext(source.id) });
+      const state = nextEventContext ? { ...this.returnContext(source.id), liveEvent: nextEventContext } : this.returnContext(source.id);
+      const navigated = await this.router.navigateByUrl(destination, { state });
       if (!navigated && isCurrent()) throw new Error('NAVIGATION_FAILED');
     } catch {
       if (isCurrent()) {
@@ -834,6 +967,17 @@ export class PlayerComponent implements OnInit, OnDestroy {
     this.liveChannelSelectionPending.set(false);
     this.closeLiveChannelList();
     this.resetLiveChannelNavigation();
+    this.clearLiveEventContext();
+  }
+  private clearLiveEventContext(): void {
+    this.liveEventContext.set(null);
+    this.liveChannelPanelTab.set('all');
+    this.syncMediaSessionMetadata();
+  }
+  private setLiveEventContext(context: LiveEventContext | null): void {
+    this.liveEventContext.set(context);
+    if (!context) this.liveChannelPanelTab.set('all');
+    this.syncMediaSessionMetadata();
   }
   private loadLiveChannelNavigation(): void {
     const sourceId = this.currentLiveSourceId();
@@ -957,10 +1101,12 @@ export class PlayerComponent implements OnInit, OnDestroy {
     const observedUrl = this.router.url;
     if (!force && this.routeObservedUrl === observedUrl) return;
     this.routeObservedUrl = observedUrl;
+    const navigationState = window.history.state as { liveEvent?: unknown } | null;
     this.invalidLink.set(false);
     if (screen === 'legacy-player') { if (!this.legacyAdopting) await this.adoptLegacyPlayer(); return; }
     this.legacyAdopting = false;
     if (screen !== 'playback') {
+      this.clearLiveEventContext();
       if (!this.playbackState.playback()) void this.router.navigateByUrl('/');
       return;
     }
@@ -1021,6 +1167,8 @@ export class PlayerComponent implements OnInit, OnDestroy {
     itemId = parsedItem.id;
     episodeId = legacy ? episodeId : parsedEpisode?.id || null;
     if (kind === 'live') {
+      const nextEventContext = readLiveEventContext(navigationState?.liveEvent, this.auth.user()?.id || '', source.id, itemId);
+      this.setLiveEventContext(nextEventContext);
       const contextChanged = this.liveSourceId() !== source.id || this.liveItemId() !== itemId;
       this.liveSourceId.set(source.id);
       this.liveItemId.set(itemId);
@@ -2737,12 +2885,15 @@ export class PlayerComponent implements OnInit, OnDestroy {
       try {
         if (kind === 'live') {
           const context = (returnState as { catalogContext?: { section?: string; search?: string; languageId?: string; categoryId?: string; page?: number; liveView?: 'all' | 'favorites' | 'recent' } }).catalogContext;
-          const languageId = context?.languageId || '';
-          destination = this.contentRoutes.catalogUrl({
-            section: 'live', search: context?.search || '', languageId, languageAll: context?.section === 'live' && !languageId, categoryId: context?.categoryId || '',
-            page: Number.isInteger(context?.page) && (context?.page || 0) > 0 ? context!.page! : 1,
-            otherContent: false, discoveryMode: false, discoveryGenre: '', discoverySearch: '', liveView: context?.liveView || 'all',
-          }, origin);
+          if (context?.section === 'events' && !legacy) destination = '/eventos';
+          else {
+            const languageId = context?.languageId || '';
+            destination = this.contentRoutes.catalogUrl({
+              section: 'live', search: context?.search || '', languageId, languageAll: context?.section === 'live' && !languageId, categoryId: context?.categoryId || '',
+              page: Number.isInteger(context?.page) && (context?.page || 0) > 0 ? context!.page! : 1,
+              otherContent: false, discoveryMode: false, discoveryGenre: '', discoverySearch: '', liveView: context?.liveView || 'all',
+            }, origin);
+          }
         } else if (kind === 'movie' && itemId) {
           const item = await firstValueFrom(this.api.item(source.id, 'movie', itemId));
           destination = await this.contentRoutes.movie(source, item);
