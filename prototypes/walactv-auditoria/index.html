@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WalacTV · Propuesta de navegación</title>
+<link rel="stylesheet" href="vista.css">
+<aside><strong>walac<span>tv</span></strong><nav></nav><a href="#Ajustes" class="user"><b>A</b> Alejandro</a></aside>
+<main></main>
+<dialog><form method="dialog"><button aria-label="Cerrar">×</button></form><section></section></dialog>
+<script>
+const $=s=>document.querySelector(s), icon=id=>`<svg aria-hidden="true"><use href="icons.svg#${id}"/></svg>`
+const pages=['Inicio','Buscar','En directo','Eventos','Películas','Series','Mi lista','Ajustes']
+const symbols=['home','search','live','calendar','movie','series','heart','settings']
+const titles=['Dune: Parte dos','Interestelar','Blade Runner 2049','Origen','Oppenheimer','Matrix']
+const times=[58,34,19,46,22,12], saved=new Set([1,4]), removed=new Set()
+let current=0
+const link=(text,i)=>`<a href="#${text}">${icon(symbols[i])}${text}</a>`
+const action=(text,cmd,id='play')=>`<button onclick="${cmd}">${icon(id)}${text}</button>`
+function cards(ids,progress=false){
+ return `<div class="row">${ids.map(i=>`<article><button class="art" onclick="${progress?'watch':'detail'}(${i})"><img src="${i}.webp" alt="">${progress?`<meter min="0" max="100" value="${100-times[i]}" aria-label="Progreso"></meter>`:''}<b>${titles[i]}</b>${progress?`<small>Quedan ${times[i]} min</small>`:''}</button><button class="more" aria-label="Opciones de ${titles[i]}" onclick="options(${i},${progress})">${icon('more')}</button></article>`).join('')}</div>`
+}
+function modal(html){$('section').innerHTML=html;$('dialog').showModal()}
+function toggle(i){saved.has(i)?saved.delete(i):saved.add(i);$('dialog').close();render()}
+function options(i,progress){modal(`<h2>${titles[i]}</h2>${action('Ver ficha',`detail(${i})`,'info')}${action(saved.has(i)?'Quitar de Mi lista':'Añadir a Mi lista',`toggle(${i})`,'heart')}${progress?action('Quitar de Seguir viendo',`removed.add(${i});$('dialog').close();render()`,'eye-off'):''}`)}
+function detail(i){modal(`<img src="${i}.webp" alt=""><h2>${titles[i]}</h2><p>Audio en español · Subtítulos en español</p>${action('Continuar',`watch(${i})`)}${action(saved.has(i)?'Quitar de Mi lista':'Añadir a Mi lista',`toggle(${i})`,'heart')}`)}
+function watch(i){current=i;$('dialog').close();location.hash='Reproductor'}
+const channels=['La 1','La 2','Canal Cine','Deportes']
+function guide(){return channels.map((c,i)=>`<a class="station" href="#Multivista"><b>${c}</b><span>${['Telediario','Planeta azul','La llegada','Tenis en Madrid'][i]}</span><small>${['15:55','16:00','16:45','17:10'][i]} · ${['El tiempo','Saber y ganar','Cine de tarde','Resumen'][i]}</small>${icon('chevron-right')}</a>`).join('')}
+function render(){
+ const page=decodeURI(location.hash.slice(1))||'Inicio'
+ $('nav').innerHTML=pages.map(link).join('')
+ for(let a of document.querySelectorAll('nav a'))if(a.textContent===page)a.setAttribute('aria-current','page')
+ let ids=[1,2,3,4,5].filter(i=>!removed.has(i))
+ let body=`<h1>${page.replace(/[<&]/g,'')}</h1>`
+ switch(page){
+ case 'Inicio':
+ body=`<header><div><h1>Dune: Parte dos</h1><p>2024　 2 h 46 min　 Ciencia ficción</p><p>Paul se une a los fremen y a Chani para enfrentarse a quienes destruyeron su familia.</p>${action('Continuar · 58 min','watch(0)')}${action('Ver ficha','detail(0)','info')}</div></header>
+ <div class="heading"><h2>Seguir viendo</h2>${removed.size?action('Deshacer','removed.clear();render()','refresh'):`<a href="#Mi lista">Mi lista ${icon('chevron-right')}</a>`}</div>${cards(ids,true)}
+ <div class="heading"><h2>Deportes ahora</h2><a href="#Eventos">Ver eventos ${icon('chevron-right')}</a></div>${sports()}`;break
+ case 'Buscar':case 'Películas':case 'Series':
+ body+=`<input type="search" aria-label="Buscar" placeholder="Buscar por título" oninput="filter(this.value)"><details><summary>${icon('sliders')} Filtros <span id="count"></span></summary><label><input id="listed" type="checkbox" onchange="filter(document.querySelector('input[type=search]').value)"> Solo en Mi lista</label></details><div id="results"></div>`;break
+ case 'Mi lista':body+=saved.size?cards([...saved]):'<p>Guarda títulos desde su ficha para verlos aquí.</p><a href="#Películas">Explorar películas</a>';break
+ case 'En directo':body+=`<p>Ahora y después</p>${guide()}<a href="#Multivista">Abrir Multivista</a>`;break
+ case 'Multivista':body+=`<p>Elige qué canal se escucha.</p><div class="multi">${channels.map((c,i)=>`<button aria-pressed="${!i}" onclick="document.querySelectorAll('.multi button').forEach(b=>b.ariaPressed=String(this===b))">${icon('volume')}${c}</button>`).join('')}</div>`;break
+ case 'Eventos':body+=`<p>Programación de ejemplo</p>${sports()}<a href="#En directo">Ver canales</a>`;break
+ case 'Ajustes':body+=`<h2>Reproducción</h2><label><input type="checkbox" checked> Subtítulos en español</label><h2>Vistas del prototipo</h2>${['Acceso','Conectar fuente','Enlace inválido','Multivista'].map(x=>`<a href="#${x}">${x}${icon('chevron-right')}</a>`).join('')}`;break
+ case 'Acceso':body+=`<label>Usuario<input disabled placeholder="Cuenta de ejemplo"></label><label>Contraseña<input disabled placeholder="Solo demostración"></label><a href="#Conectar fuente">Entrar en la demo</a>`;break
+ case 'Conectar fuente':body+=`<p>Elige cómo te entregaron los datos de acceso.</p><details><summary>Lista M3U</summary>Necesitas la URL de la lista.</details><details><summary>Xtream</summary>Necesitas servidor, usuario y contraseña.</details><a href="#Inicio">Ver biblioteca de ejemplo</a>`;break
+ case 'Enlace inválido':body=`<h1>Este enlace no es válido</h1><p>Busca el título en tu biblioteca para abrirlo de nuevo.</p><a href="#Buscar">Buscar título</a><a href="#Inicio">Volver a Inicio</a>`;break
+ case 'Reproductor':body=`<header style="--art:url(${current}.webp)"><div><h1>${titles[current]}</h1><p>Quedan ${times[current]} min</p>${action('Continuar',`this.textContent=this.textContent.includes('Continuar')?'Pausar':'Continuar'`)}${action('Audio y subtítulos',`modal('<h2>Audio y subtítulos</h2><label>Audio <select><option>Español</option><option>Inglés</option></select></label><label><input type=checkbox checked> Subtítulos en español</label>')`,'audio')}</div></header><a href="#Inicio">Volver a Inicio</a>`;break
+ }
+ $('main').innerHTML=body
+ if($('#results'))filter('')
+}
+function filter(q){
+ const listed=$('#listed').checked
+ $('#count').textContent=listed?'(1) · Mi lista':''
+ const matches=titles.map((_,i)=>i).filter(i=>(!listed||saved.has(i))&&titles[i].toLowerCase().includes(q.trim().toLowerCase()))
+ $('#results').innerHTML=matches.length?cards(matches):'<p>No encontramos ese título. Prueba con menos palabras o quita el filtro.</p><button onclick="render()">Limpiar búsqueda y filtros</button>'
+}
+const fixtures=[
+ ['LaLiga','Valencia – Sevilla','Fútbol 1','En directo'],
+ ['ATP Madrid','Alcaraz – Sinner','Tenis HD','En directo'],
+ ['Liga ACB','Unicaja – Joventut','Baloncesto','En 15 min']
+]
+function sports(){return `<div class="sports">${fixtures.map(([league,teams,channel,status],i)=>`<button onclick="tune(${i})"><small>${league}</small><b>${teams}</b><span>${i<2?'<i></i> ':''}${status}</span><small>${channel}</small>${icon('play')}</button>`).join('')}</div>`}
+function tune(i){const [league,teams,channel,status]=fixtures[i];modal(`<h2>${teams}</h2><p>${league} · ${status}</p><p>Emisión de ejemplo en ${channel}.</p><a href="#En directo">Consultar canales</a>`)}
+onhashchange=()=>{$('dialog').close();render();scrollTo(0,0)}
+render()
+</script>
+</html>

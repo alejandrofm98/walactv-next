@@ -3,7 +3,7 @@
     <div>
       <p class="settings-eyebrow">Tu cuenta</p>
       <h1>Ajustes</h1>
-      <p class="settings-lead">Cómo se reproduce, cómo se ve y qué hay en tu cuenta</p>
+      <p class="settings-lead">Personaliza la reproducción, la navegación y tu cuenta.</p>
     </div>
     <span class="saved-note" role="status">
       <svg aria-hidden="true"><use href="/icons.svg#check"/></svg>
@@ -25,10 +25,6 @@
       @if (playbackPrefs.error()) {
         <div class="inline-error pref-feedback" role="alert">{{ playbackPrefs.error() }} <button type="button" class="text-action" (click)="playbackPrefs.load(true)">Reintentar</button></div>
       }
-      @if (playbackPrefs.notice()) {
-        <p class="language-save-status pref-feedback" role="status">{{ playbackPrefs.notice() }}</p>
-      }
-
       @if (activeTab() === 'reproduccion') {
         <div id="settings-panel-reproduccion" class="settings-panel-body pref-two-col" role="tabpanel" aria-labelledby="settings-tab-reproduccion">
           <div>
@@ -36,9 +32,9 @@
               <header class="pref-heading"><h2>Audio y subtítulos</h2><p>Se aplican al abrir cualquier película o episodio, si la pista existe.</p></header>
               <div class="pref-group">
                 <div class="pref-row">
-                  <div class="pref-copy"><strong>Idioma de audio preferido</strong><small>Si el archivo lo incluye, se selecciona solo.</small></div>
+                  <div class="pref-copy"><strong>Audio preferido</strong><small>Se selecciona automáticamente cuando está disponible.</small></div>
                   <div class="pref-control">
-                    <select class="language-preference-select pref-select" aria-label="Idioma de audio preferido" [value]="playbackPrefs.preferences().audioLanguage" (change)="setAudioLanguage($event)">
+                    <select class="language-preference-select pref-select" aria-label="Idioma de audio preferido" [ngModel]="playbackPrefs.preferences().audioLanguage" (ngModelChange)="setAudioLanguageValue($event)">
                       <option value="es">Español</option>
                       <option value="en">Inglés</option>
                       <option value="original">Idioma original</option>
@@ -46,9 +42,9 @@
                   </div>
                 </div>
                 <div class="pref-row">
-                  <div class="pref-copy"><strong>Idioma de subtítulos preferido</strong><small>Se intenta activar al empezar la reproducción.</small></div>
+                  <div class="pref-copy"><strong>Subtítulos</strong><small>Se intenta activar al empezar la reproducción.</small></div>
                   <div class="pref-control">
-                    <select class="language-preference-select pref-select" aria-label="Idioma de subtítulos preferido" [value]="playbackPrefs.preferences().subtitleLanguage" (change)="setSubtitleLanguage($event)">
+                    <select class="language-preference-select pref-select" aria-label="Idioma de subtítulos preferido" [ngModel]="playbackPrefs.preferences().subtitleLanguage" (ngModelChange)="setSubtitleLanguageValue($event)">
                       <option value="es">Español</option>
                       <option value="en">Inglés</option>
                       <option value="off">Desactivados</option>
@@ -60,14 +56,48 @@
                   <div class="pref-control"><button type="button" class="pref-switch" role="switch" aria-label="Subtítulos forzados" [attr.aria-checked]="playbackPrefs.preferences().forcedSubtitles" [class.is-on]="playbackPrefs.preferences().forcedSubtitles" (click)="toggle('forcedSubtitles')"><span></span></button></div>
                 </div>
                 <div class="pref-row">
-                  <div class="pref-copy"><strong>Mostrar solo pistas preferidas</strong><small>Oculta en el menú el audio y subtítulos de otros idiomas.</small></div>
+                  <div class="pref-copy"><strong>Solo pistas preferidas</strong><small>Oculta en el menú el audio y subtítulos de otros idiomas.</small></div>
                   <div class="pref-control"><button type="button" class="pref-switch" role="switch" aria-label="Mostrar solo pistas preferidas" [attr.aria-checked]="playbackPrefs.preferences().onlyPreferredTracks" [class.is-on]="playbackPrefs.preferences().onlyPreferredTracks" (click)="toggle('onlyPreferredTracks')"><span></span></button></div>
                 </div>
               </div>
             </section>
 
             <section class="pref-section">
+              <header class="pref-heading"><h2>Velocidad y continuidad</h2><p>Se puede cambiar en caliente desde el reproductor.</p></header>
+              <div class="pref-group">
+                <div class="pref-row">
+                  <div class="pref-copy"><strong>Velocidad</strong><small>Solo afecta al VOD; el directo no se modifica.</small></div>
+                  <div class="pref-control">
+                    <select class="language-preference-select pref-select" aria-label="Velocidad de reproducción" [ngModel]="playbackPrefs.preferences().playbackSpeed" (ngModelChange)="setSpeedValue($event)">
+                      @for (speed of speeds; track speed.value) { <option [ngValue]="speed.value">{{ speed.label }}</option> }
+                    </select>
+                  </div>
+                </div>
+                <div class="pref-row">
+                  <div class="pref-copy"><strong>Recordar pistas</strong><small>Mantiene la pista elegida al pasar al siguiente.</small></div>
+                  <div class="pref-control"><button type="button" class="pref-switch" role="switch" aria-label="Recordar audio y subtítulos entre episodios" [attr.aria-checked]="playbackPrefs.preferences().rememberTracks" [class.is-on]="playbackPrefs.preferences().rememberTracks" (click)="toggle('rememberTracks')"><span></span></button></div>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <div>
+            <section class="pref-section subtitle-style-section">
               <header class="pref-heading"><h2>Estilo de subtítulos</h2><p>Se guarda en tu cuenta y se aplica también en la conversión compatible.</p></header>
+              <div class="subtitle-preview" aria-label="Vista previa de subtítulos">
+                <div class="subtitle-preview-stage" [class.is-center]="playbackPrefs.preferences().subtitleStyle.position === 'center'" [class.is-up]="playbackPrefs.preferences().subtitleStyle.position === 'up'">
+                  <div class="subtitle-preview-art" aria-hidden="true"></div>
+                  <p class="subtitle-preview-text"
+                    [class.size-small]="playbackPrefs.preferences().subtitleStyle.size === 'S'"
+                    [class.size-large]="playbackPrefs.preferences().subtitleStyle.size === 'L'"
+                    [class.color-menta]="playbackPrefs.preferences().subtitleStyle.color === 'menta'"
+                    [class.color-amber]="playbackPrefs.preferences().subtitleStyle.color === 'amber'"
+                    [class.bg-soft]="playbackPrefs.preferences().subtitleStyle.background === 'soft'"
+                    [class.bg-none]="playbackPrefs.preferences().subtitleStyle.background === 'none'"
+                    [class.is-bold]="playbackPrefs.preferences().subtitleStyle.bold"
+                    [class.no-outline]="!playbackPrefs.preferences().subtitleStyle.outline">Todo comienza aquí.</p>
+                </div>
+              </div>
               <div class="pref-group">
                 <div class="pref-row">
                   <div class="pref-copy"><strong>Tamaño</strong></div>
@@ -119,107 +149,87 @@
                 </div>
               </div>
             </section>
-
+          </div>
+        </div>
+      } @else if (activeTab() === 'maraton') {
+        <div id="settings-panel-maraton" class="settings-panel-body pref-two-col" role="tabpanel" aria-labelledby="settings-tab-maraton">
+          <div>
             <section class="pref-section">
-              <header class="pref-heading"><h2>Velocidad y continuidad</h2><p>Se puede cambiar en caliente desde el reproductor.</p></header>
+              <header class="pref-heading"><h2>Siguiente episodio</h2><p>El avance automático es opcional; el comportamiento de siempre pide confirmación.</p></header>
               <div class="pref-group">
                 <div class="pref-row">
-                  <div class="pref-copy"><strong>Velocidad de reproducción</strong><small>Solo afecta al VOD; el directo no se modifica.</small></div>
-                  <div class="pref-control">
-                    <select class="language-preference-select pref-select" aria-label="Velocidad de reproducción" [value]="playbackPrefs.preferences().playbackSpeed" (change)="setSpeed($event)">
-                      @for (speed of speeds; track speed.value) { <option [value]="speed.value">{{ speed.label }}</option> }
-                    </select>
+                  <div class="pref-copy"><strong>Reproducir automáticamente</strong><small>Empieza al entrar en créditos o al terminar el episodio.</small></div>
+                  <div class="pref-control"><button type="button" class="pref-switch" role="switch" aria-label="Reproducir el siguiente episodio automáticamente" [attr.aria-checked]="playbackPrefs.preferences().autoplayNext" [class.is-on]="playbackPrefs.preferences().autoplayNext" (click)="toggle('autoplayNext')"><span></span></button></div>
+                </div>
+                @if (playbackPrefs.preferences().autoplayNext) {
+                  <div class="pref-row">
+                    <div class="pref-copy"><strong>Empezar</strong><small>Se aplica al avance automático.</small></div>
+                    <div class="pref-control">
+                      <select class="language-preference-select pref-select" aria-label="Cuándo empezar el siguiente episodio" [ngModel]="playbackPrefs.preferences().nextEpisodeTrigger" (ngModelChange)="setNextEpisodeTriggerValue($event)">
+                        <option value="credits">Al entrar en créditos</option>
+                        <option value="end">Al terminar el episodio</option>
+                      </select>
+                    </div>
                   </div>
+                }
+              </div>
+            </section>
+            <section class="pref-section">
+              <header class="pref-heading"><h2>Seguir viendo</h2><p>Pausas breves para confirmar que sigues delante.</p></header>
+              <div class="pref-group">
+                <div class="pref-row">
+                  <div class="pref-copy"><strong>Preguntar si sigo viendo</strong><small>Pausa tras varios episodios seguidos para confirmar que sigues ahí.</small></div>
+                  <div class="pref-control"><button type="button" class="pref-switch" role="switch" aria-label="Preguntar ¿Sigues viendo?" [attr.aria-checked]="playbackPrefs.preferences().stillWatching" [class.is-on]="playbackPrefs.preferences().stillWatching" (click)="toggle('stillWatching')"><span></span></button></div>
+                </div>
+                @if (playbackPrefs.preferences().stillWatching) {
+                  <div class="pref-row">
+                    <div class="pref-copy"><strong>Preguntar cada</strong><small>Evita cortar una sesión de dos episodios.</small></div>
+                    <div class="pref-control">
+                      <select class="language-preference-select pref-select" aria-label="Preguntar ¿Sigues viendo? cada cuántos episodios" [ngModel]="playbackPrefs.preferences().stillWatchingEvery" (ngModelChange)="setStillWatchingEveryValue($event)">
+                        @for (count of everyOptions; track count) { <option [ngValue]="count">{{ count }} episodios</option> }
+                      </select>
+                    </div>
+                  </div>
+                }
+              </div>
+            </section>
+          </div>
+          <div>
+            <section class="pref-section">
+              <header class="pref-heading"><h2>Saltos automáticos</h2><p>Usa los segmentos detectados por IntroDB cuando el episodio los tiene; si faltan, no cambia nada.</p></header>
+              <div class="pref-group">
+                <div class="pref-row">
+                  <div class="pref-copy"><strong>Saltar introducción</strong><small>Va directo al final de la intro al empezar el episodio.</small></div>
+                  <div class="pref-control"><button type="button" class="pref-switch" role="switch" aria-label="Saltar intro automáticamente" [attr.aria-checked]="playbackPrefs.preferences().autoSkipIntro" [class.is-on]="playbackPrefs.preferences().autoSkipIntro" (click)="toggle('autoSkipIntro')"><span></span></button></div>
                 </div>
                 <div class="pref-row">
-                  <div class="pref-copy"><strong>Recordar audio y subtítulos entre episodios</strong><small>Mantiene la pista elegida al pasar al siguiente.</small></div>
-                  <div class="pref-control"><button type="button" class="pref-switch" role="switch" aria-label="Recordar audio y subtítulos entre episodios" [attr.aria-checked]="playbackPrefs.preferences().rememberTracks" [class.is-on]="playbackPrefs.preferences().rememberTracks" (click)="toggle('rememberTracks')"><span></span></button></div>
+                  <div class="pref-copy"><strong>Saltar resumen</strong><small>Se salta el «previamente» del inicio si existe.</small></div>
+                  <div class="pref-control"><button type="button" class="pref-switch" role="switch" aria-label="Saltar resumen automáticamente" [attr.aria-checked]="playbackPrefs.preferences().autoSkipRecap" [class.is-on]="playbackPrefs.preferences().autoSkipRecap" (click)="toggle('autoSkipRecap')"><span></span></button></div>
+                </div>
+              </div>
+            </section>
+            <section class="pref-section">
+              <header class="pref-heading"><h2>Menos spoilers</h2><p>Las miniaturas de episodios no vistos quedan cubiertas hasta que los veas.</p></header>
+              <div class="pref-group">
+                <div class="pref-row">
+                  <div class="pref-copy"><strong>Difuminar episodios no vistos</strong><small>Se aplica en la ficha y en las listas de episodios.</small></div>
+                  <div class="pref-control"><button type="button" class="pref-switch" role="switch" aria-label="Difuminar miniaturas de episodios no vistos" [attr.aria-checked]="playbackPrefs.preferences().blurUnwatched" [class.is-on]="playbackPrefs.preferences().blurUnwatched" (click)="toggle('blurUnwatched')"><span></span></button></div>
                 </div>
               </div>
             </section>
           </div>
-
-          <aside class="subtitle-preview" aria-label="Vista previa de subtítulos">
-            <div class="subtitle-preview-stage" [class.is-center]="playbackPrefs.preferences().subtitleStyle.position === 'center'" [class.is-up]="playbackPrefs.preferences().subtitleStyle.position === 'up'">
-              <div class="subtitle-preview-art" aria-hidden="true"></div>
-              <p class="subtitle-preview-text"
-                [class.size-small]="playbackPrefs.preferences().subtitleStyle.size === 'S'"
-                [class.size-large]="playbackPrefs.preferences().subtitleStyle.size === 'L'"
-                [class.color-menta]="playbackPrefs.preferences().subtitleStyle.color === 'menta'"
-                [class.color-amber]="playbackPrefs.preferences().subtitleStyle.color === 'amber'"
-                [class.bg-soft]="playbackPrefs.preferences().subtitleStyle.background === 'soft'"
-                [class.bg-none]="playbackPrefs.preferences().subtitleStyle.background === 'none'"
-                [class.is-bold]="playbackPrefs.preferences().subtitleStyle.bold"
-                [class.no-outline]="!playbackPrefs.preferences().subtitleStyle.outline">No debería estar aquí.</p>
-            </div>
-            <div class="subtitle-preview-caption"><span class="pref-mono-label">Vista previa</span><p>Así se verán tus subtítulos en el reproductor. Los cambios se guardan al instante.</p></div>
-          </aside>
-        </div>
-      } @else if (activeTab() === 'maraton') {
-        <div id="settings-panel-maraton" class="settings-panel-body" role="tabpanel" aria-labelledby="settings-tab-maraton">
-          <section class="pref-section">
-            <header class="pref-heading"><h2>Saltar sin tocar el mando</h2><p>Usa los segmentos detectados por IntroDB cuando el episodio los tiene; si faltan, no cambia nada.</p></header>
-            <div class="pref-group">
-              <div class="pref-row">
-                <div class="pref-copy"><strong>Saltar intro automáticamente</strong><small>Va directo al final de la intro al empezar el episodio.</small></div>
-                <div class="pref-control"><button type="button" class="pref-switch" role="switch" aria-label="Saltar intro automáticamente" [attr.aria-checked]="playbackPrefs.preferences().autoSkipIntro" [class.is-on]="playbackPrefs.preferences().autoSkipIntro" (click)="toggle('autoSkipIntro')"><span></span></button></div>
-              </div>
-              <div class="pref-row">
-                <div class="pref-copy"><strong>Saltar resumen automáticamente</strong><small>Se salta el «previamente» del inicio si existe.</small></div>
-                <div class="pref-control"><button type="button" class="pref-switch" role="switch" aria-label="Saltar resumen automáticamente" [attr.aria-checked]="playbackPrefs.preferences().autoSkipRecap" [class.is-on]="playbackPrefs.preferences().autoSkipRecap" (click)="toggle('autoSkipRecap')"><span></span></button></div>
-              </div>
-            </div>
-          </section>
-          <section class="pref-section">
-            <header class="pref-heading"><h2>Siguiente episodio</h2><p>El avance automático es opcional; el comportamiento de siempre pide confirmación.</p></header>
-            <div class="pref-group">
-              <div class="pref-row">
-                <div class="pref-copy"><strong>Reproducir el siguiente episodio automáticamente</strong><small>Empieza al entrar en créditos o al terminar el episodio.</small></div>
-                <div class="pref-control"><button type="button" class="pref-switch" role="switch" aria-label="Reproducir el siguiente episodio automáticamente" [attr.aria-checked]="playbackPrefs.preferences().autoplayNext" [class.is-on]="playbackPrefs.preferences().autoplayNext" (click)="toggle('autoplayNext')"><span></span></button></div>
-              </div>
-              <div class="pref-row">
-                <div class="pref-copy"><strong>Cuándo empezar</strong><small>Solo se aplica si el autoplay está activado.</small></div>
-                <div class="pref-control">
-                  <select class="language-preference-select pref-select" aria-label="Cuándo empezar el siguiente episodio" [value]="playbackPrefs.preferences().nextEpisodeTrigger" (change)="setNextEpisodeTrigger($event)">
-                    <option value="credits">Al entrar en créditos</option>
-                    <option value="end">Al terminar el episodio</option>
-                  </select>
-                </div>
-              </div>
-              <div class="pref-row">
-                <div class="pref-copy"><strong>¿Sigues viendo?</strong><small>Pausa tras varios episodios seguidos para confirmar que sigues ahí.</small></div>
-                <div class="pref-control"><button type="button" class="pref-switch" role="switch" aria-label="Preguntar ¿Sigues viendo?" [attr.aria-checked]="playbackPrefs.preferences().stillWatching" [class.is-on]="playbackPrefs.preferences().stillWatching" (click)="toggle('stillWatching')"><span></span></button></div>
-              </div>
-              <div class="pref-row">
-                <div class="pref-copy"><strong>Preguntar cada</strong><small>Evita cortar una sesión de dos episodios.</small></div>
-                <div class="pref-control">
-                  <select class="language-preference-select pref-select" aria-label="Preguntar ¿Sigues viendo? cada cuántos episodios" [value]="playbackPrefs.preferences().stillWatchingEvery" (change)="setStillWatchingEvery($event)">
-                    @for (count of everyOptions; track count) { <option [value]="count">{{ count }} episodios</option> }
-                  </select>
-                </div>
-              </div>
-            </div>
-          </section>
-          <section class="pref-section">
-            <header class="pref-heading"><h2>Menos spoilers</h2><p>Las miniaturas de episodios no vistos quedan cubiertas hasta que los veas.</p></header>
-            <div class="pref-group">
-              <div class="pref-row">
-                <div class="pref-copy"><strong>Difuminar miniaturas de episodios no vistos</strong><small>Se aplica en la ficha y en las listas de episodios.</small></div>
-                <div class="pref-control"><button type="button" class="pref-switch" role="switch" aria-label="Difuminar miniaturas de episodios no vistos" [attr.aria-checked]="playbackPrefs.preferences().blurUnwatched" [class.is-on]="playbackPrefs.preferences().blurUnwatched" (click)="toggle('blurUnwatched')"><span></span></button></div>
-              </div>
-            </div>
-          </section>
         </div>
       } @else {
         <div id="settings-panel-cuenta" class="settings-panel-body" role="tabpanel" aria-labelledby="settings-tab-cuenta">
-          <div class="settings-grid">
-            <article class="integration-card language-preference-card">
+          <div class="settings-account-grid">
+          <div class="settings-account-col">
+<article class="integration-card language-preference-card">
               <div class="integration-heading">
                 <span class="language-mark" aria-hidden="true"><svg><use href="/icons.svg#globe"/></svg></span>
-                <div><h2>Idioma</h2><p>Idioma de la portada, recomendaciones y metadatos.</p></div>
+                <div><h2>Navegación</h2><p>Idioma de la portada, recomendaciones y metadatos.</p></div>
               </div>
               <div class="settings-field">
-                <label class="language-preference-label" for="account-language">Idioma de la portada y los metadatos</label>
+                <label class="language-preference-label" for="account-language">Idioma</label>
                 <select id="account-language" class="language-preference-select" [ngModel]="host.languageDraft()" (ngModelChange)="host.chooseAccountLanguage($event)" [disabled]="host.languageLoading() || host.languageSaving()">
                   @for (language of host.accountLanguages(); track language.code) { <option [value]="language.code">{{ language.name }}</option> }
                 </select>
@@ -252,13 +262,18 @@
                 </select>
               </div>
             </article>
-
-            <article class="integration-card trakt-card">
-              <div class="integration-heading">
+          </div>
+          <div class="settings-account-col settings-account-column">
+            <h2 class="account-column-title">Cuenta</h2>
+            <details class="integration-card settings-accordion trakt-card">
+              <summary class="settings-accordion-summary">
+<div class="integration-heading">
                 <span class="language-mark" aria-hidden="true"><svg><use href="/icons.svg#clock"/></svg></span>
                 <div><h2>Progreso</h2><p>Elige dónde se guarda lo que ves.</p></div>
               </div>
-
+                <svg class="accordion-chevron" aria-hidden="true"><use href="/icons.svg#chevron-down"/></svg>
+              </summary>
+              <div class="settings-accordion-body">
               <fieldset class="progress-source-choice" [disabled]="host.languageLoading() || host.progressSourceSaving()">
                 <legend>Dónde se guarda el progreso</legend>
                 <label>
@@ -314,14 +329,19 @@
                 </div>
               }
               @if (host.traktError()) { <p class="inline-error" role="alert">{{ host.traktError() }}</p> }
-            </article>
 
-            <article class="integration-card opensubtitles-card">
-              <div class="integration-heading">
+              </div>
+            </details>
+
+            <details class="integration-card settings-accordion opensubtitles-card">
+              <summary class="settings-accordion-summary">
+<div class="integration-heading">
                 <span class="language-mark" aria-hidden="true"><svg><use href="/icons.svg#subtitles"/></svg></span>
                 <div><h2>Subtítulos online</h2><p>Conecta tu cuenta de OpenSubtitles para este perfil.</p></div>
               </div>
-
+                <svg class="accordion-chevron" aria-hidden="true"><use href="/icons.svg#chevron-down"/></svg>
+              </summary>
+              <div class="settings-accordion-body">
               @if (host.opensubtitlesUnavailable()) {
                 <div class="trakt-status-note is-error">
                   <strong>Estado no disponible</strong>
@@ -354,19 +374,24 @@
               }
               @if (host.opensubtitlesNotice()) { <p class="language-save-status" role="status">{{ host.opensubtitlesNotice() }}</p> }
               @if (host.opensubtitlesError()) { <p class="inline-error" role="alert">{{ host.opensubtitlesError() }}</p> }
-            </article>
 
-            <article class="integration-card source-session-card">
-              <div class="integration-heading">
+              </div>
+            </details>
+
+            <details class="integration-card settings-accordion source-session-card">
+              <summary class="settings-accordion-summary">
+<div class="integration-heading">
                 <span class="language-mark" aria-hidden="true"><svg><use href="/icons.svg#shield"/></svg></span>
                 <div><h2>Fuente y sesión</h2><p>Tu lista privada se guarda cifrada en el servidor.</p></div>
               </div>
-
+                <svg class="accordion-chevron" aria-hidden="true"><use href="/icons.svg#chevron-down"/></svg>
+              </summary>
+              <div class="settings-accordion-body">
               <div class="source-settings-row">
                 <span class="source-settings-mark" aria-hidden="true"><svg><use href="/icons.svg#layers"/></svg></span>
                 <div class="source-settings-copy">
                   <strong>{{ host.source() ? (host.source()?.label || 'Lista privada') : 'Sin fuente conectada' }}</strong>
-                  <small>{{ host.source() ? 'Fuente guardada y cifrada · Solo visible para tu cuenta' : 'Conecta una lista para cargar tu biblioteca' }}</small>
+                  <small>{{ host.source() ? 'Fuente guardada y cifrada · Solo visible para tu cuenta' : 'Conecta una lista para cargar tu catálogo' }}</small>
                 </div>
                 <span class="source-settings-status" [class.is-ok]="host.source()"><i aria-hidden="true"></i>{{ host.source() ? 'Conectada' : 'Sin conectar' }}</span>
               </div>
@@ -412,14 +437,20 @@
                 <span class="avatar" aria-hidden="true">{{ host.initials() }}</span>
                 <div class="session-copy"><strong>{{ host.auth.user()?.username }}</strong><small>Sesión iniciada en este dispositivo</small></div>
               </div>
-            </article>
+
+              </div>
+            </details>
 
             @if (host.runtimeSupports('device-sessions')) {
-              <article class="integration-card account-sessions-card">
-                <div class="integration-heading">
+            <details class="integration-card settings-accordion account-sessions-card">
+              <summary class="settings-accordion-summary">
+<div class="integration-heading">
                   <span class="language-mark" aria-hidden="true"><svg><use href="/icons.svg#shield"/></svg></span>
                   <div><h2>Sesiones y dispositivos</h2><p>Cierra el acceso en un televisor o navegador que ya no uses.</p></div>
                 </div>
+                <svg class="accordion-chevron" aria-hidden="true"><use href="/icons.svg#chevron-down"/></svg>
+              </summary>
+              <div class="settings-accordion-body">
                 @if (host.accountSessionsLoading() && !host.accountSessions().length) {
                   <p class="settings-copy" role="status">Cargando sesiones…</p>
                 } @else if (host.accountSessionsError() && !host.accountSessions().length) {
@@ -454,7 +485,10 @@
                   <p class="inline-error" role="alert">{{ host.accountSessionsError() }} <button type="button" class="text-action" [disabled]="host.accountSessionsLoading()" (click)="host.loadAccountSessions(true)">Reintentar</button></p>
                 }
                 @if (host.accountSessionsNotice()) { <p class="language-save-status" role="status">{{ host.accountSessionsNotice() }}</p> }
-              </article>
+
+              </div>
+            </details>
+
             }
 
             @if (host.auth.user()?.role === 'admin' && host.runtimeSupports('admin-users')) {
@@ -492,10 +526,15 @@
               </article>
             }
           </div>
+          </div>
         </div>
       }
     </div>
   </div>
+
+  @if (saveToastVisible() && playbackPrefs.notice()) {
+    <p class="settings-save-toast" role="status" aria-live="polite"><svg aria-hidden="true"><use href="/icons.svg#check"/></svg>{{ playbackPrefs.notice() }}</p>
+  }
 
   <wtv-confirm-dialog [open]="host.adminConfirmOpen()" title="¿Restablecer la contraseña?" [message]="host.adminResetMessage()" confirmLabel="Restablecer" cancelLabel="Cancelar" (confirmed)="host.confirmAdminReset()" (cancelled)="host.cancelAdminReset()" />
   <wtv-confirm-dialog [open]="!!host.accountSessionConfirm()" title="¿Cerrar esa sesión?" [message]="host.revokeAccountSessionMessage()" confirmLabel="Cerrar sesión" cancelLabel="Cancelar" (confirmed)="host.confirmRevokeAccountSession()" (cancelled)="host.cancelRevokeAccountSession()" />

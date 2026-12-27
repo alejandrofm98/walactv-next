@@ -901,3 +901,13 @@ svg {
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible { outline: none; }
+
+/* Página editorial a ancho completo con márgenes de revista */
+.content-page {
+  max-width: none;
+  padding: 18px var(--edge, 5.2vw) 64px;
+}
+@media (max-width: 760px) {
+  .content-page { padding: 26px var(--edge, 20px) 56px; }
+  .page-heading h1 { font-size: clamp(2.5rem, 11vw, 3rem); }
+}

@@ -1,162 +1,301 @@
-@if (host.detailFor()) {
-  <div class="modal-backdrop detail-backdrop" (click)="host.closeDetail()" (keydown)="host.handleDetailKeydown($event, 'detail')">
-    <section #detailDialog class="detail-dialog" [class.detail-dialog-series]="host.detailFor()?.kind === 'series'" role="dialog" aria-modal="true" aria-labelledby="detail-title" (click)="$event.stopPropagation()" tabindex="-1">
-      <header class="detail-topbar">
-        <button type="button" class="detail-topbar-btn detail-topbar-back" (click)="host.closeDetail()">
+@if (host.detailFor(); as item) {
+  <article class="detail-page" [class.detail-series]="item.kind === 'series'" [class.detail-has-backdrop]="!!heroBackdrop()" [class.detail-has-poster]="!heroBackdrop() && !!heroPoster()">
+    <header class="detail-hero">
+      @if (heroBackdrop(); as backdrop) {
+        <img class="detail-hero-art" [src]="backdrop" alt="" aria-hidden="true" decoding="async" (error)="onBackdropError($event)">
+      }
+      <div class="detail-hero-shade" aria-hidden="true"></div>
+      <div class="detail-hero-inner">
+        <button type="button" class="detail-back" (click)="host.closeDetail()">
           <svg aria-hidden="true"><use href="/icons.svg#arrow-left"/></svg>
-          <span><span class="detail-back-prefix">Volver a </span>{{ host.detailFor()?.kind === 'series' ? 'Series' : 'Películas' }}</span>
+          <span>{{ host.detailBackLabel() }}</span>
         </button>
-        <a class="detail-brand" href="/" aria-label="WalacTV, ir a Inicio" (click)="host.openHome($event)">
-          <img src="/logo.png" alt="" width="36" height="19">
-          <span class="detail-brand-word">walac<em>tv</em></span>
-        </a>
-        <button #detailClose class="detail-topbar-btn detail-close" type="button" aria-label="Cerrar ficha" (click)="host.closeDetail()">
-          <svg aria-hidden="true"><use href="/icons.svg#close"/></svg>
-        </button>
-      </header>
 
-      <header class="detail-hero">
-        @if (host.metadata()?.metadata?.backdropUrl) {
-          <img class="detail-hero-art" [src]="host.metadata()?.metadata?.backdropUrl" alt="" aria-hidden="true" (error)="host.hideBrokenImage($event)">
-        }
-        <div class="detail-hero-shade" aria-hidden="true"></div>
-        <div class="detail-hero-inner">
-          <div class="detail-art">
-            <svg class="detail-art-fallback" aria-hidden="true"><use [attr.href]="host.detailFor()?.kind === 'series' ? '/icons.svg#series' : '/icons.svg#movie'"/></svg>
-            @if (host.metadata()?.metadata?.posterUrl || host.detailFor()?.imageUrl) {
-              <img [src]="host.largePosterUrl(host.metadata()?.metadata?.posterUrl || host.detailFor()?.imageUrl)" [alt]="'Imagen de ' + (host.metadata()?.metadata?.title || host.detailFor()?.title)" decoding="async" (error)="host.showPosterFallback($event, host.detailFor()?.fallbackImageUrl || host.detailFor()?.imageUrl)">
-            }
-            @if (host.detailFor()?.kind === 'series' && host.seasons().length) {
-              <span class="detail-poster-badge">{{ host.seasons().length }} {{ host.seasons().length === 1 ? 'temporada' : 'temporadas' }}</span>
-            } @else if (host.detailFor()?.kind === 'movie' && host.metadata()?.metadata?.runtime) {
-              <span class="detail-poster-badge">{{ host.durationText(host.metadata()?.metadata?.runtime) }}</span>
-            }
-          </div>
-          <div class="detail-heading">
-            <p class="detail-kind">
-              <span>{{ host.detailFor()?.kind === 'series' ? 'Serie' : 'Película' }}</span>
-              @if (host.detailFor(); as detailItem) {
-                @if (host.qualityLabel(detailItem); as quality) { <span class="detail-quality">{{ quality }}</span> }
-              }
-            </p>
-            <h2 id="detail-title">{{ host.metadata()?.metadata?.title || host.detailFor()?.title }}</h2>
-            @if (host.metadata()?.metadata?.year || host.metadata()?.metadata?.runtime || host.metadataRatingText() || host.metadata()?.metadata?.genres?.length || (host.detailFor()?.kind === 'series' && host.seasons().length)) {
-              <ul class="detail-meta" aria-label="Información del título">
-                @if (host.metadata()?.metadata?.year) { <li>{{ host.metadata()?.metadata?.year }}</li> }
-                @if (host.metadata()?.metadata?.runtime) { <li>{{ host.durationText(host.metadata()?.metadata?.runtime) }}</li> }
-                @if (host.detailFor()?.kind === 'series' && host.seasons().length) { <li>{{ host.seasons().length }} {{ host.seasons().length === 1 ? 'temporada' : 'temporadas' }}</li> }
-                @if (host.metadataRatingText(); as rating) { <li class="detail-meta-rating"><svg aria-hidden="true"><use href="/icons.svg#star"/></svg>{{ rating }}</li> }
-                @if (host.metadata()?.metadata?.genres?.length) { <li class="detail-meta-genres">{{ host.metadataGenreText() }}</li> }
-              </ul>
-            }
-            @if (host.metadata()?.metadata?.overview; as overview) {
-              <p class="detail-overview">{{ overview }}</p>
-            }
-            @if (host.favoriteActionError()) { <p class="inline-error" role="alert">{{ host.favoriteActionError() }}</p> }
-            <div class="detail-actions">
-              @if (host.detailFor()?.kind === 'movie' && host.source()) {
-                <a class="detail-btn detail-btn-primary" [routerLink]="host.movieUrl()" [state]="host.detailPlaybackNavigationState()"><svg aria-hidden="true"><use href="/icons.svg#play"/></svg> Reproducir película</a>
-              }
-              @if (host.detailFor(); as detailItem) {
-                @if (detailItem.kind === 'series' && host.source()) {
-                  @if (host.detailPrimaryEpisode(); as primaryEpisode) {
-                    @if (host.episodeUrl(primaryEpisode); as primaryUrl) {
-                      <a class="detail-btn detail-btn-primary" [routerLink]="primaryUrl" [state]="host.detailPlaybackNavigationState()"><svg aria-hidden="true"><use href="/icons.svg#play"/></svg> {{ host.detailEpisodeActionLabel(primaryEpisode) }}</a>
-                    }
-                  }
-                  @if (host.runtimeSupports('series-follows')) {
-                    <button type="button" class="detail-btn detail-btn-ghost" [class.is-active]="!!host.seriesFollowFor(detailItem)" [disabled]="host.seriesFollowsLoading() || !host.seriesFollowsLoaded() || host.seriesFollowBusy(detailItem)" [attr.aria-pressed]="!!host.seriesFollowFor(detailItem)" (click)="host.toggleSeriesFollow(detailItem)">{{ host.seriesFollowBusy(detailItem) ? 'Guardando…' : host.seriesFollowFor(detailItem) ? 'Dejar de seguir serie' : 'Seguir serie' }}</button>
-                  } @else {
-                    <p class="library-state-error" role="status">Actualiza la API para seguir series.</p>
-                  }
-                }
-              }
-              @if (host.detailVersions().length > 1) {
-                <button type="button" class="detail-btn detail-btn-ghost" (click)="scrollToVersions()"><svg aria-hidden="true"><use href="/icons.svg#layers"/></svg> {{ host.detailVersions().length }} versiones</button>
-              }
-              @if (trailerUrl(); as trailer) {
-                <a class="detail-btn detail-btn-ghost" [href]="trailer" target="_blank" rel="noopener noreferrer"><svg aria-hidden="true"><use href="/icons.svg#play"/></svg> Ver tráiler</a>
-              }
-              @if (canUseLists()) {
-                <button type="button" class="detail-btn detail-btn-ghost" (click)="openAddToList()"><svg aria-hidden="true"><use href="/icons.svg#plus"/></svg> Añadir a lista</button>
-              }
-            </div>
-            @if (canUseFeedback()) {
-              <div class="detail-reactions" role="group" aria-label="Valorar este título">
-                <button type="button" class="detail-reaction" [class.is-active]="feedback().liked" [attr.aria-pressed]="feedback().liked" (click)="toggleLiked()"><svg aria-hidden="true"><use href="/icons.svg#thumb-up"/></svg> Me gusta</button>
-                <button type="button" class="detail-reaction" [class.is-active]="feedback().disliked" [attr.aria-pressed]="feedback().disliked" (click)="toggleDisliked()"><svg aria-hidden="true"><use href="/icons.svg#thumb-down"/></svg> No me interesa</button>
-              </div>
-            }
-            @if (host.detailFor()?.kind === 'series') {
-              @if (host.seriesFollowsError(); as message) {
-                <p class="library-state-error detail-inline-error" role="alert">{{ message }} <button type="button" class="text-action" (click)="host.loadSeriesFollows(true)">Reintentar</button></p>
-              }
-              @if (host.detailFor(); as detailItem) {
-                @if (host.seriesFollowActionError(detailItem); as message) { <p class="library-state-error detail-inline-error" role="alert">{{ message }}</p> }
-              }
-            }
-          </div>
-        </div>
-      </header>
+        <div class="detail-hero-copy">
+          <p class="detail-kind">
+            <span>{{ item.kind === 'series' ? 'Serie' : 'Película' }}</span>
+            @if (host.qualityLabel(item); as quality) { <span class="detail-quality">{{ quality }}</span> }
+          </p>
+          <h1 id="detail-title" class="detail-title" tabindex="-1">{{ host.metadata()?.metadata?.title || item.title }}</h1>
 
-      @if (host.detailFor()?.kind === 'series' && host.metadata()?.metadata?.nextEpisode; as nextEpisode) {
-        <section class="detail-next-episode" aria-label="Próximo episodio">
-          <span class="detail-next-icon" aria-hidden="true"><svg><use href="/icons.svg#calendar"/></svg></span>
-          <div class="detail-next-copy">
-            <p class="detail-kicker">Próximo episodio</p>
-            <strong>T{{ nextEpisode.season.toString().padStart(2, '0') }} E{{ nextEpisode.episode.toString().padStart(2, '0') }}{{ nextEpisode.name ? ' · ' + nextEpisode.name : '' }}</strong>
-            @if (nextEpisode.airDate) { <small>{{ nextEpisode.airDate }} · Aún no está en tu fuente</small> }
-          </div>
-          @if (host.runtimeSupports('notifications-and-reminders')) {
-            <div class="detail-next-actions">
-              <button type="button" class="detail-reaction" [class.is-active]="seriesReminderOn()" [attr.aria-pressed]="seriesReminderOn()" [disabled]="host.notificationBusy() === 'series:' + seriesId()" (click)="toggleSeriesReminder()"><svg aria-hidden="true"><use href="/icons.svg#bell"/></svg>{{ seriesReminderOn() ? 'Recordatorio activado' : 'Recordármelo' }}</button>
-              @if (nextEpisode.airDate) { <button type="button" class="detail-reaction" (click)="downloadSeriesCalendar()"><svg aria-hidden="true"><use href="/icons.svg#calendar"/></svg>.ics</button> }
+          @if (host.metadata()?.metadata?.year || host.metadata()?.metadata?.runtime || host.metadataRatingText() || host.metadata()?.metadata?.genres?.length || (item.kind === 'series' && host.seasons().length)) {
+            <ul class="detail-meta" aria-label="Información del título">
+              @if (host.metadataRatingText(); as rating) { <li class="detail-meta-rating"><svg aria-hidden="true"><use href="/icons.svg#star"/></svg>{{ rating }}</li> }
+              @if (host.metadata()?.metadata?.year; as year) { <li>{{ year }}</li> }
+              @if (item.kind === 'series') {
+                @if (host.seasons().length) { <li>{{ host.seasons().length }} {{ host.seasons().length === 1 ? 'temporada' : 'temporadas' }}</li> }
+              } @else if (host.metadata()?.metadata?.runtime) {
+                <li>{{ host.durationText(host.metadata()?.metadata?.runtime) }}</li>
+              }
+              @if (host.metadataGenreText(); as genres) { <li class="detail-meta-genres">{{ genres }}</li> }
+            </ul>
+          }
+
+          @if (host.metadata()?.metadata?.overview; as overview) {
+            <div class="detail-overview-wrap">
+              <p class="detail-overview" [class.is-expanded]="synopsisExpanded()">{{ overview }}</p>
+              @if (overviewExpandable()) {
+                <button type="button" class="detail-overview-toggle" [attr.aria-expanded]="synopsisExpanded()" (click)="toggleSynopsis()">{{ synopsisExpanded() ? 'Leer menos' : 'Leer más' }}</button>
+              }
             </div>
           }
-        </section>
+
+          <div class="detail-actions">
+            @if (item.kind === 'movie' && host.source()) {
+              <a class="detail-btn detail-btn-primary" [routerLink]="host.movieUrl()" [state]="host.detailPlaybackNavigationState()" (click)="host.rememberDetailScrollForPlayback()"><svg aria-hidden="true"><use href="/icons.svg#play"/></svg> Reproducir</a>
+            }
+            @if (item.kind === 'series' && host.source()) {
+              @if (host.detailPrimaryEpisode(); as primaryEpisode) {
+                @if (host.episodeUrl(primaryEpisode); as primaryUrl) {
+                  <a class="detail-btn detail-btn-primary" [routerLink]="primaryUrl" [state]="host.detailPlaybackNavigationState()" (click)="host.rememberDetailScrollForPlayback()"><svg aria-hidden="true"><use href="/icons.svg#play"/></svg> {{ host.detailEpisodeActionLabel(primaryEpisode) }}</a>
+                } @else {
+                  <button type="button" class="detail-btn detail-btn-primary" disabled><svg aria-hidden="true"><use href="/icons.svg#play"/></svg> {{ host.detailEpisodeActionLabel(primaryEpisode) }}</button>
+                }
+              } @else {
+                <button type="button" class="detail-btn detail-btn-primary" disabled><svg aria-hidden="true"><use href="/icons.svg#play"/></svg> Reproducir</button>
+              }
+            }
+            @if (item.kind === 'movie' && item.contentKey) {
+              <button type="button" class="detail-btn detail-btn-secondary" [class.is-active]="host.isFavorite(item.contentKey)" [attr.aria-pressed]="host.isFavorite(item.contentKey)" [attr.aria-label]="host.isFavorite(item.contentKey) ? 'Quitar de Mi lista' : 'Añadir a Mi lista'" [disabled]="host.favoriteBusy(item.contentKey)" (click)="host.toggleFavorite(item)">
+                <svg aria-hidden="true"><use [attr.href]="host.isFavorite(item.contentKey) ? '/icons.svg#check' : '/icons.svg#plus'"/></svg>
+                <span>Mi lista</span>
+              </button>
+            }
+            @if (item.kind === 'series' && host.runtimeSupports('series-follows')) {
+              <button type="button" class="detail-btn detail-btn-secondary" [class.is-active]="!!host.seriesFollowFor(item)" [attr.aria-pressed]="!!host.seriesFollowFor(item)" [attr.aria-label]="host.seriesFollowFor(item) ? 'Dejar de seguir la serie' : 'Seguir serie'" [disabled]="host.seriesFollowsLoading() || !host.seriesFollowsLoaded() || host.seriesFollowBusy(item)" (click)="host.toggleSeriesFollow(item)">
+                <svg aria-hidden="true"><use [attr.href]="host.seriesFollowFor(item) ? '/icons.svg#check' : '/icons.svg#plus'"/></svg>
+                <span>{{ host.seriesFollowBusy(item) ? 'Guardando…' : host.seriesFollowFor(item) ? 'Siguiendo' : 'Seguir serie' }}</span>
+              </button>
+            }
+            <button type="button" class="detail-btn detail-btn-circle" aria-haspopup="dialog" [attr.aria-expanded]="moreOpen()" aria-label="Más opciones" title="Más opciones" (click)="openMore($event)">
+              <svg aria-hidden="true"><use href="/icons.svg#more"/></svg>
+            </button>
+          </div>
+
+          @if (host.favoriteActionError()) { <p class="inline-error detail-inline-error" role="alert">{{ host.favoriteActionError() }}</p> }
+          @if (item.kind === 'series') {
+            @if (host.seriesFollowsError(); as message) {
+              <p class="library-state-error detail-inline-error" role="alert">{{ message }} <button type="button" class="text-action" (click)="host.loadSeriesFollows(true)">Reintentar</button></p>
+            }
+            @if (host.seriesFollowActionError(item); as message) { <p class="library-state-error detail-inline-error" role="alert">{{ message }}</p> }
+          }
+
+          <div class="detail-hero-tools">
+            <button type="button" class="detail-version-trigger" aria-haspopup="dialog" [attr.aria-expanded]="versionsOpen()" [attr.aria-label]="'Versión: ' + versionTriggerLabel() + '. ' + versionCountLabel()" (click)="openVersions($event)">
+              <svg aria-hidden="true"><use href="/icons.svg#layers"/></svg>
+              <span>{{ versionTriggerLabel() }}</span>
+              <svg class="detail-chevron" aria-hidden="true"><use href="/icons.svg#chevron-down"/></svg>
+            </button>
+            @if (host.versionsLoading() && versionCount() <= 1) { <span class="detail-version-loading" role="status">Buscando versiones…</span> }
+          </div>
+        </div>
+
+        @if (!heroBackdrop() && heroPoster()) {
+          <div class="detail-hero-poster">
+            <img [src]="host.largePosterUrl(heroPoster())" [alt]="'Imagen de ' + (host.metadata()?.metadata?.title || item.title)" decoding="async" (error)="host.showPosterFallback($event, item.fallbackImageUrl || item.imageUrl)">
+          </div>
+        }
+      </div>
+    </header>
+
+    <section class="detail-rail" [attr.aria-label]="'Contenido de ' + (host.metadata()?.metadata?.title || item.title)">
+      <div class="detail-rail-bar">
+        <div class="detail-tabs" role="tablist" aria-label="Secciones de la ficha">
+          @for (tab of tabs(); track tab.id) {
+            <button type="button" role="tab" [id]="'detail-tab-' + tab.id" [class.is-active]="activeTab() === tab.id" [attr.aria-selected]="activeTab() === tab.id" [attr.aria-controls]="'detail-panel-' + tab.id" (click)="setTab(tab.id)">{{ tab.label }}</button>
+          }
+        </div>
+        @if (showRailTools()) {
+          <div class="detail-rail-tools">
+            @if (host.seasons().length) {
+              <label class="detail-season-label" for="detail-season-select">
+                <span class="visually-hidden">Temporada</span>
+                <select id="detail-season-select" [ngModel]="host.selectedSeason()" (ngModelChange)="changeSeason($event)">
+                  @for (season of host.seasons(); track season) { <option [ngValue]="season">Temporada {{ season }}</option> }
+                </select>
+              </label>
+            }
+            <button type="button" class="detail-rail-arrow" [disabled]="!railCanPrev()" aria-label="Episodios anteriores" title="Anteriores" (click)="scrollRail(-1)"><svg aria-hidden="true"><use href="/icons.svg#chevron-left"/></svg></button>
+            <button type="button" class="detail-rail-arrow" [disabled]="!railCanNext()" aria-label="Episodios siguientes" title="Siguientes" (click)="scrollRail(1)"><svg aria-hidden="true"><use href="/icons.svg#chevron-right"/></svg></button>
+          </div>
+        }
+      </div>
+
+      @if (activeTab() === 'episodes') {
+        <div id="detail-panel-episodes" class="detail-panel detail-panel-episodes" role="tabpanel" aria-labelledby="detail-tab-episodes">
+          @if (host.episodesError()) {
+            <div class="detail-state detail-state-error" role="alert">
+              <strong>No se pudieron cargar los episodios</strong>
+              <small>{{ host.episodesError() }}</small>
+              <button type="button" class="detail-btn detail-btn-ghost detail-btn-small" (click)="host.retryEpisodes()" [disabled]="host.episodesLoading()">{{ host.episodesLoading() ? 'Reintentando…' : 'Reintentar episodios' }}</button>
+            </div>
+          } @else if (host.episodesLoading()) {
+            <div class="detail-state" role="status"><span class="loader"></span><strong>Cargando episodios…</strong></div>
+          } @else if (!host.episodes().length) {
+            <div class="detail-state detail-state-empty">
+              <strong>Sin capítulos en tu fuente</strong>
+              <small>Esta serie todavía no tiene episodios en el catálogo guardado. No se muestran temporadas ni capítulos que no existan en tu fuente.</small>
+            </div>
+          } @else if (!host.filteredEpisodes().length) {
+            <div class="detail-state"><strong>No hay episodios en esta temporada.</strong></div>
+          } @else {
+            @if (host.detailContinueEpisode(); as resumeEpisode) {
+              @if (host.episodeUrl(resumeEpisode); as resumeUrl) {
+                <section class="detail-resume" aria-label="Continuar viendo">
+                  <a class="detail-resume-art" [routerLink]="resumeUrl" [state]="host.detailPlaybackNavigationState()" (click)="host.rememberDetailScrollForPlayback()" [attr.aria-label]="'Continuar ' + host.episodeCode(resumeEpisode) + ', ' + host.metadataEpisodeTitle(resumeEpisode)">
+                    @if (host.metadataEpisodeStill(resumeEpisode); as still) { <img [src]="still" alt="" loading="lazy" decoding="async" (error)="host.hideBrokenImage($event)"> }
+                    <span class="detail-still-fallback" aria-hidden="true"><b>T{{ resumeEpisode.season }}</b><small>E{{ resumeEpisode.episode }}</small></span>
+                    <span class="detail-still-code">{{ host.episodeCode(resumeEpisode) }}</span>
+                    <span class="detail-still-bar"><i [style.width.%]="host.detailEpisodeProgress(resumeEpisode) || 0"></i></span>
+                  </a>
+                  <div class="detail-resume-copy">
+                    <p class="detail-resume-label"><span class="detail-pulse" aria-hidden="true"></span>Continuar viendo</p>
+                    <h3>{{ host.metadataEpisodeTitle(resumeEpisode) }}</h3>
+                    <span class="detail-episode-meta">
+                      @if (episodeMetaLabel(resumeEpisode); as meta) { <span>{{ meta }}</span> }
+                      @if (host.metadataEpisodeRatingText(resumeEpisode); as rating) { <span class="detail-meta-item detail-meta-rating"><svg aria-hidden="true"><use href="/icons.svg#star"/></svg>{{ rating }}</span> }
+                      @if (host.detailEpisodeProgress(resumeEpisode); as progress) { <span class="detail-meta-item">{{ progress }}% visto</span> }
+                    </span>
+                    @if (host.metadataEpisodeOverview(resumeEpisode); as resumeOverview) { <p class="detail-resume-overview">{{ resumeOverview }}</p> }
+                    <a class="detail-btn detail-btn-primary detail-btn-small" [routerLink]="resumeUrl" [state]="host.detailPlaybackNavigationState()" (click)="host.rememberDetailScrollForPlayback()"><svg aria-hidden="true"><use href="/icons.svg#play"/></svg> Reanudar {{ host.episodeCode(resumeEpisode) }}</a>
+                  </div>
+                </section>
+              }
+            }
+
+            <div class="detail-episode-rail detail-rail-scroll" id="detail-episode-rail" (scroll)="onRailScroll()">
+              @for (ep of host.filteredEpisodes(); track ep.id) {
+                <article class="detail-episode-card" [class.is-next]="host.detailEpisodeIsPrimary(ep)" [class.is-watched]="host.detailEpisodeWatched(ep)">
+                  <a class="detail-episode-link" [routerLink]="host.episodeUrl(ep)" [state]="host.detailPlaybackNavigationState()" (click)="host.rememberDetailScrollForPlayback()" [attr.aria-label]="host.detailEpisodeActionLabel(ep) + ', ' + host.metadataEpisodeTitle(ep)">
+                    <span class="detail-episode-still" [class.is-spoiler]="host.blurUnwatchedEpisode(ep)">
+                      @if (host.metadataEpisodeStill(ep); as still) { <img [src]="still" alt="" loading="lazy" decoding="async" (error)="host.hideBrokenImage($event)"> }
+                      <span class="detail-still-fallback" aria-hidden="true"><b>T{{ ep.season }}</b><small>E{{ ep.episode }}</small></span>
+                      <span class="detail-still-play" aria-hidden="true"><svg><use href="/icons.svg#play"/></svg></span>
+                      @if (host.detailEpisodeWatched(ep)) { <span class="detail-still-watched"><svg aria-hidden="true"><use href="/icons.svg#check"/></svg>Visto</span> }
+                      @if (host.detailEpisodeProgress(ep); as progress) { <span class="detail-still-bar"><i [style.width.%]="progress"></i></span> }
+                    </span>
+                    <span class="detail-episode-copy">
+                      <span class="detail-episode-code-row">
+                        <span class="detail-meta-code">{{ host.episodeCode(ep) }}</span>
+                        @if (host.detailEpisodeIsPrimary(ep)) { <span class="detail-chip-next">{{ host.detailEpisodeProgress(ep) ? 'En curso' : 'Siguiente' }}</span> }
+                      </span>
+                      <strong class="detail-episode-title">{{ host.metadataEpisodeTitle(ep) }}</strong>
+                      <span class="detail-episode-meta">
+                        @if (episodeMetaLabel(ep); as meta) { <span class="detail-meta-item">{{ meta }}</span> }
+                        @if (host.metadataEpisodeRatingText(ep); as rating) { <span class="detail-meta-item detail-meta-rating"><svg aria-hidden="true"><use href="/icons.svg#star"/></svg>{{ rating }}</span> }
+                        @if (host.episodeFormatLabel(ep); as format) { <span class="detail-meta-item detail-meta-format">{{ format }}</span> }
+                      </span>
+                      @if (host.metadataEpisodeOverview(ep); as episodeOverview) { <span class="detail-episode-overview">{{ episodeOverview }}</span> }
+                    </span>
+                  </a>
+                  <div class="detail-episode-tools">
+                    <button type="button" class="detail-episode-tool" [class.is-active]="host.isFavorite(ep.contentKey)" [disabled]="!ep.contentKey || host.favoriteBusy(ep.contentKey)" [attr.aria-busy]="host.favoriteBusy(ep.contentKey) ? 'true' : null" [attr.aria-label]="(host.isFavorite(ep.contentKey) ? 'Quitar ' : 'Añadir ') + host.episodeCode(ep) + (host.isFavorite(ep.contentKey) ? ' de Mi lista' : ' a Mi lista')" (click)="host.toggleEpisodeFavorite(ep)">
+                      <svg aria-hidden="true"><use [attr.href]="host.isFavorite(ep.contentKey) ? '/icons.svg#heart-fill' : '/icons.svg#heart'"/></svg>
+                    </button>
+                    @if (ep.contentKey) {
+                      <button type="button" class="detail-episode-tool" aria-haspopup="dialog" [attr.aria-label]="'Más opciones de ' + host.episodeCode(ep)" title="Más opciones" (click)="openEpisodeMenu($event, ep)"><svg aria-hidden="true"><use href="/icons.svg#more"/></svg></button>
+                    }
+                  </div>
+                </article>
+              }
+            </div>
+
+            @if (host.runtimeSupports('library-bulk-actions') && host.selectedSeason() !== null) {
+              <details class="detail-bulk-details">
+                <summary>Acciones de temporada</summary>
+                <div class="detail-bulk-actions" role="group" aria-label="Acciones rápidas de visionado">
+                  <button type="button" class="detail-bulk-action" (click)="host.markSelectedSeasonWatched()" [disabled]="!host.canMarkSelectedSeasonWatched()" [attr.title]="host.seasonWatchedBulkTitle()" [attr.aria-label]="host.seasonWatchedBulkTitle()">
+                    <svg aria-hidden="true"><use href="/icons.svg#check"/></svg>
+                    <span>{{ host.detailBulkBusy() === 'season' ? 'Guardando temporada…' : 'Marcar temporada como vista' }}</span>
+                  </button>
+                  <button type="button" class="detail-bulk-action" (click)="host.markPreviousEpisodesWatched()" [disabled]="!host.canMarkPreviousEpisodesWatched()" [attr.title]="host.previousEpisodesBulkTitle()" [attr.aria-label]="host.previousEpisodesBulkTitle()">
+                    <svg aria-hidden="true"><use href="/icons.svg#check"/></svg>
+                    <span>{{ host.detailBulkBusy() === 'previous' ? 'Guardando anteriores…' : 'Marcar capítulos anteriores como vistos' }}</span>
+                  </button>
+                  @if (host.detailBulkNotice()) { <p class="detail-bulk-status" role="status">{{ host.detailBulkNotice() }}</p> }
+                  @if (host.detailBulkError()) { <p class="detail-bulk-error" role="alert">{{ host.detailBulkError() }}</p> }
+                </div>
+              </details>
+            }
+
+            @if (host.metadataSeason()?.season?.overview; as seasonOverview) {
+              <p class="detail-season-overview">{{ seasonOverview }}</p>
+            }
+
+          }
+          @if (host.metadataSeasonStatusText(); as metadataStatus) { <p class="detail-inline-note" role="status">{{ metadataStatus }}</p> }
+        </div>
       }
 
-      <div class="detail-body">
-        <main class="detail-main">
-          @if (host.detailFor(); as detailItem) {
-            @if (detailItem.kind === 'movie') {
-              <section class="detail-versions" id="detail-versions" aria-label="Versiones disponibles">
-                <header class="detail-sec-head">
-                  <div>
-                    <p class="detail-kicker">En tu fuente</p>
-                    <h2>Versiones</h2>
-                  </div>
-                  @if (host.versionsLoading()) {
-                    <span class="detail-sec-note" role="status">Buscando versiones…</span>
-                  } @else {
-                    <span class="detail-sec-note">{{ host.detailVersions().length }} {{ host.detailVersions().length === 1 ? 'opción' : 'opciones' }}</span>
-                  }
-                </header>
-                @if (host.detailFor(); as activeVersion) {
-                  @if (host.detailVersions().length > 1) {
-                    <div class="detail-version-list" role="group" aria-label="Elegir idioma y versión">
-                      @for (version of host.orderedVersionOptions(); track version.id) {
-                        <button type="button" class="detail-version-option" [class.is-active]="version.id === activeVersion.id" [attr.aria-pressed]="version.id === activeVersion.id" (click)="host.selectItemVersion(version.id)">
-                          <span class="detail-version-radio" aria-hidden="true"></span>
-                          <span class="detail-version-copy">
-                            <strong>{{ host.versionOptionLabel(version) }}</strong>
-                            @if (host.isPreferredVersion(version)) { <span class="detail-version-pref">Preferencia habitual</span> }
-                          </span>
-                        </button>
-                      }
-                    </div>
-                    <p class="detail-version-coverage" aria-live="polite">Actual: {{ host.versionLabel(activeVersion) }}</p>
-                  } @else {
-                    <p class="detail-version-single">{{ host.versionAttributesSummary(activeVersion) }}</p>
-                  }
-                  @if (host.versionsPartial() || host.versionsError()) { <p class="detail-version-status" role="status">{{ host.versionsError() || 'Cobertura parcial.' }}</p> }
-                  @if (host.versionsHasMore()) {
-                    <button class="detail-btn detail-btn-ghost detail-btn-small" type="button" [disabled]="host.versionsLoading()" (click)="host.loadMoreItemVersions()">{{ host.versionsLoading() ? 'Cargando…' : 'Cargar más versiones' }}</button>
-                  }
-                }
-              </section>
+      @if (activeTab() === 'catalog') {
+        <div id="detail-panel-catalog" class="detail-panel detail-panel-catalog" role="tabpanel" aria-labelledby="detail-tab-catalog">
+          @if (relatedCatalogItems().length) {
+            <div class="detail-catalog-rail detail-rail-scroll" (scroll)="onRailScroll()">
+              @for (related of relatedCatalogItems(); track related.kind + ':' + related.id) {
+                <a class="detail-catalog-card" [routerLink]="host.itemUrl(related)" [state]="host.contentNavigationState(related.kind + ':' + related.id)" [attr.data-content-key]="related.kind + ':' + related.id" (click)="host.rememberCatalogContext($event, related.kind + ':' + related.id)">
+                  <span class="detail-catalog-art">
+                    @if (related.imageUrl) { <img [src]="related.imageUrl" [alt]="'Imagen de ' + host.displayTitle(related.title, related.kind)" loading="lazy" decoding="async" (error)="host.showPosterFallback($event, related.fallbackImageUrl)"> }
+                    <span class="detail-catalog-fallback" aria-hidden="true"><svg><use [attr.href]="related.kind === 'series' ? '/icons.svg#series' : '/icons.svg#movie'"/></svg></span>
+                  </span>
+                  <strong>{{ host.displayTitle(related.title, related.kind) }}</strong>
+                </a>
+              }
+            </div>
+          } @else {
+            <div class="detail-state detail-state-empty">
+              <strong>Explora el catálogo</strong>
+              <small>No hay más títulos cargados de esta sección para mostrar aquí.</small>
+              <a class="detail-btn detail-btn-ghost detail-btn-small" [routerLink]="host.section() === 'series' ? '/series' : '/peliculas'">Ver {{ item.kind === 'series' ? 'Series' : 'Películas' }}</a>
+            </div>
+          }
+        </div>
+      }
 
-              @if (detailItem.contentKey; as contentKey) {
+      @if (activeTab() === 'also') {
+        <div id="detail-panel-also" class="detail-panel detail-panel-also" role="tabpanel" aria-labelledby="detail-tab-also">
+          @if (relatedCatalogItems().length) {
+            <div class="detail-catalog-rail detail-rail-scroll" (scroll)="onRailScroll()">
+              @for (related of relatedCatalogItems(); track related.kind + ':' + related.id) {
+                <a class="detail-catalog-card" [routerLink]="host.itemUrl(related)" [state]="host.contentNavigationState(related.kind + ':' + related.id)" [attr.data-content-key]="related.kind + ':' + related.id" (click)="host.rememberCatalogContext($event, related.kind + ':' + related.id)">
+                  <span class="detail-catalog-art">
+                    @if (related.imageUrl) { <img [src]="related.imageUrl" [alt]="'Imagen de ' + host.displayTitle(related.title, related.kind)" loading="lazy" decoding="async" (error)="host.showPosterFallback($event, related.fallbackImageUrl)"> }
+                    <span class="detail-catalog-fallback" aria-hidden="true"><svg><use [attr.href]="related.kind === 'series' ? '/icons.svg#series' : '/icons.svg#movie'"/></svg></span>
+                  </span>
+                  <strong>{{ host.displayTitle(related.title, related.kind) }}</strong>
+                </a>
+              }
+            </div>
+          } @else if (similarItems().length) {
+            <div class="detail-similar-grid">
+              @for (similar of similarItems(); track similar.tmdbId) {
+                <button type="button" class="detail-similar-item" (click)="openSimilar(similar)">
+                  <span class="detail-similar-art">
+                    @if (similar.posterUrl) { <img [src]="similar.posterUrl" alt="" loading="lazy" decoding="async"> }
+                    <svg aria-hidden="true"><use [attr.href]="similar.kind === 'series' ? '/icons.svg#series' : '/icons.svg#movie'"/></svg>
+                  </span>
+                  <strong>{{ similar.title }}</strong>
+                  <small>{{ similar.kind === 'series' ? 'Serie' : 'Película' }}@if (similar.year) { · {{ similar.year }} }</small>
+                </button>
+              }
+            </div>
+          } @else {
+            <div class="detail-state detail-state-empty">
+              <strong>Explora más series</strong>
+              <small>No hay más series cargadas en este catálogo para mostrar aquí.</small>
+              <a class="detail-btn detail-btn-ghost detail-btn-small" routerLink="/series">Ver Series</a>
+            </div>
+          }
+        </div>
+      }
+
+      @if (activeTab() === 'details') {
+        <div id="detail-panel-details" class="detail-panel detail-details-grid" role="tabpanel" aria-labelledby="detail-tab-details">
+          <div class="detail-details-main">
+            @if (host.metadata()?.metadata?.overview; as overview) {
+              <p class="detail-details-overview">{{ overview }}</p>
+            }
+            @if (item.kind === 'movie') {
+              @if (item.contentKey; as contentKey) {
                 <section class="detail-viewing" aria-label="Acciones de visionado">
                   <h3>Estado de visionado</h3>
                   @if (host.libraryStateLoading(contentKey)) { <p class="library-state-message" role="status">Cargando estado…</p> }
@@ -173,236 +312,214 @@
                     }
                     <div class="library-action-buttons">
                       @if (!host.detailContentWatched(contentKey)) {
-                        <button type="button" (click)="host.requestLibraryAction($event, contentKey, host.metadata()?.metadata?.title || host.detailFor()?.title || 'película', 'watched')" [disabled]="host.libraryActionBusy(contentKey)"><svg aria-hidden="true"><use href="/icons.svg#check"/></svg>Marcar visto</button>
+                        <button type="button" (click)="host.requestLibraryAction($event, contentKey, host.metadata()?.metadata?.title || item.title, 'watched')" [disabled]="host.libraryActionBusy(contentKey)"><svg aria-hidden="true"><use href="/icons.svg#check"/></svg>Marcar visto</button>
                       } @else {
-                        <button type="button" (click)="host.requestLibraryAction($event, contentKey, host.metadata()?.metadata?.title || host.detailFor()?.title || 'película', 'unwatched')" [disabled]="host.libraryActionBusy(contentKey)"><svg aria-hidden="true"><use href="/icons.svg#eye-off"/></svg>Marcar como no visto</button>
+                        <button type="button" (click)="host.requestLibraryAction($event, contentKey, host.metadata()?.metadata?.title || item.title, 'unwatched')" [disabled]="host.libraryActionBusy(contentKey)"><svg aria-hidden="true"><use href="/icons.svg#eye-off"/></svg>Marcar como no visto</button>
                       }
                       @if (!state.hidden) {
-                        <button type="button" (click)="host.requestLibraryAction($event, contentKey, host.metadata()?.metadata?.title || host.detailFor()?.title || 'película', 'hidden')" [disabled]="host.libraryActionBusy(contentKey)"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg>Quitar de Seguir viendo</button>
+                        <button type="button" (click)="host.requestLibraryAction($event, contentKey, host.metadata()?.metadata?.title || item.title, 'hidden')" [disabled]="host.libraryActionBusy(contentKey)"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg>Quitar de Seguir viendo</button>
                       }
-                      <button type="button" (click)="host.requestLibraryAction($event, contentKey, host.metadata()?.metadata?.title || host.detailFor()?.title || 'película', 'restart')" [disabled]="host.libraryActionBusy(contentKey)"><svg aria-hidden="true"><use href="/icons.svg#refresh"/></svg>{{ host.libraryActionBusy(contentKey) ? 'Guardando…' : 'Empezar desde cero' }}</button>
+                      <button type="button" (click)="host.requestLibraryAction($event, contentKey, host.metadata()?.metadata?.title || item.title, 'restart')" [disabled]="host.libraryActionBusy(contentKey)"><svg aria-hidden="true"><use href="/icons.svg#refresh"/></svg>{{ host.libraryActionBusy(contentKey) ? 'Guardando…' : 'Empezar desde cero' }}</button>
                     </div>
                     @if (host.libraryActionBusy(contentKey)) { <p class="library-state-message" role="status">Guardando la decisión…</p> }
                   }
                   @if (host.libraryActionError(contentKey); as message) { <p class="library-state-error" role="alert">{{ message }}</p> }
                 </section>
               }
-            } @else {
-              <section class="detail-season-section" aria-label="Episodios de la serie">
-                <header class="detail-sec-head">
-                  <div>
-                    @if (host.selectedSeason(); as seasonNumber) { <p class="detail-kicker">Temporada {{ seasonNumber }}</p> }
-                    <h2>Episodios</h2>
+            }
+            @if (item.kind === 'series') {
+              @if (host.metadata()?.metadata?.nextEpisode; as nextEpisode) {
+                <section class="detail-next-episode" aria-label="Próximo episodio">
+                  <span class="detail-next-icon" aria-hidden="true"><svg><use href="/icons.svg#calendar"/></svg></span>
+                  <div class="detail-next-copy">
+                    <p class="detail-kicker">Próximo episodio</p>
+                    <strong>T{{ nextEpisode.season.toString().padStart(2, '0') }} E{{ nextEpisode.episode.toString().padStart(2, '0') }}{{ nextEpisode.name ? ' · ' + nextEpisode.name : '' }}</strong>
+                    @if (nextEpisode.airDate) { <small>{{ nextEpisode.airDate }} · Aún no está en tu fuente</small> }
                   </div>
-                  <div class="detail-season-controls">
-                    @if (host.detailVersions().length > 1) {
-                      <label class="detail-select-label">Idioma
-                        <select aria-label="Elegir idioma de la serie" [ngModel]="host.detailFor()?.id" (ngModelChange)="host.selectItemVersion($event)">
-                          @for (version of host.orderedVersionOptions(); track version.id) { <option [value]="version.id">{{ host.versionOptionLabel(version) }}{{ host.isPreferredVersion(version) ? ' · Preferencia habitual' : '' }}</option> }
-                        </select>
-                      </label>
-                    }
-                    @if (host.seasons().length) {
-                      <label class="detail-select-label" for="season-select">Temporada
-                        <select id="season-select" [ngModel]="host.selectedSeason()" (ngModelChange)="host.selectSeason(+$event)">
-                          @for (season of host.seasons(); track season) { <option [ngValue]="season">Temporada {{ season }}</option> }
-                        </select>
-                      </label>
-                    }
-                  </div>
-                </header>
-                @if (host.runtimeSupports('library-bulk-actions') && host.selectedSeason() !== null && host.filteredEpisodes().length) {
-                  <div class="detail-bulk-actions" role="group" aria-label="Acciones rápidas de visionado">
-                    <button type="button" class="detail-bulk-action" (click)="host.markSelectedSeasonWatched()" [disabled]="!host.canMarkSelectedSeasonWatched()" [attr.title]="host.seasonWatchedBulkTitle()" [attr.aria-label]="host.seasonWatchedBulkTitle()">
-                      <svg aria-hidden="true"><use href="/icons.svg#check"/></svg>
-                      <span>{{ host.detailBulkBusy() === 'season' ? 'Guardando temporada…' : 'Marcar temporada como vista' }}</span>
-                    </button>
-                    <button type="button" class="detail-bulk-action" (click)="host.markPreviousEpisodesWatched()" [disabled]="!host.canMarkPreviousEpisodesWatched()" [attr.title]="host.previousEpisodesBulkTitle()" [attr.aria-label]="host.previousEpisodesBulkTitle()">
-                      <svg aria-hidden="true"><use href="/icons.svg#check"/></svg>
-                      <span>{{ host.detailBulkBusy() === 'previous' ? 'Guardando anteriores…' : 'Marcar capítulos anteriores como vistos' }}</span>
-                    </button>
-                    @if (host.detailBulkNotice()) { <p class="detail-bulk-status" role="status">{{ host.detailBulkNotice() }}</p> }
-                    @if (host.detailBulkError()) { <p class="detail-bulk-error" role="alert">{{ host.detailBulkError() }}</p> }
-                  </div>
-                }
-                @if (host.metadataSeason()?.season?.overview; as seasonOverview) {
-                  <p class="detail-season-overview">{{ seasonOverview }}</p>
-                }
-                @if (host.episodesError()) {
-                  <p class="inline-error" role="alert">{{ host.episodesError() }} <button type="button" (click)="host.retryEpisodes()" [disabled]="host.episodesLoading()">{{ host.episodesLoading() ? 'Reintentando…' : 'Reintentar episodios' }}</button></p>
-                } @else if (host.episodesLoading()) {
-                  <p class="detail-empty" role="status">Cargando episodios…</p>
-                } @else if (host.filteredEpisodes().length) {
-                  @if (host.detailContinueEpisode(); as resumeEpisode) {
-                    @if (host.episodeUrl(resumeEpisode); as resumeUrl) {
-                      <section class="detail-resume" aria-label="Continuar viendo">
-                        <a class="detail-resume-art" [routerLink]="resumeUrl" [state]="host.detailPlaybackNavigationState()" [attr.aria-label]="'Continuar ' + host.episodeCode(resumeEpisode) + ', ' + host.metadataEpisodeTitle(resumeEpisode)">
-                          @if (host.metadataEpisodeStill(resumeEpisode); as still) { <img [src]="still" alt="" loading="lazy" decoding="async" (error)="host.hideBrokenImage($event)"> }
-                          <span class="detail-still-fallback" aria-hidden="true"><b>T{{ resumeEpisode.season }}</b><small>E{{ resumeEpisode.episode }}</small></span>
-                          <span class="detail-still-code">{{ host.episodeCode(resumeEpisode) }}</span>
-                          <span class="detail-still-bar"><i [style.width.%]="host.detailEpisodeProgress(resumeEpisode) || 0"></i></span>
-                        </a>
-                        <div class="detail-resume-copy">
-                          <p class="detail-resume-label"><span class="detail-pulse" aria-hidden="true"></span>Continuar viendo</p>
-                          <h3>{{ host.metadataEpisodeTitle(resumeEpisode) }}</h3>
-                          <span class="detail-episode-meta">
-                            @if (host.metadataEpisodeRuntimeText(resumeEpisode); as runtime) { <span class="detail-meta-item"><svg aria-hidden="true"><use href="/icons.svg#clock"/></svg>{{ runtime }}</span> }
-                            @if (host.metadataEpisodeAirDate(resumeEpisode); as airDate) { <span class="detail-meta-item"><svg aria-hidden="true"><use href="/icons.svg#calendar"/></svg>{{ airDate }}</span> }
-                            @if (host.metadataEpisodeRatingText(resumeEpisode); as rating) { <span class="detail-meta-item detail-meta-rating"><svg aria-hidden="true"><use href="/icons.svg#star"/></svg>{{ rating }}</span> }
-                            @if (host.detailEpisodeProgress(resumeEpisode); as progress) { <span class="detail-meta-item">{{ progress }}% visto</span> }
-                          </span>
-                          @if (host.metadataEpisodeOverview(resumeEpisode); as resumeOverview) { <p class="detail-resume-overview">{{ resumeOverview }}</p> }
-                          <a class="detail-btn detail-btn-primary detail-btn-small" [routerLink]="resumeUrl" [state]="host.detailPlaybackNavigationState()"><svg aria-hidden="true"><use href="/icons.svg#play"/></svg> Reanudar {{ host.episodeCode(resumeEpisode) }}</a>
-                        </div>
-                      </section>
-                    }
+                </section>
+              }
+            }
+            @if (host.metadata()?.metadata?.credits?.length) {
+              <section class="detail-cast-block">
+                <h2>Reparto</h2>
+                <ul class="detail-cast">
+                  @for (person of host.metadata()?.metadata?.credits; track $index) {
+                    <li><strong>{{ person.name }}</strong>@if (person.character || person.job) { <span>{{ person.character || person.job }}</span> }</li>
                   }
-                  <div class="detail-episode-list">
-                    @for (ep of host.filteredEpisodes(); track ep.id) {
-                      <article class="detail-episode" [class.is-next]="host.detailEpisodeIsPrimary(ep)" [class.is-watched]="host.detailEpisodeWatched(ep)">
-                        <a class="detail-episode-main" [routerLink]="host.episodeUrl(ep)" [state]="host.detailPlaybackNavigationState()" [attr.aria-label]="host.detailEpisodeActionLabel(ep) + ', ' + host.metadataEpisodeTitle(ep)">
-                          <span class="detail-episode-still" [class.is-spoiler]="host.blurUnwatchedEpisode(ep)">
-                            @if (host.metadataEpisodeStill(ep); as still) { <img [src]="still" alt="" loading="lazy" decoding="async" (error)="host.hideBrokenImage($event)"> }
-                            <span class="detail-still-fallback" aria-hidden="true"><b>T{{ ep.season }}</b><small>E{{ ep.episode }}</small></span>
-                            <span class="detail-still-code">{{ host.episodeCode(ep) }}</span>
-                            @if (host.detailEpisodeWatched(ep)) { <span class="detail-still-watched"><svg aria-hidden="true"><use href="/icons.svg#check"/></svg>Visto</span> }
-                            @if (host.detailEpisodeProgress(ep); as progress) { <span class="detail-still-bar"><i [style.width.%]="progress"></i></span> }
-                          </span>
-                          <span class="detail-episode-copy">
-                            <span class="detail-episode-title-row">
-                              <strong>{{ host.metadataEpisodeTitle(ep) }}</strong>
-                              @if (host.detailEpisodeIsPrimary(ep)) { <span class="detail-chip-next">{{ host.detailEpisodeProgress(ep) ? 'En curso' : 'Siguiente' }}</span> }
-                            </span>
-                            <span class="detail-episode-meta">
-                              <span class="detail-meta-code">{{ host.episodeCode(ep) }}</span>
-                              @if (host.metadataEpisodeRuntimeText(ep); as runtime) { <span class="detail-meta-item"><svg aria-hidden="true"><use href="/icons.svg#clock"/></svg>{{ runtime }}</span> }
-                              @if (host.metadataEpisodeAirDate(ep); as airDate) { <span class="detail-meta-item"><svg aria-hidden="true"><use href="/icons.svg#calendar"/></svg>{{ airDate }}</span> }
-                              @if (host.metadataEpisodeRatingText(ep); as rating) { <span class="detail-meta-item detail-meta-rating"><svg aria-hidden="true"><use href="/icons.svg#star"/></svg>{{ rating }}</span> }
-                              @if (host.episodeFormatLabel(ep); as format) { <span class="detail-meta-item detail-meta-format">{{ format }}</span> }
-                            </span>
-                            @if (host.metadataEpisodeOverview(ep); as episodeOverview) { <span class="detail-episode-overview">{{ episodeOverview }}</span> }
-                          </span>
-                          <span class="detail-episode-play" aria-hidden="true"><svg><use href="/icons.svg#play"/></svg></span>
-                        </a>
-                        <div class="detail-episode-actions">
-                          <button class="favorite" [class.active]="host.isFavorite(ep.contentKey)" [disabled]="!ep.contentKey || host.favoriteBusy(ep.contentKey)" [attr.aria-busy]="host.favoriteBusy(ep.contentKey) ? 'true' : null" [attr.aria-label]="host.isFavorite(ep.contentKey) ? 'Quitar de mi lista' : 'Añadir a mi lista'" (click)="host.toggleEpisodeFavorite(ep)"><svg aria-hidden="true"><use [attr.href]="host.isFavorite(ep.contentKey) ? '/icons.svg#heart-fill' : '/icons.svg#heart'"/></svg></button>
-                          @if (ep.contentKey) {
-                            <details class="episode-library-actions" (toggle)="host.loadLibraryStateOnToggle($event, ep.contentKey)">
-                              <summary aria-label="Acciones de visionado del episodio" title="Acciones de visionado"><svg aria-hidden="true"><use href="/icons.svg#more"/></svg></summary>
-                              <div class="episode-library-menu">
-                                @if (host.libraryStateLoading(ep.contentKey)) { <p class="library-state-message" role="status">Cargando estado…</p> }
-                                @if (host.libraryStateError(ep.contentKey); as message) { <p class="library-state-error" role="alert">{{ message }} <button type="button" (click)="host.loadLibraryItemState(ep.contentKey, true)">Reintentar</button></p> }
-                                @if (host.libraryStateFor(ep.contentKey); as state) {
-                                  <p class="library-state-message" role="status">{{ host.libraryStateLabel(state) }}</p>
-                                  @if (state.syncStatus === 'pending' || state.syncStatus === 'failed') { <p class="library-sync-message" [class.is-pending]="state.syncStatus === 'pending'" [class.is-failed]="state.syncStatus === 'failed'">{{ host.librarySyncDescription(state) }}</p> }
-                                  @if (state.syncStatus === 'pending') { <button class="library-refresh" type="button" (click)="host.loadLibraryItemState(ep.contentKey, true)">Actualizar estado de Trakt</button> }
-                                  <div class="library-action-buttons">
-                                    @if (!state.watched) { <button type="button" (click)="host.requestLibraryAction($event, ep.contentKey, host.metadataEpisodeTitle(ep), 'watched')" [disabled]="host.libraryActionBusy(ep.contentKey)"><svg aria-hidden="true"><use href="/icons.svg#check"/></svg>Marcar visto</button> }
-                                    @else { <button type="button" (click)="host.requestLibraryAction($event, ep.contentKey, host.metadataEpisodeTitle(ep), 'unwatched')" [disabled]="host.libraryActionBusy(ep.contentKey)"><svg aria-hidden="true"><use href="/icons.svg#eye-off"/></svg>Marcar como no visto</button> }
-                                    @if (!state.hidden) { <button type="button" (click)="host.requestLibraryAction($event, ep.contentKey, host.metadataEpisodeTitle(ep), 'hidden')" [disabled]="host.libraryActionBusy(ep.contentKey)"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg>Quitar de Seguir viendo</button> }
-                                    <button type="button" (click)="host.requestLibraryAction($event, ep.contentKey, host.metadataEpisodeTitle(ep), 'restart')" [disabled]="host.libraryActionBusy(ep.contentKey)"><svg aria-hidden="true"><use href="/icons.svg#refresh"/></svg>{{ host.libraryActionBusy(ep.contentKey) ? 'Guardando…' : 'Empezar desde cero' }}</button>
-                                  </div>
-                                  @if (host.libraryActionBusy(ep.contentKey)) { <p class="library-state-message" role="status">Guardando la decisión…</p> }
-                                }
-                                @if (host.libraryActionError(ep.contentKey); as message) { <p class="library-state-error" role="alert">{{ message }}</p> }
-                              </div>
-                            </details>
-                          }
-                        </div>
-                      </article>
-                    }
-                  </div>
-                } @else {
-                  <p class="detail-empty">{{ host.episodes().length ? 'No hay episodios en esta temporada.' : 'No hay episodios disponibles.' }}</p>
-                }
-                @if (host.metadataSeasonStatusText(); as metadataStatus) { <p class="detail-inline-note" role="status">{{ metadataStatus }}</p> }
+                </ul>
               </section>
             }
-          }
-        </main>
-
-        <aside class="detail-aside">
-          @if (host.detailFor()?.kind === 'series') {
-            <section class="detail-aside-block" id="detail-versions">
-              <h2>Versiones</h2>
-              @if (host.detailFor(); as activeVersion) {
-                @if (host.versionsLoading() && host.detailVersions().length <= 1) { <p class="detail-version-status" role="status">Buscando versiones…</p> }
-                @if (host.detailVersions().length > 1) {
-                  <div class="detail-version-list" role="group" aria-label="Elegir idioma y versión">
-                    @for (version of host.orderedVersionOptions(); track version.id) {
-                      <button type="button" class="detail-version-option" [class.is-active]="version.id === activeVersion.id" [attr.aria-pressed]="version.id === activeVersion.id" (click)="host.selectItemVersion(version.id)">
-                        <span class="detail-version-radio" aria-hidden="true"></span>
-                        <span class="detail-version-copy">
-                          <strong>{{ host.versionOptionLabel(version) }}</strong>
-                          @if (host.isPreferredVersion(version)) { <span class="detail-version-pref">Preferencia habitual</span> }
-                        </span>
-                      </button>
-                    }
-                  </div>
-                  <p class="detail-version-coverage" aria-live="polite">Actual: {{ host.versionLabel(activeVersion) }}</p>
-                } @else {
-                  <p class="detail-version-single">{{ host.versionAttributesSummary(activeVersion) }}</p>
-                }
-                @if (host.versionsPartial() || host.versionsError()) { <p class="detail-version-status" role="status">{{ host.versionsError() || 'Cobertura parcial.' }}</p> }
-                @if (host.versionsHasMore()) {
-                  <button class="detail-btn detail-btn-ghost detail-btn-small" type="button" [disabled]="host.versionsLoading()" (click)="host.loadMoreItemVersions()">{{ host.versionsLoading() ? 'Cargando…' : 'Cargar más versiones' }}</button>
-                }
-              }
-            </section>
-          }
-          <section class="detail-aside-block">
-            <h2>Ficha técnica</h2>
-            @if (host.detailFor(); as activeVersion) {
+            @if (item.kind === 'movie' && similarItems().length) {
+              <section class="detail-similar" aria-labelledby="detail-similar-title">
+                <header class="detail-similar-head">
+                  <div><p class="detail-kicker">Sugerencias TMDB</p><h2 id="detail-similar-title">Más como esto</h2></div>
+                  <small>Abre la búsqueda en tu catálogo</small>
+                </header>
+                <div class="detail-similar-grid">
+                  @for (similar of similarItems(); track similar.tmdbId) {
+                    <button type="button" class="detail-similar-item" (click)="openSimilar(similar)">
+                      <span class="detail-similar-art">
+                        @if (similar.posterUrl) { <img [src]="similar.posterUrl" alt="" loading="lazy" decoding="async"> }
+                        <svg aria-hidden="true"><use [attr.href]="similar.kind === 'series' ? '/icons.svg#series' : '/icons.svg#movie'"/></svg>
+                      </span>
+                      <strong>{{ similar.title }}</strong>
+                      <small>{{ similar.kind === 'series' ? 'Serie' : 'Película' }}@if (similar.year) { · {{ similar.year }} }</small>
+                    </button>
+                  }
+                </div>
+              </section>
+            }
+          </div>
+          <aside class="detail-details-side">
+            <section class="detail-aside-block">
+              <h2>Ficha técnica</h2>
               <dl class="detail-facts">
-                <div><dt>Categoría</dt><dd>{{ activeVersion.categoryName || host.categoryName(activeVersion.categoryId || '') }}</dd></div>
-                <div><dt>Idioma</dt><dd>{{ host.languageName(activeVersion.language || 'und') }}</dd></div>
-                @if (host.versionResolutionLabel(activeVersion); as resolution) { <div><dt>Resolución</dt><dd>{{ resolution }}</dd></div> }
-                @if (host.containerFormat(activeVersion); as format) { <div><dt>Formato</dt><dd>{{ format }}</dd></div> }
+                <div><dt>Categoría</dt><dd>{{ item.categoryName || host.categoryName(item.categoryId || '') }}</dd></div>
+                <div><dt>Idioma</dt><dd>{{ host.versionLanguageLabel(item) || 'Sin indicar' }}</dd></div>
+                <div><dt>Calidad</dt><dd>{{ host.versionQualityLabel(item) || 'No indicada' }}</dd></div>
+                <div><dt>Formato</dt><dd>{{ host.containerFormat(item) || 'No indicado' }}</dd></div>
+                <div><dt>Título en la fuente</dt><dd>{{ item.title }}</dd></div>
+                @if (host.metadata()?.metadata?.originalTitle; as originalTitle) { <div><dt>Título original</dt><dd>{{ originalTitle }}</dd></div> }
                 @if (host.metadata()?.metadata?.year) { <div><dt>Año</dt><dd>{{ host.metadata()?.metadata?.year }}</dd></div> }
                 @if (host.metadata()?.metadata?.runtime) { <div><dt>Duración</dt><dd>{{ host.durationText(host.metadata()?.metadata?.runtime) }}</dd></div> }
                 @if (host.metadataRatingText(); as rating) { <div><dt>Valoración TMDB</dt><dd>{{ rating }}</dd></div> }
                 @if (host.metadata()?.metadata?.genres?.length) { <div><dt>Géneros</dt><dd>{{ host.metadataGenreText() }}</dd></div> }
               </dl>
-            }
-          </section>
-          @if (host.metadata()?.metadata?.credits?.length) {
-            <section class="detail-aside-block">
-              <h2>Reparto</h2>
-              <ul class="detail-cast">
-                @for (person of host.metadata()?.metadata?.credits; track $index) {
-                  <li><strong>{{ person.name }}</strong>@if (person.character || person.job) { <span>{{ person.character || person.job }}</span> }</li>
-                }
-              </ul>
             </section>
-          }
-        </aside>
-      </div>
-      @if (similarItems().length) {
-        <section class="detail-similar" aria-labelledby="detail-similar-title">
-          <header class="detail-similar-head">
-            <div><p class="detail-kicker">Sugerencias TMDB</p><h2 id="detail-similar-title">Más como esto</h2></div>
-            <small>Abre la búsqueda en tu catálogo</small>
-          </header>
-          <div class="detail-similar-grid">
-            @for (item of similarItems(); track item.tmdbId) {
-              <button type="button" class="detail-similar-item" (click)="openSimilar(item)">
-                <span class="detail-similar-art">
-                  @if (item.posterUrl) { <img [src]="item.posterUrl" alt="" loading="lazy" decoding="async"> }
-                  <svg aria-hidden="true"><use [attr.href]="item.kind === 'series' ? '/icons.svg#series' : '/icons.svg#movie'"/></svg>
-                </span>
-                <strong>{{ item.title }}</strong>
-                <small>{{ item.kind === 'series' ? 'Serie' : 'Película' }}@if (item.year) { · {{ item.year }} }</small>
-              </button>
-            }
-          </div>
-        </section>
+          </aside>
+        </div>
       }
     </section>
-  </div>
+  </article>
+
+  @if (versionsOpen()) {
+    <div class="modal-backdrop detail-sheet-backdrop" (click)="closeVersions()">
+      <section class="detail-sheet detail-versions-sheet" role="dialog" aria-modal="true" aria-labelledby="detail-versions-title" (click)="$event.stopPropagation()" (keydown)="onSheetKeydown($event, 'versions')" tabindex="-1">
+        <header class="detail-sheet-head">
+          <div><p class="detail-sheet-eyebrow">Idioma y calidad</p><h2 id="detail-versions-title">Versiones</h2></div>
+          <button type="button" class="detail-sheet-close" aria-label="Cerrar versiones" (click)="closeVersions()"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button>
+        </header>
+        <label class="detail-version-search">
+          <span class="visually-hidden">Buscar versión</span>
+          <svg aria-hidden="true"><use href="/icons.svg#search"/></svg>
+          <input id="detail-version-search" type="search" placeholder="Buscar idioma o calidad" autocomplete="off" spellcheck="false" [value]="versionQuery()" (input)="setVersionQuery($event)">
+          @if (versionQuery()) { <button type="button" class="detail-version-clear" aria-label="Limpiar búsqueda" (click)="clearVersionQuery()"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button> }
+        </label>
+        <div class="detail-version-list" role="group" aria-label="Elegir idioma y calidad">
+          @for (version of filteredVersions(); track version.id) {
+            <button type="button" class="detail-version-option" [class.is-active]="versionIsCurrent(version.id)" [attr.aria-pressed]="versionIsCurrent(version.id)" (click)="selectVersion(version.id)">
+              <span class="detail-version-radio" aria-hidden="true"></span>
+              <span class="detail-version-copy">
+                <strong>{{ host.versionOptionLabel(version) }}</strong>
+                @if (host.isPreferredVersion(version)) { <span class="detail-version-pref">Preferencia habitual</span> }
+              </span>
+              @if (versionIsCurrent(version.id)) { <span class="detail-version-in-use">En uso</span> }
+            </button>
+          } @empty {
+            <p class="detail-version-empty">Sin coincidencias con «{{ versionQuery() }}».</p>
+          }
+        </div>
+        @if (host.versionsLoading()) { <p class="detail-version-status" role="status">Buscando versiones…</p> }
+        @if (host.versionsPartial() || host.versionsError()) { <p class="detail-version-status" role="status">{{ host.versionsError() || 'Cobertura parcial: puede haber más versiones.' }}</p> }
+        @if (host.versionsHasMore()) {
+          <button class="detail-btn detail-btn-ghost detail-btn-small" type="button" [disabled]="host.versionsLoading()" (click)="host.loadMoreItemVersions()">{{ host.versionsLoading() ? 'Cargando…' : 'Cargar más versiones' }}</button>
+        }
+        <p class="detail-sheet-foot">La versión elegida se conserva para las próximas fichas.</p>
+      </section>
+    </div>
+  }
+
+  @if (moreOpen()) {
+    <div class="modal-backdrop detail-sheet-backdrop" (click)="closeMore()">
+      <section class="detail-sheet detail-more-sheet" role="dialog" aria-modal="true" aria-labelledby="detail-more-title" (click)="$event.stopPropagation()" (keydown)="onSheetKeydown($event, 'more')" tabindex="-1">
+        <header class="detail-sheet-head">
+          <div><p class="detail-sheet-eyebrow">{{ host.metadata()?.metadata?.title || item.title }}</p><h2 id="detail-more-title">Más opciones</h2></div>
+          <button type="button" class="detail-sheet-close" aria-label="Cerrar más opciones" (click)="closeMore()"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button>
+        </header>
+        <div class="detail-more-list">
+          @if (canUseLists()) {
+            <button type="button" class="detail-more-item" (click)="openAddToList()">
+              <svg aria-hidden="true"><use href="/icons.svg#plus"/></svg>
+              <span><strong>Añadir a lista</strong><small>Guarda este título en una de tus listas</small></span>
+              <svg class="detail-more-chevron" aria-hidden="true"><use href="/icons.svg#chevron-right"/></svg>
+            </button>
+          }
+          @if (trailerUrl(); as trailer) {
+            <a class="detail-more-item" [href]="trailer" target="_blank" rel="noopener noreferrer" (click)="closeMore(false)">
+              <svg aria-hidden="true"><use href="/icons.svg#clapper"/></svg>
+              <span><strong>Ver tráiler</strong><small>Se abre en una pestaña nueva</small></span>
+              <svg class="detail-more-chevron" aria-hidden="true"><use href="/icons.svg#external"/></svg>
+            </a>
+          }
+          @if (canUseFeedback()) {
+            <div class="detail-more-feedback">
+              <strong>¿Te interesa?</strong>
+              <div class="detail-reactions" role="group" aria-label="Valorar este título">
+                <button type="button" class="detail-reaction" [class.is-active]="feedback().liked" [attr.aria-pressed]="feedback().liked" (click)="toggleLiked()"><svg aria-hidden="true"><use href="/icons.svg#thumb-up"/></svg> Me gusta</button>
+                <button type="button" class="detail-reaction" [class.is-active]="feedback().disliked" [attr.aria-pressed]="feedback().disliked" (click)="toggleDisliked()"><svg aria-hidden="true"><use href="/icons.svg#thumb-down"/></svg> No me interesa</button>
+              </div>
+            </div>
+          }
+          @if (item.kind === 'series') {
+            @if (host.metadata()?.metadata?.nextEpisode; as nextEpisode) {
+              <div class="detail-more-next">
+                <strong>Próximo episodio</strong>
+                <small>{{ seriesNextDetail() }}</small>
+                @if (host.runtimeSupports('notifications-and-reminders')) {
+                  <div class="detail-more-next-actions">
+                    <button type="button" class="detail-reaction" [class.is-active]="seriesReminderOn()" [attr.aria-pressed]="seriesReminderOn()" [disabled]="host.notificationBusy() === 'series:' + seriesId()" (click)="toggleSeriesReminder()"><svg aria-hidden="true"><use href="/icons.svg#bell"/></svg>{{ seriesReminderOn() ? 'Recordatorio activado' : 'Recordármelo' }}</button>
+                    @if (nextEpisode.airDate) { <button type="button" class="detail-reaction" (click)="downloadSeriesCalendar()"><svg aria-hidden="true"><use href="/icons.svg#calendar"/></svg>Añadir al calendario</button> }
+                  </div>
+                }
+              </div>
+            }
+          }
+        </div>
+      </section>
+    </div>
+  }
+
+  @if (episodeMenuEpisode(); as ep) {
+    <div class="modal-backdrop detail-sheet-backdrop" (click)="closeEpisodeMenu()">
+      <section class="detail-sheet detail-episode-sheet" role="dialog" aria-modal="true" aria-labelledby="detail-episode-sheet-title" (click)="$event.stopPropagation()" (keydown)="onSheetKeydown($event, 'episode')" tabindex="-1">
+        <header class="detail-sheet-head">
+          <div><p class="detail-sheet-eyebrow">{{ host.episodeCode(ep) }}</p><h2 id="detail-episode-sheet-title">{{ host.metadataEpisodeTitle(ep) }}</h2></div>
+          <button type="button" class="detail-sheet-close" aria-label="Cerrar acciones del episodio" (click)="closeEpisodeMenu()"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button>
+        </header>
+        @if (ep.contentKey) {
+          @if (host.libraryStateLoading(ep.contentKey)) { <p class="library-state-message" role="status">Cargando estado…</p> }
+          @if (host.libraryStateError(ep.contentKey); as message) {
+            <p class="library-state-error" role="alert">{{ message }} <button type="button" (click)="host.loadLibraryItemState(ep.contentKey, true)">Reintentar</button></p>
+          }
+          @if (host.libraryStateFor(ep.contentKey); as state) {
+            <p class="library-state-message" role="status">{{ host.libraryStateLabel(state) }}</p>
+            @if (state.syncStatus === 'pending' || state.syncStatus === 'failed') {
+              <p class="library-sync-message" [class.is-pending]="state.syncStatus === 'pending'" [class.is-failed]="state.syncStatus === 'failed'">{{ host.librarySyncDescription(state) }}</p>
+            }
+            @if (state.syncStatus === 'pending') { <button class="library-refresh" type="button" (click)="host.loadLibraryItemState(ep.contentKey, true)">Actualizar estado de Trakt</button> }
+            <div class="library-action-buttons">
+              @if (!state.watched) {
+                <button type="button" (click)="host.requestLibraryAction($event, ep.contentKey, host.metadataEpisodeTitle(ep), 'watched')" [disabled]="host.libraryActionBusy(ep.contentKey)"><svg aria-hidden="true"><use href="/icons.svg#check"/></svg>Marcar visto</button>
+              } @else {
+                <button type="button" (click)="host.requestLibraryAction($event, ep.contentKey, host.metadataEpisodeTitle(ep), 'unwatched')" [disabled]="host.libraryActionBusy(ep.contentKey)"><svg aria-hidden="true"><use href="/icons.svg#eye-off"/></svg>Marcar como no visto</button>
+              }
+              @if (!state.hidden) {
+                <button type="button" (click)="host.requestLibraryAction($event, ep.contentKey, host.metadataEpisodeTitle(ep), 'hidden')" [disabled]="host.libraryActionBusy(ep.contentKey)"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg>Quitar de Seguir viendo</button>
+              }
+              <button type="button" (click)="host.requestLibraryAction($event, ep.contentKey, host.metadataEpisodeTitle(ep), 'restart')" [disabled]="host.libraryActionBusy(ep.contentKey)"><svg aria-hidden="true"><use href="/icons.svg#refresh"/></svg>{{ host.libraryActionBusy(ep.contentKey) ? 'Guardando…' : 'Empezar desde cero' }}</button>
+            </div>
+            @if (host.libraryActionBusy(ep.contentKey)) { <p class="library-state-message" role="status">Guardando la decisión…</p> }
+          }
+          @if (host.libraryActionError(ep.contentKey); as message) { <p class="library-state-error" role="alert">{{ message }}</p> }
+        }
+      </section>
+    </div>
+  }
 }
+
 @if (addToListOpen()) {
   <div class="modal-backdrop detail-list-backdrop" (click)="closeAddToList()">
-    <section class="detail-list-dialog" role="dialog" aria-modal="true" aria-labelledby="detail-add-list-title" (click)="$event.stopPropagation()">
+    <section class="detail-list-dialog" role="dialog" aria-modal="true" aria-labelledby="detail-add-list-title" (click)="$event.stopPropagation()" (keydown)="onSheetKeydown($event, 'list')" tabindex="-1">
       <header class="detail-list-head">
         <div><p class="detail-list-eyebrow">Tu archivo</p><h2 id="detail-add-list-title">Añadir a lista</h2></div>
         <button type="button" class="detail-list-close" aria-label="Cerrar" (click)="closeAddToList()"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button>

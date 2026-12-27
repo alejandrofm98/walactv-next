@@ -225,3 +225,6 @@
 .tuner-reminder-btn.is-on { border-color: color-mix(in oklab, var(--color-live) 45%, transparent); background: color-mix(in oklab, var(--color-live) 12%, transparent); color: var(--color-live); }
 .tuner-reminder-btn:disabled { opacity: 0.55; cursor: wait; }
 .tuner-reminder-btn svg, .tuner-ics-btn svg { width: 15px; height: 15px; }
+
+.events-head h1 { font-size: clamp(3rem, 4.8vw, 4rem); letter-spacing: -0.02em; line-height: 0.96; }
+@media (max-width: 760px) { .events-head h1 { font-size: clamp(2.7rem, 11vw, 3rem); } }

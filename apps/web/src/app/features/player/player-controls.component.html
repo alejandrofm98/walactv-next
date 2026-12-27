@@ -9,7 +9,7 @@
                   @if (host.introMarker(); as marker) { <i class="vod-segment-mark vod-segment-mark-intro" aria-hidden="true" [style.left.%]="marker.leftPercent" [style.width.%]="marker.widthPercent"></i> }
                   @if (host.outroMarker(); as marker) { <i class="vod-segment-mark vod-segment-mark-outro" aria-hidden="true" [style.left.%]="marker.leftPercent" [style.width.%]="marker.widthPercent"></i> }
                 </span>
-                <span class="vod-time vod-time-total">{{ host.formatTime(host.seekDuration()) }}</span>
+                <span class="vod-time vod-time-total" [title]="'Duración: ' + host.formatTime(host.seekDuration())"><span class="visually-hidden">Tiempo restante: </span>−{{ host.formatTime(host.seekDuration() - host.timelinePosition()) }}</span>
                 @if (host.segmentSummary()) { <span id="vod-segment-summary" class="visually-hidden">{{ host.segmentSummary() }}</span> }
               </label>
             }
@@ -22,7 +22,10 @@
               @if (host.hasTrackControls()) { <details class="track-picker" (toggle)="host.onTrackMenuToggle($event)">
                 <summary aria-label="Audio y subtítulos" title="Audio y subtítulos"><svg class="player-icon" aria-hidden="true"><use href="/icons.svg#subtitles"/></svg><span class="visually-hidden">Audio y subtítulos</span></summary>
                 <div class="track-options" (click)="$event.stopPropagation()">
-                  <strong class="track-options-title">Audio y subtítulos</strong>
+                  <div class="picker-head">
+                    <strong class="track-options-title">Audio y subtítulos</strong>
+                    <button type="button" class="picker-close" aria-label="Cerrar audio y subtítulos" title="Cerrar" (click)="host.closeControlPicker('track')"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button>
+                  </div>
                   @if (host.visibleAudioChoices().length > 1) { <label><span>Audio</span><select aria-label="Pista de audio" [value]="host.selectedAudio()" (change)="host.chooseAudio($event)">@for (track of host.visibleAudioChoices(); track track.key) { <option [value]="track.key" [disabled]="track.disabled">{{ track.label }}</option> }</select></label> }
                   @if (host.hasSubtitleOptions()) { <label><span>Subtítulos</span><select aria-label="Pista de subtítulos" [value]="host.selectedSubtitle()" (change)="host.chooseSubtitle($event)"><option value="off">Desactivados</option>@if (host.externalSubtitle(); as external) { <option [value]="host.externalSubtitleKey()">{{ host.externalSubtitleOptionLabel() }}</option> }@for (track of host.visibleSubtitleChoices(); track track.key) { <option [value]="track.key" [disabled]="track.disabled">{{ track.label }}</option> }</select></label> }
                   @if (host.isFilePlayback() && !host.transcoding()) { <button type="button" class="track-scan" (click)="host.inspectTracks()" [disabled]="host.tracksBusy()"><svg class="player-icon" aria-hidden="true"><use href="/icons.svg#scan"/></svg>{{ host.tracksBusy() ? 'Buscando pistas…' : host.hasTrackChoices() ? 'Volver a buscar pistas' : 'Buscar pistas del archivo' }}</button> }
@@ -52,7 +55,10 @@
               @if (host.hasPlaybackVersions()) { <details class="version-picker" (toggle)="host.onVersionMenuToggle($event)">
                 <summary aria-label="Fuentes y versiones" title="Fuentes y versiones"><svg class="player-icon" aria-hidden="true"><use href="/icons.svg#layers"/></svg><span class="visually-hidden">Fuentes y versiones</span></summary>
                 <div class="version-options" (click)="$event.stopPropagation()">
-                  <strong class="version-options-title">Fuentes y versiones</strong>
+                  <div class="picker-head">
+                    <strong class="version-options-title">Fuentes y versiones</strong>
+                    <button type="button" class="picker-close" aria-label="Cerrar fuentes y versiones" title="Cerrar" (click)="host.closeControlPicker('version')"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button>
+                  </div>
                   <p class="version-hint">Se conservará tu posición.</p>
                   @if (host.versionsError()) { <div class="version-error-row" role="alert"><span>{{ host.versionsError() }}</span>@if (host.versionsErrorRetryable()) { <button type="button" class="version-retry" (click)="host.retryPlaybackVersions()">Reintentar</button> }</div> }
                   @if (host.versionsLoading() && !host.playbackVersions().length) { <small class="version-status" role="status" aria-live="polite">Cargando versiones…</small> }
@@ -76,7 +82,87 @@
                 </div>
               </details> }
               @if (host.pictureInPictureSupported()) { <button class="pip-action" type="button" [attr.aria-label]="host.pictureInPicture() ? 'Salir de Picture in Picture' : 'Picture in Picture'" [attr.aria-pressed]="host.pictureInPicture()" title="Picture in Picture" (click)="host.togglePictureInPicture()"><svg class="player-icon" aria-hidden="true"><use href="/icons.svg#pip"/></svg></button> }
+              <button type="button" class="more-controls-button" aria-haspopup="dialog" [attr.aria-expanded]="moreOpen()" aria-label="Más controles" title="Más controles" (click)="openMore($event)"><svg class="player-icon" aria-hidden="true"><use href="/icons.svg#more"/></svg></button>
               <button class="fullscreen-action" type="button" [attr.aria-label]="host.fullscreen() ? 'Salir de pantalla completa' : 'Pantalla completa'" [attr.aria-pressed]="host.fullscreen()" (click)="host.toggleFullscreen()"><svg class="player-icon" aria-hidden="true"><use [attr.href]="host.fullscreen() ? '/icons.svg#fullscreen-exit' : '/icons.svg#fullscreen'"/></svg></button>
             </div>
           </div>
+          @if (moreOpen()) {
+            <div class="more-sheet-backdrop" (click)="closeMore()">
+              <section class="more-sheet" role="dialog" aria-modal="true" aria-labelledby="more-sheet-title" (click)="$event.stopPropagation()" (keydown)="onSheetKeydown($event)" tabindex="-1">
+                <header class="more-sheet-head">
+                  @if (panel() !== 'root') {
+                    <button type="button" class="more-sheet-back" aria-label="Volver a Más controles" title="Volver" (click)="backToRoot()"><svg aria-hidden="true"><use href="/icons.svg#arrow-left"/></svg></button>
+                  }
+                  <h2 id="more-sheet-title">{{ panelTitle() }}</h2>
+                  <button type="button" class="more-sheet-close" aria-label="Cerrar más controles" title="Cerrar" (click)="closeMore()"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button>
+                </header>
+                @if (panel() === 'root') {
+                  <div class="more-sheet-root">
+                    @if (host.hasPlaybackVersions()) {
+                      <button type="button" class="more-item" (click)="openPanel('versions')">
+                        <svg aria-hidden="true"><use href="/icons.svg#layers"/></svg>
+                        <span><strong>Versiones</strong><small>Elige otra fuente o calidad</small></span>
+                        <svg class="more-item-chevron" aria-hidden="true"><use href="/icons.svg#chevron-right"/></svg>
+                      </button>
+                    }
+                    <button type="button" class="more-item" (click)="openPanel('speed')">
+                      <svg aria-hidden="true"><use href="/icons.svg#speed"/></svg>
+                      <span><strong>Velocidad</strong><small>{{ host.playbackRateLabel() }}</small></span>
+                      <svg class="more-item-chevron" aria-hidden="true"><use href="/icons.svg#chevron-right"/></svg>
+                    </button>
+                    <button type="button" class="more-item" (click)="openPanel('volume')">
+                      <svg aria-hidden="true"><use [attr.href]="host.volumeIconHref()"/></svg>
+                      <span><strong>Volumen</strong><small>{{ host.volumePercentLabel() }}</small></span>
+                      <svg class="more-item-chevron" aria-hidden="true"><use href="/icons.svg#chevron-right"/></svg>
+                    </button>
+                    @if (host.mediaChips().length) {
+                      <div class="more-sheet-info">
+                        <strong>Información</strong>
+                        <div class="more-sheet-chips">
+                          @for (chip of host.mediaChips(); track $index) { <span>{{ chip }}</span> }
+                        </div>
+                      </div>
+                    }
+                  </div>
+                } @else if (panel() === 'speed') {
+                  <div class="more-speed-grid" role="group" aria-label="Velocidad de reproducción">
+                    @for (rate of host.playbackRateChoices; track rate) {
+                      <button type="button" [class.is-active]="host.playbackRate() === rate" [attr.aria-pressed]="host.playbackRate() === rate" (click)="setRate(rate)">{{ host.playbackRateLabel(rate) }}</button>
+                    }
+                  </div>
+                } @else if (panel() === 'volume') {
+                  <div class="more-volume">
+                    <div class="more-volume-head">
+                      <button type="button" class="more-volume-mute" [attr.aria-label]="host.volumeLabel()" [attr.aria-pressed]="host.volumeOff()" [title]="host.volumeLabel()" (click)="host.toggleMute()"><svg aria-hidden="true"><use [attr.href]="host.volumeIconHref()"/></svg></button>
+                      <output aria-live="off">{{ host.volumePercentLabel() }}</output>
+                    </div>
+                    <input type="range" min="0" max="1" step="0.01" [value]="host.volumeSliderValue()" aria-label="Volumen" [attr.aria-valuetext]="host.volumeSliderValueText()" (input)="host.setVolume($event)">
+                  </div>
+                } @else {
+                  <div class="more-versions">
+                    <p class="version-hint">Se conservará tu posición.</p>
+                    @if (host.versionsError()) { <div class="version-error-row" role="alert"><span>{{ host.versionsError() }}</span>@if (host.versionsErrorRetryable()) { <button type="button" class="version-retry" (click)="host.retryPlaybackVersions()">Reintentar</button> }</div> }
+                    @if (host.versionsLoading() && !host.playbackVersions().length) { <small class="version-status" role="status" aria-live="polite">Cargando versiones…</small> }
+                    @if (host.playbackVersions().length) {
+                      <ul class="version-list">
+                        @for (version of host.playbackVersions(); track version.id) {
+                          <li>
+                            <button type="button" class="version-option" [class.is-current]="version.id === host.currentVersionId()" [attr.aria-current]="version.id === host.currentVersionId() ? 'true' : null" [disabled]="!!host.versionSwitching() || version.id === host.currentVersionId()" (click)="chooseVersion(version)">
+                              <span class="version-copy">
+                                <b>{{ host.playbackVersionOptionLabel(version) }}</b>
+                                <small [title]="version.title">{{ version.title }}</small>
+                              </span>
+                              @if (version.id === host.currentVersionId()) { <span class="version-state">En reproducción</span> }
+                              @else if (host.versionSwitching() === version.id) { <span class="version-state">Abriendo…</span> }
+                            </button>
+                          </li>
+                        }
+                      </ul>
+                      @if (host.versionsHasMore()) { <button type="button" class="version-retry version-more" (click)="host.loadPlaybackVersions(false)" [disabled]="host.versionsLoading()">{{ host.versionsLoading() ? 'Cargando más…' : 'Mostrar más versiones' }}</button> }
+                    } @else if (!host.versionsLoading() && !host.versionsError()) { <small class="version-status">No hay otras versiones disponibles.</small> }
+                  </div>
+                }
+              </section>
+            </div>
+          }
         }

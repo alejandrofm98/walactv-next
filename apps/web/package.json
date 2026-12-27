@@ -3,6 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "test": "npm run build && tsc -p tsconfig.tests.json && playwright test",
+    "test:ui": "playwright test",
     "start": "ng serve --host 0.0.0.0 --proxy-config proxy.conf.json",
     "build": "ng build",
     "build:dev": "ng build --configuration development"
@@ -23,6 +25,9 @@
     "@angular/build": "20.3.41",
     "@angular/cli": "20.3.41",
     "@angular/compiler-cli": "20.3.34",
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^22.20.8",
     "typescript": "5.9.2"
   }
 }

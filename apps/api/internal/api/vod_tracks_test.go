@@ -133,12 +133,16 @@ func TestVODTranscodeWithSelectedSubtitleKeepsAbsoluteCueTiming(t *testing.T) {
 type parallelVODInputTransport struct {
 	firstEntered chan struct{}
 	releaseFirst chan struct{}
+	cancelled    chan struct{}
 }
 
 func (t *parallelVODInputTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	if r.Header.Get("Range") == "bytes=0-" {
 		close(t.firstEntered)
+		<-r.Context().Done()
+		close(t.cancelled)
 		<-t.releaseFirst
+		return nil, r.Context().Err()
 	}
 	return &http.Response{
 		StatusCode: http.StatusPartialContent,
@@ -154,8 +158,8 @@ func (t *parallelVODInputTransport) RoundTrip(r *http.Request) (*http.Response, 
 	}, nil
 }
 
-func TestVODInputServesParallelRangeRequests(t *testing.T) {
-	transport := &parallelVODInputTransport{firstEntered: make(chan struct{}), releaseFirst: make(chan struct{})}
+func TestVODInputDrainsPreviousRangeBeforeSeek(t *testing.T) {
+	transport := &parallelVODInputTransport{firstEntered: make(chan struct{}), releaseFirst: make(chan struct{}), cancelled: make(chan struct{})}
 	a := testAPI(&http.Client{Transport: transport})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -174,7 +178,7 @@ func TestVODInputServesParallelRangeRequests(t *testing.T) {
 		}()
 		return response, done
 	}
-	first, firstDone := serve("bytes=0-")
+	_, firstDone := serve("bytes=0-")
 	select {
 	case <-transport.firstEntered:
 	case <-time.After(time.Second):
@@ -182,10 +186,24 @@ func TestVODInputServesParallelRangeRequests(t *testing.T) {
 	}
 	second, secondDone := serve("bytes=90-")
 	select {
-	case <-secondDone:
+	case <-transport.cancelled:
 	case <-time.After(time.Second):
 		close(transport.releaseFirst)
-		t.Fatal("parallel VOD range request waited behind another upstream range request")
+		t.Fatal("seek did not cancel the previous range")
+	}
+	third, thirdDone := serve("bytes=95-")
+	select {
+	case <-thirdDone:
+		if third.Code != http.StatusServiceUnavailable {
+			close(transport.releaseFirst)
+			t.Fatal("gateway queued an additional range while draining")
+		}
+	case <-secondDone:
+		close(transport.releaseFirst)
+		t.Fatal("seek completed before the previous range drained")
+	case <-time.After(time.Second):
+		close(transport.releaseFirst)
+		t.Fatal("gateway did not bound the waiting queue")
 	}
 	close(transport.releaseFirst)
 	select {
@@ -193,10 +211,13 @@ func TestVODInputServesParallelRangeRequests(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("first VOD range request did not finish")
 	}
-	for name, response := range map[string]*httptest.ResponseRecorder{"first": first, "second": second} {
-		if response.Code != http.StatusPartialContent || response.Body.String() != "data" {
-			t.Fatalf("%s VOD range response was status %d with body %q", name, response.Code, response.Body.String())
+	select {
+	case <-secondDone:
+		if second.Code != http.StatusPartialContent || second.Body.String() != "data" {
+			t.Fatalf("seek returned status %d with body %q", second.Code, second.Body.String())
 		}
+	case <-time.After(time.Second):
+		t.Fatal("seek did not resume after draining")
 	}
 }
 

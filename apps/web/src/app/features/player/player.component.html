@@ -4,7 +4,7 @@
         @if (playbackState.kind() === 'live') { <button class="back-link" (click)="exit()"><svg aria-hidden="true"><use href="/icons.svg#arrow-left"/></svg><span>Volver al catálogo</span></button> }
         @if (playbackState.kind() === 'live') { <div class="player-title"><div><h1>{{ playbackState.title() }}</h1><div class="live-title-meta"><small class="live-state" role="status">{{ liveStateLabel() }}</small>@if (liveChannelPositionLabel(); as position) { <small class="live-channel-position">{{ position }}</small> }</div>@if (mediaChips().length) { <div class="media-tech" role="status" aria-label="Calidad y formato"><span class="media-tech-label">Calidad</span>@for (chip of mediaChips(); track $index) { <span class="media-tech-chip">{{ chip }}</span> }</div> }</div><span class="live-badge"><i></i> En directo</span></div> }
         <div #playerSurface [attr.tabindex]="playbackState.kind() === 'live' ? null : 0" [attr.aria-label]="playbackState.kind() === 'live' ? 'Reproductor de televisión en directo' : 'Reproductor de vídeo. Usa las flechas izquierda y derecha para saltar 10 segundos y la barra espaciadora para reproducir o pausar.'" class="playback-surface" [class.css-fullscreen]="cssFullscreen()" [class.rotated-fullscreen]="rotatedFullscreen()" [class.live-playback-surface]="playbackState.kind() === 'live'" [class.vod-playback-surface]="playbackState.kind() !== 'live'" [class.controls-hidden]="!controlsVisible()" (fullscreenchange)="syncFullscreen()" (mousemove)="revealControls()" (touchstart)="revealControls()" (click)="onPlayerSurfaceClick($event)" (keydown)="onPlayerKeydown($event)" (focusin)="revealControls()" (focusout)="scheduleControlHide()">
-        @if (playbackState.kind() !== 'live') { <div class="player-title vod-overlay-title"><button class="back-link vod-heading-back" type="button" (click)="exit()"><svg aria-hidden="true"><use href="/icons.svg#arrow-left"/></svg><span>Volver</span></button><div class="player-title-copy"><h1>{{ playbackState.title() }}</h1>@if (mediaChips().length) { <div class="media-tech" role="status" aria-label="Calidad y formato">@for (chip of mediaChips(); track $index) { <span class="media-tech-chip">{{ chip }}</span> }</div> }</div></div> }
+        @if (playbackState.kind() !== 'live') { <div class="player-title vod-overlay-title"><button class="back-link vod-heading-back" type="button" aria-label="Volver" (click)="exit()"><svg aria-hidden="true"><use href="/icons.svg#arrow-left"/></svg><span>Volver</span></button><div class="player-title-copy"><h1>{{ playbackState.title() }}</h1>@if (mediaChips().length) { <div class="media-tech" role="status" aria-label="Calidad y formato">@for (chip of mediaChips(); track $index) { <span class="media-tech-chip">{{ chip }}</span> }</div> }</div></div> }
         <div class="video-shell" [class.is-loading]="loading()" [attr.aria-busy]="loading()" [attr.data-cue-position]="subtitleCuePosition()"
           [style.--cue-color]="subtitleCueColor()" [style.--cue-bg]="subtitleCueBackground()" [style.--cue-weight]="subtitleCueWeight()"
           [style.--cue-shadow]="subtitleCueShadow()" [style.--cue-size]="subtitleCueSize()">
@@ -21,7 +21,21 @@
           <wtv-player-episode-prompts [host]="self" />
           @if (loading() && !failed()) { <div class="video-message loading-message" role="status" aria-live="polite"><span class="loader"></span><b>{{ playbackState.kind() === 'live' ? liveStateLabel() : 'Cargando vídeo' }}</b></div> }
           @if (needsTap() && !failed()) { <button class="tap-to-play" (click)="play()" aria-label="Reproducir"><span aria-hidden="true"><svg><use href="/icons.svg#play"/></svg></span><b>Reproducir</b></button> }
-          @if (failed()) { <div class="video-message failure-message" role="alert" aria-live="assertive"><span aria-hidden="true"><svg><use href="/icons.svg#alert"/></svg></span><b>{{ failureTitle() }}</b><small>{{ failureDetail() }}</small>@if (canOfferTranscode()) { <button (click)="startTranscode(true)" [disabled]="transcodeBusy()">{{ transcodeBusy() ? 'Preparando…' : 'Probar versión compatible' }}</button> }<button class="secondary-action" (click)="retry()">Reintentar</button></div> }
+          @if (failed()) {
+            <div class="video-message failure-message" role="alert">
+              <span aria-hidden="true"><svg><use href="/icons.svg#alert"/></svg></span>
+              <b>{{ failureTitle() }}</b><small>{{ failureDetail() }}</small>
+              @if (invalidLink()) {
+                <button (click)="recoverLink(true)">Buscar título</button>
+                <button class="secondary-action" (click)="recoverLink(false)">Volver a Inicio</button>
+              } @else {
+                @if (canOfferTranscode()) {
+                  <button (click)="startTranscode(true)" [disabled]="transcodeBusy()">{{ transcodeBusy() ? 'Preparando…' : 'Probar versión compatible' }}</button>
+                }
+                <button class="secondary-action" (click)="retry()">Reintentar</button>
+              }
+            </div>
+          }
           <wtv-player-controls [host]="self" />
         </div>
         </div>

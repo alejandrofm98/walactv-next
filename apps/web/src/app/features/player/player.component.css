@@ -483,7 +483,7 @@
   .live-player-page .video-shell { max-width: none; aspect-ratio: 16 / 9; border: 0; border-inline: 0; border-radius: 0; }
   .live-video-controls { gap: 4px; padding-inline: 8px; }
 
-  .vod-player-page .player-content { justify-content: flex-start; width: 100%; min-height: 0; padding: 0; }
+  .vod-player-page .player-content { justify-content: center; width: 100%; min-height: 100dvh; padding: 0; }
   .vod-player-page .video-shell { max-width: none; aspect-ratio: 16 / 10; border: 0; border-radius: 0; }
   .vod-player-page .vod-overlay-title { min-height: 54px; gap: 8px; padding: 8px 10px; }
   .vod-player-page .vod-heading-back { padding: 0 10px; font-size: 0.8125rem; }
@@ -627,3 +627,89 @@
 }
 .video-shell[data-cue-position="center"] video::-webkit-media-text-track-container { transform: translateY(-18%); }
 .video-shell[data-cue-position="up"] video::-webkit-media-text-track-container { transform: translateY(-42%); }
+
+
+/* En vertical, el reproductor ocupa la pantalla y la información técnica pasa a «Más controles». */
+@media (max-width: 580px) {
+  .vod-player-page .vod-overlay-title .media-tech { display: none; }
+  .vod-player-page .player-content { justify-content: center; min-height: 100dvh; }
+  .vod-player-page .video-shell { aspect-ratio: 16 / 10; }
+  .live-video-controls wtv-player-volume .volume-rail { display: none; }
+}
+
+/* ==========================================================================
+   Reproductor editorial a pantalla completa (VOD)
+   ========================================================================== */
+.vod-player-page .playback-surface { width: 100%; min-height: 100dvh; display: flex; flex-direction: column; justify-content: center; }
+.vod-player-page .player-content { width: 100%; max-width: none; min-height: 100dvh; padding: 0; }
+.vod-player-page .video-shell {
+  width: 100%;
+  max-width: none;
+  height: 100dvh;
+  aspect-ratio: auto;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.vod-player-page .video-shell video { max-height: 100dvh; }
+.vod-player-page .vod-heading-back { border-color: transparent; background: transparent; padding: 0 10px 0 0; min-height: 44px; font-weight: 500; backdrop-filter: none; }
+.vod-player-page .vod-heading-back:hover { border-color: transparent; background: color-mix(in srgb, var(--color-text) 10%, transparent); color: #fff; }
+
+@media (max-width: 760px) {
+  .vod-player-page .video-shell {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 9;
+    max-height: none;
+    overflow: visible;
+  }
+  .vod-player-page .video-shell video { max-height: none; }
+  .vod-player-page .vod-overlay-title {
+    position: fixed;
+    top: 0;
+    right: 0;
+    left: 0;
+    z-index: 120;
+    align-items: center;
+    min-height: 54px;
+    padding: calc(6px + env(safe-area-inset-top, 0px)) 12px 8px;
+    background: linear-gradient(180deg, rgba(5, 6, 8, 0.9), rgba(5, 6, 8, 0.45) 70%, transparent);
+  }
+  .vod-player-page .vod-heading-back { padding: 0 8px 0 0; font-size: 0.9063rem; font-weight: 600; color: #fff; }
+  .vod-player-page .vod-overlay-title h1 { font-family: var(--font-sans); font-size: 0.9375rem; font-weight: 600; letter-spacing: -0.01em; }
+  .vod-player-page .vod-controls-dock {
+    position: fixed;
+    inset: 0;
+    background: linear-gradient(180deg, transparent 0%, transparent 68%, rgba(5, 6, 8, 0.74) 85%, rgba(5, 6, 8, 0.97) 100%);
+  }
+  .vod-player-page .vod-timeline { right: 12px; bottom: calc(56px + env(safe-area-inset-bottom, 0px)); left: 12px; }
+  .vod-player-page .vod-control-bar { right: 8px; bottom: calc(4px + env(safe-area-inset-bottom, 0px)); left: 8px; }
+}
+
+
+/* Título del VOD como en la maqueta: flecha + título, sin píldora ni texto redundante */
+.vod-player-page .vod-heading-back { position: relative; min-width: 44px; padding: 0 12px 0 0; border: 0; background: transparent; }
+.vod-player-page .vod-heading-back:hover { background: transparent; color: #fff; }
+.vod-player-page .vod-heading-back span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+.vod-player-page .vod-overlay-title h1 {
+  font-family: var(--font-sans);
+  font-size: clamp(0.9375rem, 1.25vw, 1.0625rem);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+}
+@media (max-width: 760px) {
+  .vod-player-page .vod-heading-back { padding: 0 8px 0 0; }
+  .vod-player-page .vod-overlay-title h1 { font-size: 0.9375rem; }
+}

@@ -15,16 +15,17 @@
             <button type="button" [class.is-active]="host.liveLayout() === 'guide'" [attr.aria-pressed]="host.liveLayout() === 'guide'" aria-label="Vista de guía de programación" title="Guía TV" (click)="host.toggleLiveLayout('guide')"><svg aria-hidden="true"><use href="/icons.svg#calendar"/></svg></button>
           </div>
         } @else {
-          <div class="catalog-mode-switch" role="tablist" aria-label="Catálogo de {{ host.sectionLabel() }}">
-            <button type="button" role="tab" [attr.aria-selected]="!host.viewState.discoveryMode()" [class.is-active]="!host.viewState.discoveryMode()" (click)="host.setCatalogMode('library')">Biblioteca</button>
-            <button type="button" role="tab" [attr.aria-selected]="host.viewState.discoveryMode()" [class.is-active]="host.viewState.discoveryMode()" (click)="host.setCatalogMode('explore')">Explorar</button>
+          <div class="catalog-mode-switch" role="tablist" aria-label="Mi catálogo de {{ host.sectionLabel() }}">
+            <button type="button" role="tab" [attr.aria-selected]="!host.viewState.discoveryMode()" [class.is-active]="!host.viewState.discoveryMode()" (click)="host.setCatalogMode('library')">Mi catálogo</button>
+            <button type="button" role="tab" [attr.aria-selected]="host.viewState.discoveryMode()" [class.is-active]="host.viewState.discoveryMode()" (click)="host.setCatalogMode('explore')">Descubrir</button>
           </div>
           @if (!host.viewState.discoveryMode()) {
-            <button type="button" class="unidentified-mode" [attr.aria-pressed]="host.otherContent()" (click)="host.toggleOtherContent()">{{ host.otherContent() ? 'Ver toda mi biblioteca' : 'Sin identificar' }}</button>
+            <button type="button" class="unidentified-mode" [attr.aria-pressed]="host.otherContent()" (click)="host.toggleOtherContent()">{{ host.otherContent() ? 'Ver todo mi catálogo' : 'Sin identificar' }}</button>
           }
         }
       </div>
     </div>
+    @if (host.section() === 'live') { <p class="catalog-sub">Canales en directo y programación de tu fuente.</p> }
     @if (host.catalogStatus() && host.catalogStatus()?.status !== 'ready') {
       <div class="catalog-status" [class.status-syncing]="host.catalogStatus()?.status === 'syncing'" [class.status-error]="host.catalogStatus()?.status === 'error'" aria-live="polite">
         <span class="status-orb"></span>
@@ -41,7 +42,7 @@
       <p class="catalog-navigation-notice" role="status">
         {{ host.catalogNavigationNotice() }}
         @if (host.catalogRecoveryAvailable() && host.viewState.discoveryMode()) {
-          <button type="button" class="text-action" (click)="host.setCatalogMode('library')">Ver mi biblioteca</button>
+          <button type="button" class="text-action" (click)="host.setCatalogMode('library')">Ver mi catálogo</button>
         }
       </p>
     }
@@ -56,19 +57,37 @@
       @if (host.viewState.discoveryMode()) {
         <div class="search-box discovery-search">
           <span aria-hidden="true"><svg><use href="/icons.svg#search"/></svg></span>
-          <input type="search" maxlength="150" placeholder="Buscar títulos para explorar…" [ngModel]="host.viewState.discoverySearchDraft()" (ngModelChange)="host.onDiscoverySearch($event)" (keydown.enter)="host.submitDiscoverySearch()" aria-label="Buscar en Explorar Cinemeta">
-          <button type="button" class="search-submit" aria-label="Buscar en Explorar" (click)="host.submitDiscoverySearch()"><svg aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg></button>
+          <input type="search" maxlength="150" placeholder="Buscar títulos para descubrir…" [ngModel]="host.viewState.discoverySearchDraft()" (ngModelChange)="host.onDiscoverySearch($event)" (keydown.enter)="host.submitDiscoverySearch()" aria-label="Buscar en Descubrir Cinemeta">
+          <button type="button" class="search-submit" aria-label="Buscar en Descubrir" (click)="host.submitDiscoverySearch()"><svg aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg></button>
         </div>
       } @else {
         <label class="search-box">
           <span aria-hidden="true"><svg><use href="/icons.svg#search"/></svg></span>
-          <input type="search" maxlength="150" placeholder="Buscar en mi biblioteca…" [ngModel]="host.searchDraft()" (ngModelChange)="host.onSearch($event)" aria-label="Buscar en mi biblioteca IPTV">
+          <input type="search" maxlength="150" placeholder="Buscar en mi catálogo…" [ngModel]="host.searchDraft()" (ngModelChange)="host.onSearch($event)" aria-label="Buscar en mi catálogo IPTV">
         </label>
       }
     </div>
   </div>
 
-  <div class="catalog-quickbar" role="group" aria-label="Filtros rápidos">
+  <div class="mobile-filters">
+    <button class="quick-chip" type="button" aria-controls="catalog-filters" [attr.aria-expanded]="filtersOpen()" (click)="filtersOpen.set(!filtersOpen())">
+      <svg class="quick-chip-icon" aria-hidden="true"><use href="/icons.svg#sliders"/></svg>
+      Filtros @if (host.activeCatalogFilterCount()) { ({{ host.activeCatalogFilterCount() }}) }
+    </button>
+    @if (host.activeCatalogFilterCount() && !filtersOpen()) {
+      <button class="quick-chip" type="button" (click)="host.clearCatalogFilters()">Limpiar filtros</button>
+      <small class="active-filters">
+        @if (host.languageId()) { <span>{{ host.languageName(host.languageId()) }}</span> }
+        @if (host.categoryId()) { <span>{{ host.currentCategoryLabel() }}</span> }
+        @if (host.viewState.discoveryMode() && host.viewState.discoveryGenre()) {
+          @for (genre of host.discoveryGenresForSection(); track genre.id) {
+            @if (genre.id === host.viewState.discoveryGenre()) { <span>{{ genre.label }}</span> }
+          }
+        }
+      </small>
+    }
+  </div>
+  <div id="catalog-filters" class="catalog-quickbar" [class.is-open]="filtersOpen()" role="group" aria-label="Filtros rápidos">
     <label class="quick-chip" [class.has-value]="!!host.languageId()" title="El idioma procede de las etiquetas del proveedor, no de las pistas de audio.">
       <svg class="quick-chip-icon" aria-hidden="true"><use href="/icons.svg#globe"/></svg>
       <span class="visually-hidden">Idioma</span>
@@ -132,9 +151,9 @@
         @for (item of host.visibleCatalogItems(); track item.kind + ':' + item.id + ':' + item.categoryId; let i = $index) {
           <article class="media-card channel-card" (mouseenter)="host.prefetchLiveGuide(item)" (focusin)="host.prefetchLiveGuide(item)">
             <a class="poster poster-live" [routerLink]="host.itemUrl(item)" [state]="host.contentNavigationState(item.kind + ':' + item.id)" [attr.data-content-key]="item.kind + ':' + item.id" (click)="host.rememberLiveRecent(item); host.rememberCatalogContext($event, item.kind + ':' + item.id)" [attr.aria-label]="'Reproducir ' + host.displayTitle(item.title, item.kind)">
-              <span class="poster-tag"><i aria-hidden="true"></i>En vivo</span>
+              <span class="poster-tag"><i aria-hidden="true"></i><span class="visually-hidden">En directo</span></span>
               @if (host.qualityLabel(item); as quality) { <span class="poster-quality">{{ quality }}</span> }
-              <span class="live-logo-fallback" aria-hidden="true">{{ host.displayTitle(item.title, item.kind).slice(0, 2).toUpperCase() }}</span>
+              <span class="live-logo-fallback" aria-hidden="true">{{ host.displayTitle(item.title, item.kind) }}</span>
               @if (item.imageUrl) {
                 <img class="poster-art" [src]="item.imageUrl" [alt]="'Imagen de ' + host.displayTitle(item.title, item.kind)" loading="lazy" decoding="async" (error)="host.showPosterFallback($event, item.fallbackImageUrl)">
               }
@@ -144,16 +163,33 @@
               <strong [title]="host.displayTitle(item.title, item.kind)">{{ host.displayTitle(item.title, item.kind) }}</strong>
               <button class="favorite" [class.active]="host.isFavorite(item.contentKey)" [disabled]="!item.contentKey || host.favoriteBusy(item.contentKey)" [attr.aria-busy]="host.favoriteBusy(item.contentKey) ? 'true' : null" [attr.aria-label]="host.isFavorite(item.contentKey) ? 'Quitar de mi lista' : 'Añadir a mi lista'" (click)="host.toggleFavorite(item)"><svg aria-hidden="true"><use [attr.href]="host.isFavorite(item.contentKey) ? '/icons.svg#heart-fill' : '/icons.svg#heart'"/></svg></button>
             </div>
-            @if (host.liveGuideFor(item); as guide) {
-              @if (host.liveGuideCurrent(guide); as current) {
-                <p class="channel-now" [title]="current.title"><span class="channel-now-dot" aria-hidden="true"></span><span>{{ current.title }}</span></p>
-                <span class="channel-now-progress" aria-hidden="true"><i [style.width.%]="host.liveGuideProgress(current)"></i></span>
+            <div class="channel-guide">
+              @if (host.liveGuideFor(item); as guide) {
+                @if (host.liveGuideCurrent(guide); as current) {
+                  <p class="channel-now" [title]="current.title"><span class="channel-now-dot" aria-hidden="true"></span><span>{{ current.title }}</span></p>
+                  <span class="channel-now-progress" aria-hidden="true"><i [style.width.%]="host.liveGuideProgress(current)"></i></span>
+                } @else if (guide.status === 'ready' || guide.status === 'empty') {
+                  <p class="channel-now channel-now-empty">Sin programación</p>
+                  <span class="channel-now-progress is-empty" aria-hidden="true"><i></i></span>
+                } @else {
+                  <p class="channel-now channel-now-empty channel-now-muted" aria-hidden="true">&nbsp;</p>
+                  <span class="channel-now-progress is-empty" aria-hidden="true"><i></i></span>
+                }
+                @if (host.liveGuideNext(guide); as next) {
+                  <p class="channel-next" [title]="next.title">Después · <time [attr.datetime]="next.startsAt">{{ host.guideStartTime(next) }}</time> · {{ next.title }}</p>
+                } @else if (guide.status === 'ready' || guide.status === 'empty') {
+                  <p class="channel-next channel-next-empty">Sin más programas</p>
+                } @else {
+                  <p class="channel-next channel-next-empty" [class.channel-next-muted]="guide.status !== 'unsupported'">{{ guide.status === 'unsupported' ? 'Sin guía en esta fuente' : 'No se pudo consultar la guía' }}</p>
+                }
+              } @else {
+                <div class="channel-guide-placeholder" aria-hidden="true"><span></span><i></i><span></span></div>
               }
-            }
+            </div>
             <small class="media-sub">{{ host.categoryName(item.categoryId) }} <span aria-hidden="true">·</span> {{ host.languageName(item.language) }}</small>
             <div class="live-guide">
               <button class="live-guide-toggle" type="button" [attr.aria-expanded]="host.isLiveGuideOpen(item)" [attr.aria-controls]="host.isLiveGuideOpen(item) ? 'live-guide-' + item.id : null" (click)="host.toggleLiveGuide(item)">
-                <svg aria-hidden="true"><use href="/icons.svg#clock"/></svg>{{ host.isLiveGuideOpen(item) ? 'Ocultar programación' : 'Ver programación' }}
+                <svg aria-hidden="true"><use href="/icons.svg#calendar"/></svg>{{ host.isLiveGuideOpen(item) ? 'Ocultar programación' : 'Ver programación' }}
               </button>
               @if (host.isLiveGuideOpen(item)) {
                 <section class="live-guide-panel" [id]="'live-guide-' + item.id" aria-live="polite" [attr.aria-busy]="host.liveGuideLoading() ? 'true' : 'false'">

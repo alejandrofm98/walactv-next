@@ -1,0 +1,701 @@
+import { test, expect, type Page } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
+import { resolve, sep } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import type { CatalogItem, Source, Progress, SportsEvent, SportsEventsResponse } from '../src/app/models';
+
+const root = resolve('dist/walactv-web/browser');
+const source: Source = { id: 'a', label: 'Demo', accountKey: 'demo', kind: 'xtream', maxConnections: 4, expiresAt: '' };
+const progress: Progress = {
+  contentKey: 'movie:1', kind: 'movie', title: 'Horizonte', positionSeconds: 300, durationSeconds: 3600,
+  destination: { sourceId: source.id, itemId: '1' }, resolutionStatus: 'exact', updatedAt: new Date().toISOString(),
+};
+
+function localDateStamp(value: Date): string {
+  return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`;
+}
+function localTimeStamp(value: Date): string {
+  return `${String(value.getHours()).padStart(2, '0')}:${String(value.getMinutes()).padStart(2, '0')}`;
+}
+function eventVariant(id: string, title: string): CatalogItem {
+  return { id, title, kind: 'live', categoryId: '1', categoryName: 'Deportes', language: 'es', contentKey: `live:${id}` };
+}
+function syntheticSportsResponse(base: Date): SportsEventsResponse {
+  const at = (minutes: number) => {
+    const value = new Date(base.getTime() + minutes * 60000);
+    return { date: localDateStamp(value), time: localTimeStamp(value) };
+  };
+  const liveVariant = eventVariant('101', 'Deportes Uno FHD');
+  const alternateVariant = eventVariant('103', 'Deportes Uno HD');
+  const secondChannelVariant = eventVariant('102', 'Deportes Dos HD');
+  const upcomingVariant = eventVariant('201', 'Cancha TV HD');
+  const pastVariant = eventVariant('301', 'Canal antiguo');
+  const futureVariant = eventVariant('401', 'Canal futuro');
+  const events: SportsEvent[] = [
+    {
+      id: 'event-live', ...at(-20), sport: 'Fútbol', competition: 'Liga de prueba', competitionStage: 'Jornada 1',
+      teams: 'Río FC vs Costa United', channels: [
+        { source: 'guía sintética', name: 'Deportes Uno', provider: liveVariant, variants: [liveVariant, alternateVariant] },
+        { source: 'guía sintética', name: 'Deportes Dos', provider: secondChannelVariant, variants: [secondChannelVariant] },
+      ],
+    },
+    {
+      id: 'event-unavailable', ...at(15), sport: 'Tenis', competition: 'Torneo de prueba',
+      teams: 'Norte vs Sur', channels: [{ source: 'guía sintética', name: 'Señal no incluida' }],
+    },
+    {
+      id: 'event-upcoming', ...at(30), sport: 'Baloncesto', competition: 'Copa de prueba',
+      teams: 'Puerto BC vs Valle Basket', channels: [
+        { source: 'guía sintética', name: 'Cancha TV', provider: upcomingVariant, variants: [upcomingVariant] },
+      ],
+    },
+    {
+      id: 'event-old', ...at(-180), sport: 'Fútbol', competition: 'Liga de prueba',
+      teams: 'Antiguo vs Lejano', channels: [
+        { source: 'guía sintética', name: 'Canal antiguo', provider: pastVariant, variants: [pastVariant] },
+      ],
+    },
+    {
+      id: 'event-far', ...at(90), sport: 'Fútbol', competition: 'Liga de prueba',
+      teams: 'Lejano vs Futuro', channels: [
+        { source: 'guía sintética', name: 'Canal futuro', provider: futureVariant, variants: [futureVariant] },
+      ],
+    },
+  ];
+  const byDate = new Map<string, SportsEvent[]>();
+  for (const event of events) byDate.set(event.date, [...(byDate.get(event.date) || []), event]);
+  return {
+    source: source.id,
+    fetchedAt: base.toISOString(),
+    expiresAt: new Date(base.getTime() + 10 * 60000).toISOString(),
+    days: [...byDate.entries()].sort(([left], [right]) => left.localeCompare(right))
+      .map(([date, dayEvents]) => ({ date, events: dayEvents })),
+  };
+}
+
+async function mock(page: Page, eventsBase = new Date()) {
+  let hidden = false;
+  const sports = syntheticSportsResponse(eventsBase);
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('**/*', async route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== 'http://localhost:4268') return route.abort();
+    const path = url.pathname;
+    if (!path.startsWith('/api/v1/')) {
+      const file = resolve(root, route.request().isNavigationRequest() ? 'index.html' : path.slice(1));
+      if (!file.startsWith(root + sep)) return route.abort();
+      return route.fulfill({ path: file });
+    }
+    const kind = url.searchParams.get('type') || 'movie';
+    const items: CatalogItem[] = ['Horizonte', 'Azul', 'Alba'].map((title, index) => ({
+      id: String(index + 1), title, categoryId: '1', language: 'es', contentKey: `${kind}:${index + 1}`,
+      kind: kind === 'live' || kind === 'series' ? kind : 'movie',
+    }));
+    const now = Date.now();
+    const time = (minutes: number) => new Date(now + minutes * 60000).toISOString();
+    const guide = {
+      status: 'ready',
+      current: { title: 'Noticias', startsAt: time(-10), endsAt: time(20) },
+      next: { title: 'El tiempo', startsAt: time(20), endsAt: time(30) },
+    };
+    if (path.endsWith('/state')) {
+      if (route.request().method() === 'PUT') hidden = true;
+      return route.fulfill({ json: { contentKey: progress.contentKey, kind: 'movie', watched: false, hidden, sequence: 0, syncStatus: 'not_applicable' } });
+    }
+    if (path.endsWith('/playback-preferences')) return route.fulfill({ json: {
+      audioLanguage: 'es', subtitleLanguage: 'es', forcedSubtitles: true, onlyPreferredTracks: false,
+      subtitleStyle: { size: 'M', color: 'white', background: 'dark', bold: false, outline: true, position: 'down' },
+      playbackSpeed: 1, rememberTracks: true, autoSkipIntro: false, autoSkipRecap: false, autoplayNext: false,
+      nextEpisodeTrigger: 'credits', stillWatching: true, stillWatchingEvery: 3, blurUnwatched: true,
+    } });
+    if (path.endsWith('/items/movie/1')) return route.fulfill({ json: items[0] });
+    if (path.endsWith('/events')) return route.fulfill({ json: sports });
+    if (path.endsWith('/discovery')) return route.fulfill({ json: {
+      items, nextCursor: '', hasMore: false, partial: false, status: 'ready', coverage: 'imdb-only',
+    } });
+    if (path.endsWith('/guide')) return route.fulfill({ json: guide });
+    return route.fulfill({ json: {
+      user: { id: '1', username: 'Demo', role: 'user' }, csrfToken: crypto.randomUUID(), sources: [source], contractVersion: 1,
+      capabilities: ['sports-events', 'live-playback-diagnostics', 'admin-users', 'cinemeta-discovery', 'library-item-state',
+        'live-channel-navigation', 'live-guide-batch', 'm3u-playlist-sources', 'per-user-xtream-provider', 'series-follows', 'unified-vod-catalog'],
+      status: 'ready', counts: { movie: 3, series: 3, live: 3 }, categories: [{ id: '1', name: 'Drama' }],
+      languages: [{ id: 'es', code: 'es-ES', name: 'Español', catalogLanguage: 'es' }], language: 'es-ES',
+      items, total: items.length, page: 1, pageSize: 30, progress: hidden ? [] : [progress], progressSource: 'local',
+      guides: { '1': guide }, rows: [], favorites: [], lists: [], sessions: [], follows: [], notifications: [],
+      reminders: [], days: [], feedback: [], users: [], episodes: [], history: [], nextCursor: '', hasMore: false,
+      partial: false, coverage: 'imdb-only',
+    } });
+  });
+  return { errors, isHidden: () => hidden };
+}
+
+async function revealSportsRow(page: Page) {
+  await page.waitForSelector('.home-sports-placeholder, wtv-home-sports', { state: 'attached' });
+  await page.evaluate(() => {
+    const node = document.querySelector('.home-sports-placeholder') || document.querySelector('wtv-home-sports');
+    node?.scrollIntoView({ block: 'center' });
+  });
+  const sports = page.locator('wtv-home-sports');
+  await expect(sports).toBeAttached();
+  return sports;
+}
+
+test('recomendaciones: recupera un 503 y explica un límite sin repetirlo', async ({ page }) => {
+  const { errors } = await mock(page);
+  let movies = 0, series = 0;
+  await page.route('**/discovery?*', route => {
+    if (new URL(route.request().url()).searchParams.get('type') === 'movie') {
+      if (++movies === 1) return route.fulfill({ status: 503, json: {} });
+      return route.fallback();
+    }
+    series++;
+    return route.fulfill({ status: 429, json: {} });
+  });
+  await page.goto('/');
+  await expect(page.locator('.home-feedback-warning')).toContainText('No se pudo actualizar: Series populares.');
+  await expect(page.locator('.home-featured')).toBeVisible();
+  expect({ movies, series, errors }).toEqual({ movies: 2, series: 1, errors: [] });
+  await page.unroute('**/discovery?*');
+  await page.locator('.home-feedback-warning button').click();
+  await expect(page.locator('.home-feedback-warning')).toHaveCount(0);
+  await expect(page.locator('.home-shelf h2').filter({ hasText: 'Series populares' })).toBeVisible();
+});
+
+test('enlace inválido permite buscar sin reintentar', async ({ page }) => {
+  const { errors } = await mock(page);
+  await page.goto('/peliculas/1/ver');
+  await expect(page.getByText('Buscar título')).toBeVisible();
+  await expect(page.getByText('Reintentar')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Buscar título' }).click();
+  await expect(page.locator('wtv-library-search input')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('wtv-library-search')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('acceso, conexión de fuente y permisos de cuenta', async ({ page }) => {
+  const { errors } = await mock(page);
+  await page.route('**/auth/me', route => route.fulfill({ status: 401, json: {} }));
+  await page.goto('/cuenta');
+  await expect(page.locator('.login-submit')).toBeVisible();
+  await expect(page.locator('#password')).toHaveAttribute('type', 'password');
+  await page.locator('.password-visibility').click();
+  await expect(page.locator('#password')).toHaveAttribute('type', 'text');
+  await page.unroute('**/auth/me');
+  await page.route('**/api/v1/sources', route => route.fulfill({ json: { sources: [] } }));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Lista M3U' }).click();
+  await expect(page.locator('#provider-playlist')).toBeVisible();
+  await page.goto('/cuenta');
+  await page.locator('#settings-tab-cuenta').click();
+  await expect(page.locator('#settings-panel-cuenta')).toBeVisible();
+  await expect(page.locator('.admin-users-card')).toHaveCount(0);
+  await page.route('**/auth/me', route => route.fulfill({ json: {
+    user: { id: '1', username: 'Demo', role: 'admin' }, csrfToken: crypto.randomUUID(),
+  } }));
+  await page.reload();
+  await page.locator('#settings-tab-cuenta').click();
+  await expect(page.locator('.admin-users-card')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('una consulta nueva cancela los resultados anteriores', async ({ page }) => {
+  const { errors } = await mock(page);
+  await page.goto('/');
+  await expect(page.locator('.home-featured')).toBeVisible();
+  await page.keyboard.press('Control+k');
+  const search = page.locator('wtv-library-search input');
+  await expect(search).toBeFocused();
+  const first = page.waitForRequest(request => request.url().includes('antigua'));
+  await page.route(/\/items\?.*antigua/, async route => {
+    await new Promise(resolve => setTimeout(resolve, 600));
+    await route.fulfill({ json: { items: [{ id: '9', title: 'Consulta antigua', kind: 'movie' }] } });
+  });
+  await search.fill('antigua');
+  await first;
+  await search.fill('Horizonte');
+  await expect(page.locator('wtv-library-search')).toContainText('Horizonte');
+  await expect(page.locator('wtv-library-search')).not.toContainText('Consulta antigua');
+  expect(errors).toEqual([]);
+});
+
+test('biblioteca adaptable, filtros y ficha', async ({ page }) => {
+  const { errors } = await mock(page);
+  await page.goto('/peliculas');
+  const toggle = page.locator('.mobile-filters button').first();
+  if (page.viewportSize()!.width < 720) {
+    await toggle.focus();
+    await page.keyboard.press('Enter');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.locator('#catalog-filters select').first()).toBeVisible();
+  }
+  await page.locator('#catalog-filters .quick-chip-button').click();
+  await page.locator('.category-tile').filter({ hasText: 'Drama' }).click();
+  await expect(page).toHaveURL(/categoria=1/);
+  if (page.viewportSize()!.width < 720) await toggle.click();
+  const link = page.locator('a[href*="/peliculas/"]').first();
+  await expect(link).toBeVisible();
+  expect((await link.boundingBox())!.y).toBeLessThan(740);
+  await link.click();
+  await expect(page.locator('.detail-page')).toBeVisible();
+  await expect(page.locator('.detail-title')).toBeVisible();
+  await expect(page).toHaveURL(/\/peliculas\/horizonte-1\?o=/);
+  await page.locator('.detail-back').click();
+  await expect(page.locator('.detail-page')).toHaveCount(0);
+  await expect(page).toHaveURL(/categoria=1/);
+  await expect(link).toBeFocused();
+  expect(errors).toEqual([]);
+});
+
+test('sin guía ni imágenes rotas que ocupen una portada vacía', async ({ page }) => {
+  const { errors } = await mock(page);
+  await page.route('**/metadata/recommendation*', route => route.fulfill({ json: {
+    metadata: { backdropUrl: '/missing-backdrop.webp', posterUrl: '/missing-poster.webp' },
+  } }));
+  await page.route('**/missing-*.webp', route => route.fulfill({ status: 404, body: '' }));
+  await page.route('**/live/guides?*', route => route.fulfill({ status: 503, json: {} }));
+  await page.goto('/');
+  await expect(page.locator('.home-featured')).toBeVisible();
+  await expect(page.locator('.home-featured-backdrop-failed')).toBeVisible();
+  await expect(page.locator('.home-featured-poster')).toHaveCount(0);
+  await expect(page.locator('.home-progress-more').first()).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('deshacer conserva el progreso y confirmar sí lo quita', async ({ page }) => {
+  const { errors, isHidden } = await mock(page);
+  await page.goto('/');
+  await expect(page.getByText('Quedan 55 min').first()).toBeVisible();
+  const hide = async () => {
+    await page.locator('.home-progress-more').first().click();
+    await page.getByText('Quitar de Seguir viendo').click();
+    await expect(page.locator('#undo-hide')).toBeFocused();
+  };
+  await hide();
+  await page.locator('#undo-hide').click();
+  expect(isHidden()).toBe(false);
+  await hide();
+  await page.getByText('Quitar ahora').click();
+  await expect.poll(isHidden).toBe(true);
+  await expect(page.locator('.home-progress-more')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('guía, estados vacíos y secciones diferidas', async ({ page }) => {
+  const { errors } = await mock(page);
+  for (const [path, selector] of [
+    ['/', '.home-featured'], ['/directo', '.channel-next'], ['/mi-lista', '.library-empty'],
+    ['/eventos', '.events-page'], ['/cuenta', 'wtv-library-settings h1'], ['/multivista', '.mv-grid'],
+  ]) {
+    await page.goto(path);
+    await expect(page.locator(selector).first()).toBeVisible();
+    if (path === '/directo') await expect(page.locator('.channel-next').first()).toContainText('El tiempo');
+    if (path === '/mi-lista') await expect(page.locator('.library-toolbar')).toHaveCount(0);
+    if (path === '/') {
+      await revealSportsRow(page);
+      await expect(page.locator('wtv-home-sports .home-sport-card').first()).toBeVisible();
+      await expect(page.locator('wtv-home-sports h2')).toHaveText('Deportes ahora');
+      expect((await page.locator('.home-featured').boundingBox())!.height).toBeLessThan(345);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), path).toBeTruthy();
+    if ([320, 1280].includes(page.viewportSize()!.width)) {
+      const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+      expect(violations.map(v => [v.id, v.nodes.map(n => n.target)]), path).toEqual([]);
+    }
+  }
+  expect(errors).toEqual([]);
+});
+
+test('Deportes ahora muestra eventos cercanos y abre el canal en directo', async ({ page }) => {
+  const base = new Date(2026, 11, 27, 18, 0, 0, 0);
+  await page.clock.setFixedTime(base);
+  const { errors } = await mock(page, base);
+  const clip = execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=black:s=160x90:r=5',
+    '-t', '12', '-c:v', 'libvpx', '-threads', '1', '-f', 'webm', 'pipe:1']);
+  let playbackBody: unknown = null;
+  await page.route('**/api/v1/sources/a/items/live/101', route => route.fulfill({ json: eventVariant('101', 'Deportes Uno FHD') }));
+  await page.route('**/api/v1/playbacks**', route => {
+    const request = route.request();
+    if (request.url().endsWith('/playbacks') && request.method() === 'POST') {
+      playbackBody = request.postDataJSON();
+      return route.fulfill({ json: { id: 'live-playback', title: 'Deportes Uno FHD', format: 'file', contentKey: 'live:101',
+        url: '/api/v1/media/live-playback/root', expiresAt: new Date(base.getTime() + 60000).toISOString() } });
+    }
+    if (request.method() === 'DELETE') return route.fulfill({ json: {} });
+    if (request.url().endsWith('/heartbeat')) return route.fulfill({ json: {} });
+    if (request.url().endsWith('/diagnostic')) return route.fulfill({ json: { cause: 'unknown' } });
+    return route.fulfill({ json: { status: 'unavailable', tracks: [] } });
+  });
+  await page.route('**/api/v1/media/**', route => route.fulfill({ contentType: 'video/webm', body: clip }));
+
+  await page.goto('/');
+  const sports = await revealSportsRow(page);
+  await expect(sports.getByRole('heading', { name: 'Deportes ahora' })).toBeVisible();
+  await expect(sports.getByRole('link', { name: /Ver eventos/ })).toHaveAttribute('href', '/eventos');
+
+  const cards = sports.locator('.home-sport-card');
+  await expect(cards).toHaveCount(3);
+  const live = cards.nth(0);
+  await expect(live).toContainText('Liga de prueba');
+  await expect(live).toContainText('17:40');
+  await expect(live).toContainText('Río FC vs Costa United');
+  await expect(live).toContainText('En directo');
+  await expect(live).toContainText('Deportes Uno');
+  await expect(live).toContainText('FHD');
+  await expect(live).toContainText('+1');
+  await expect(live).toBeEnabled();
+  await expect(live).toHaveAttribute('aria-label', 'Ver Río FC vs Costa United en Deportes Uno · Liga de prueba · En directo · FHD · 2 canales disponibles');
+
+  const unavailable = cards.filter({ hasText: 'Norte vs Sur' });
+  await expect(unavailable).toBeDisabled();
+  await expect(unavailable).toContainText('En 15 min');
+  await expect(unavailable).toContainText('Sin canal disponible');
+  await expect(unavailable).not.toContainText('Ver');
+  await expect(unavailable).toHaveAttribute('aria-label', 'Norte vs Sur · Torneo de prueba · En 15 min. Sin canal disponible');
+
+  const upcoming = cards.filter({ hasText: 'Puerto BC vs Valle Basket' });
+  await expect(upcoming).toBeEnabled();
+  await expect(upcoming).toContainText('En 30 min');
+  await expect(upcoming).toContainText('Cancha TV');
+  await expect(upcoming).toContainText('HD');
+  await expect(sports).not.toContainText('Antiguo vs Lejano');
+  await expect(sports).not.toContainText('Lejano vs Futuro');
+
+  const region = sports.getByRole('region', { name: /desplázate horizontalmente/ });
+  await expect(region).toHaveAttribute('aria-roledescription', 'carrusel');
+  await expect(region).toHaveAttribute('tabindex', '0');
+
+  await live.focus();
+  await expect(live).toBeFocused();
+  await page.keyboard.press('Enter');
+  await page.waitForURL(/\/directo\/deportes-uno-fhd-101\?o=/);
+  await expect.poll(() => playbackBody).toMatchObject({ sourceId: 'a', kind: 'live', itemId: '101' });
+  await page.waitForFunction(() => (document.querySelector('video')?.readyState ?? 0) >= 2, null, { timeout: 5000 });
+  const state = await page.evaluate(() => history.state as { catalogContext?: Record<string, unknown> });
+  expect(state.catalogContext).toMatchObject({ sourceId: 'a', section: 'home', focusKey: 'live:101' });
+  const recent = await page.evaluate(() => Object.keys(localStorage)
+    .filter(key => key.includes('live-recent')).map(key => localStorage.getItem(key) || ''));
+  expect(recent.join(' ')).toContain('101');
+  expect(errors).toEqual([]);
+});
+
+test('Deportes ahora recupera un error y distingue la cartelera vacía', async ({ page }) => {
+  const base = new Date(2026, 11, 27, 18, 0, 0, 0);
+  await page.clock.setFixedTime(base);
+  const { errors } = await mock(page, base);
+  let mode: 'error' | 'empty' | 'ready' = 'error';
+  let eventRequests = 0;
+  await page.route('**/api/v1/sources/a/events', route => {
+    eventRequests++;
+    if (mode === 'error') return route.fulfill({ status: 503, json: {} });
+    if (mode === 'empty') return route.fulfill({ json: {
+      source: 'a', fetchedAt: base.toISOString(), expiresAt: new Date(base.getTime() + 10 * 60000).toISOString(), days: [],
+    } });
+    return route.fallback();
+  });
+
+  await page.goto('/');
+  let sports = await revealSportsRow(page);
+  await expect(sports.getByRole('alert')).toContainText('No se pudieron cargar los eventos.');
+  mode = 'ready';
+  await sports.getByRole('button', { name: 'Reintentar' }).click();
+  await expect(sports.locator('.home-sport-card')).toHaveCount(3);
+  expect(eventRequests).toBe(2);
+
+  mode = 'empty';
+  await page.reload();
+  sports = await revealSportsRow(page);
+  await expect(sports.locator('.home-sports-empty')).toContainText('No hay eventos en directo ni próximos en este momento');
+  await expect(sports.getByRole('link', { name: 'Eventos', exact: true })).toHaveAttribute('href', '/eventos');
+  await expect(sports.locator('.home-sport-card')).toHaveCount(0);
+  expect(eventRequests).toBe(3);
+  expect(errors).toEqual([]);
+});
+
+test('Mi catálogo y Descubrir sustituyen a Biblioteca y Explorar', async ({ page }) => {
+  const { errors } = await mock(page);
+  await page.goto('/peliculas');
+  const tabs = page.locator('.catalog-mode-switch [role="tab"]');
+  await expect(tabs).toHaveText(['Mi catálogo', 'Descubrir']);
+  await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');
+  const search = page.locator('.catalog-toolbar input[type="search"]');
+  await expect(search).toHaveAttribute('aria-label', 'Buscar en mi catálogo IPTV');
+  await expect(search).toHaveAttribute('placeholder', 'Buscar en mi catálogo…');
+
+  await tabs.nth(1).click();
+  await expect(page).toHaveURL(/modo=descubrimiento/);
+  await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+  await expect(search).toHaveAttribute('aria-label', 'Buscar en Descubrir Cinemeta');
+  await expect(search).toHaveAttribute('placeholder', 'Buscar títulos para descubrir…');
+  await expect(page.locator('.catalog-toolbar .search-submit')).toHaveAttribute('aria-label', 'Buscar en Descubrir');
+  expect(await page.locator('body').innerText()).not.toMatch(/biblioteca|explorar/i);
+
+  await tabs.nth(0).click();
+  await expect(page).not.toHaveURL(/modo=descubrimiento/);
+  await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');
+
+  await page.goto('/mi-lista');
+  await expect(page.locator('.library-empty')).toBeVisible();
+  await expect(page.locator('.empty-actions')).toContainText('Descubrir películas');
+  await expect(page.locator('.library-tabs')).toHaveAttribute('aria-label', 'Secciones de Mi lista');
+  expect(await page.locator('body').innerText()).not.toMatch(/biblioteca|explorar/i);
+
+  await page.goto('/');
+  await expect(page.locator('.home-featured')).toBeVisible();
+  expect(await page.locator('body').innerText()).not.toMatch(/biblioteca|explorar/i);
+  expect(errors).toEqual([]);
+});
+
+test('sesiones de vídeo sin lecturas ni latidos tras cerrar', async ({ page }, info) => {
+  const cycles = info.project.name === '1280px' ? 10 : 2;
+  const { errors } = await mock(page);
+  const clip = execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=black:s=160x90:r=5',
+    '-t', '12', '-c:v', 'libvpx', '-threads', '1', '-f', 'webm', 'pipe:1']);
+  let opened = 0, closed = 0, late = 0;
+  await page.route('**/api/v1/playbacks**', route => {
+    const request = route.request();
+    if (request.url().endsWith('/playbacks') && request.method() === 'POST') {
+      opened++;
+      return route.fulfill({ json: { id: String(opened), title: 'Horizonte', format: 'file', contentKey: 'movie:demo',
+        url: `/api/v1/media/${opened}/root`, expiresAt: new Date(Date.now() + 60000).toISOString() } });
+    }
+    if (request.method() === 'DELETE' && /\/playbacks\/\d+$/.test(request.url())) closed++;
+    if (request.url().endsWith('/heartbeat') && opened === closed) late++;
+    return route.fulfill({ json: { status: 'unavailable', tracks: [] } });
+  });
+  await page.route('**/api/v1/media/**', route => {
+    if (opened === closed) late++;
+    return route.fulfill({ contentType: 'video/webm', body: clip });
+  });
+  await page.clock.install();
+  await page.goto('/peliculas');
+  await page.locator('a[href*="/peliculas/"]').first().click();
+  for (let i = 1; i <= cycles; i++) {
+    await page.locator('a[href*="/ver"]').first().click();
+    await page.waitForFunction(() => (document.querySelector('video')?.readyState ?? 0) >= 2, null, { timeout: 5000 });
+    await page.locator('.vod-heading-back').click();
+    await expect(page.locator('video')).toHaveCount(0);
+    await expect.poll(() => closed).toBe(i);
+    await expect(page.locator('.detail-page')).toBeVisible();
+  }
+  await page.clock.fastForward(16000);
+  expect({ opened, closed, late, errors }).toEqual({ opened: cycles, closed: cycles, late: 0, errors: [] });
+});
+
+test('Ajustes carga los valores guardados, vista previa neutra y áreas táctiles', async ({ page }) => {
+  const { errors } = await mock(page);
+  await page.route('**/playback-preferences', async route => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    return route.fulfill({ json: route.request().postDataJSON() });
+  });
+  await page.goto('/cuenta');
+  const speed = page.locator('select[aria-label="Velocidad de reproducción"]');
+  const every = page.locator('select[aria-label="Preguntar ¿Sigues viendo? cada cuántos episodios"]');
+  await expect(speed.locator('option')).toHaveCount(7);
+  expect(await speed.evaluate(el => (el as HTMLSelectElement).selectedOptions[0]?.textContent?.trim())).toBe('1×');
+  expect(await page.locator('select[aria-label="Idioma de audio preferido"]').inputValue()).toBe('es');
+  expect(await page.locator('select[aria-label="Idioma de subtítulos preferido"]').inputValue()).toBe('es');
+
+  await expect(page.locator('.subtitle-style-section .subtitle-preview-text')).toHaveText('Todo comienza aquí.');
+  await expect(page.locator('body')).not.toContainText('No debería estar aquí.');
+  const precedence = await page.evaluate(() => {
+    const audio = Array.from(document.querySelectorAll('.pref-heading h2')).find(node => node.textContent?.includes('Audio y subtítulos'));
+    const preview = document.querySelector('.subtitle-preview-text');
+    return !!audio && !!preview && !!(audio.compareDocumentPosition(preview) & Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+  expect(precedence).toBe(true);
+
+  for (const selector of ['.pref-switch', '.seg-choice button', '.pref-swatch']) {
+    const box = await page.locator(selector).first().boundingBox();
+    expect(box, selector).not.toBeNull();
+    expect(box!.height, selector).toBeGreaterThanOrEqual(44);
+    expect(box!.width, selector).toBeGreaterThanOrEqual(44);
+  }
+
+  await speed.selectOption({ label: '1,5×' });
+  await expect(page.locator('.settings-save-toast')).toContainText('Preferencias guardadas');
+  expect(await speed.evaluate(el => (el as HTMLSelectElement).selectedOptions[0]?.textContent?.trim())).toBe('1,5×');
+
+  await page.locator('#settings-tab-maraton').click();
+  await expect(every.locator('option')).toHaveCount(5);
+  expect(await every.evaluate(el => (el as HTMLSelectElement).selectedOptions[0]?.textContent?.trim())).toBe('3 episodios');
+
+  await page.locator('#settings-tab-cuenta').click();
+  await expect(page.locator('#settings-panel-cuenta')).toBeVisible();
+  await expect(page.locator('.settings-accordion')).toHaveCount(3);
+  await page.locator('.settings-accordion-summary').first().click();
+  await expect(page.locator('.trakt-card[open]')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('ficha de serie como página, versiones legibles y estado sin capítulos', async ({ page }) => {
+  const { errors } = await mock(page);
+  const seriesItem: CatalogItem = {
+    id: '1', title: 'Horizonte', kind: 'series', language: 'es-es', containerExtension: 'mkv',
+    categoryId: '1', categoryName: 'Drama', contentKey: 'series:1',
+  };
+  const version = (id: string, title: string, language: string, extension: string): CatalogItem => ({
+    id, title, kind: 'series', language, containerExtension: extension, categoryId: '1',
+    categoryName: 'Drama', contentKey: `series:${id}`,
+  });
+  const versions = [
+    version('11', 'Horizonte 4K', 'es-es', 'mkv'),
+    version('12', 'Horizonte 1080p', 'es', 'mp4'),
+    version('13', 'Horizonte 4K HDR', 'es-es', 'mkv'),
+    version('14', 'Horizonte', 'und', 'avi'),
+  ];
+  const episodes = [
+    { id: '101', title: 'El principio', season: 1, episode: 1, containerExtension: 'mkv', contentKey: 'episode:101' },
+    { id: '102', title: 'La grieta', season: 1, episode: 2, containerExtension: 'mkv', contentKey: 'episode:102' },
+    { id: '201', title: 'Regreso', season: 2, episode: 1, containerExtension: 'mkv', contentKey: 'episode:201' },
+  ];
+  await page.route('**/api/v1/sources/a/items/series/1', route => route.fulfill({ json: seriesItem }));
+  await page.route('**/api/v1/sources/a/items/series/1/versions*', route => route.fulfill({ json: {
+    items: versions, nextCursor: '', hasMore: false, partial: false, status: 'ready',
+  } }));
+  await page.route('**/api/v1/sources/a/series/1/episodes', route => route.fulfill({ json: { episodes } }));
+  await page.route('**/api/v1/sources/a/items/series/2', route => route.fulfill({ json: {
+    id: '2', title: 'Azul', kind: 'series', language: 'es-es', categoryId: '1', contentKey: 'series:2',
+  } }));
+  await page.route('**/api/v1/sources/a/series/2/episodes', route => route.fulfill({ json: { episodes: [] } }));
+
+  await page.goto('/series');
+  await page.locator('a[href*="/series/"]').first().click();
+  await expect(page.locator('.detail-page')).toBeVisible();
+  await expect(page.locator('.detail-dialog')).toHaveCount(0);
+  await expect(page.locator('h1')).toHaveCount(1);
+  await expect(page.locator('#detail-title')).toHaveText('Horizonte');
+  await expect(page.locator('.detail-back')).toContainText('Series');
+  await expect(page.locator('.detail-version-trigger')).toContainText('Castellano');
+  await expect(page.locator('.detail-version-trigger')).toHaveAttribute('aria-label', /4 versiones|5 versiones/);
+
+  await expect(page.locator('.detail-tabs [role="tab"]')).toHaveText(['Episodios', 'También en series', 'Detalles']);
+  await expect(page.locator('.detail-episode-card')).toHaveCount(2);
+  await expect(page.locator('#detail-episode-rail')).toContainText('El principio');
+  await expect(page.locator('#detail-episode-rail')).not.toContainText('Regreso');
+  const seasonSelect = page.locator('#detail-season-select');
+  await expect(seasonSelect.locator('option')).toHaveCount(2);
+  await seasonSelect.selectOption({ label: 'Temporada 2' });
+  await expect(page.locator('.detail-episode-card')).toHaveCount(1);
+  await expect(page.locator('#detail-episode-rail')).toContainText('Regreso');
+
+  await page.locator('.detail-version-trigger').click();
+  await expect(page.locator('.detail-versions-sheet')).toBeVisible();
+  const options = page.locator('.detail-versions-sheet .detail-version-option');
+  await expect(options).toHaveCount(5);
+  const labels = await options.locator('strong').allTextContents();
+  expect(labels).toContain('Castellano · 4K · Opción 1');
+  expect(labels).toContain('Castellano · 4K · Opción 2');
+  expect(labels).toContain('Español · 1080P');
+  expect(labels).toContain('Versión 1');
+  expect(labels.join(' ')).not.toMatch(/\.(mkv|mp4|avi)/i);
+  await page.locator('#detail-version-search').fill('4k');
+  await expect(options).toHaveCount(2);
+  await page.locator('#detail-version-search').fill('zzz');
+  await expect(page.locator('.detail-versions-sheet')).toContainText('Sin coincidencias');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.detail-versions-sheet')).toHaveCount(0);
+  await expect(page.locator('.detail-version-trigger')).toBeFocused();
+
+  await page.locator('.detail-tabs [role="tab"]', { hasText: 'Detalles' }).click();
+  await expect(page.locator('#detail-panel-details')).toContainText('Título en la fuente');
+  await expect(page.locator('#detail-panel-details')).toContainText('Horizonte');
+
+  await page.locator('.detail-tabs [role="tab"]', { hasText: 'Episodios' }).click();
+  await page.locator('.detail-back').click();
+  await expect(page.locator('.detail-page')).toHaveCount(0);
+  await expect(page).toHaveURL(/\/series/);
+  const secondSeries = page.locator('a[href*="/series/azul-2"]').first();
+  await secondSeries.click();
+  await expect(page.locator('.detail-page')).toBeVisible();
+  await expect(page.locator('#detail-episode-rail')).toHaveCount(0);
+  await expect(page.locator('#detail-season-select')).toHaveCount(0);
+  await expect(page.locator('#detail-panel-episodes')).toContainText('Sin capítulos en tu fuente');
+  await expect(page.locator('#detail-panel-episodes .detail-episode-card')).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('reproductor móvil: más controles con velocidad, volumen y versiones', async ({ page }) => {
+  const width = page.viewportSize()!.width;
+  test.skip(width > 580, 'controles compactos solo en pantallas estrechas');
+  const { errors } = await mock(page);
+  const clip = execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=black:s=160x90:r=5',
+    '-t', '12', '-c:v', 'libvpx', '-threads', '1', '-f', 'webm', 'pipe:1']);
+  const version = (id: string, title: string, language: string, extension: string): CatalogItem => ({
+    id, title, kind: 'movie', language, containerExtension: extension, categoryId: '1',
+    categoryName: 'Drama', contentKey: `movie:${id}`,
+  });
+  await page.route('**/api/v1/sources/a/items/movie/1/versions*', route => route.fulfill({ json: {
+    items: [version('11', 'Horizonte 4K', 'es-es', 'mkv'), version('12', 'Horizonte 1080p', 'es', 'mp4')],
+    nextCursor: '', hasMore: false, partial: false, status: 'ready',
+  } }));
+  await page.route('**/api/v1/playbacks**', route => {
+    const request = route.request();
+    if (request.url().endsWith('/playbacks') && request.method() === 'POST') {
+      return route.fulfill({ json: { id: 'vod-1', title: 'Horizonte', format: 'file', contentKey: 'movie:1',
+        url: '/api/v1/media/vod-1/root', expiresAt: new Date(Date.now() + 60000).toISOString() } });
+    }
+    if (request.method() === 'DELETE') return route.fulfill({ json: {} });
+    if (request.url().endsWith('/heartbeat')) return route.fulfill({ json: {} });
+    if (request.url().endsWith('/diagnostic')) return route.fulfill({ json: { cause: 'unknown' } });
+    return route.fulfill({ json: { status: 'unavailable', tracks: [] } });
+  });
+  await page.route('**/api/v1/media/**', route => route.fulfill({ contentType: 'video/webm', body: clip }));
+
+  await page.goto('/peliculas');
+  await page.locator('a[href*="/peliculas/"]').first().click();
+  await expect(page.locator('.detail-page')).toBeVisible();
+  await page.locator('a[href*="/ver"]').first().click();
+  await page.waitForFunction(() => (document.querySelector('video')?.readyState ?? 0) >= 2, null, { timeout: 5000 });
+
+  const more = page.locator('.more-controls-button');
+  await expect(more).toBeVisible();
+  await expect(page.locator('.vod-control-bar wtv-player-volume')).toBeHidden();
+  await expect(page.locator('.vod-control-bar .version-picker')).toBeHidden();
+  await expect(page.locator('.vod-control-bar .speed-action')).toBeHidden();
+  await expect(page.locator('.vod-control-bar .track-picker')).toBeVisible();
+
+  await more.click();
+  const sheet = page.locator('.more-sheet');
+  await expect(sheet).toBeVisible();
+  await expect(sheet.getByRole('heading', { name: 'Más controles' })).toBeVisible();
+  await expect(sheet.locator('.more-sheet-close')).toBeFocused();
+  await expect(page.locator('.vod-controls-dock')).not.toHaveClass(/controls-hidden/);
+
+  await sheet.locator('.more-item', { hasText: 'Velocidad' }).click();
+  await expect(sheet.getByRole('heading', { name: 'Velocidad' })).toBeVisible();
+  await sheet.locator('.more-sheet-back').click();
+  await expect(sheet.getByRole('heading', { name: 'Más controles' })).toBeVisible();
+  await sheet.locator('.more-item', { hasText: 'Velocidad' }).click();
+  await sheet.locator('.more-speed-grid button', { hasText: '1,5×' }).click();
+  await expect.poll(() => page.evaluate(() => document.querySelector('video')?.playbackRate)).toBe(1.5);
+
+  await sheet.locator('.more-sheet-back').click();
+  await sheet.locator('.more-item', { hasText: 'Volumen' }).click();
+  await expect(sheet.getByRole('heading', { name: 'Volumen' })).toBeVisible();
+  await sheet.locator('.more-volume input[type="range"]').evaluate(el => {
+    const input = el as HTMLInputElement;
+    input.value = '0.5';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await expect.poll(() => page.evaluate(() => document.querySelector('video')?.volume)).toBeCloseTo(0.5, 2);
+  await expect(sheet.locator('.more-volume output')).toHaveText('50%');
+
+  await sheet.locator('.more-sheet-back').click();
+  await sheet.locator('.more-item', { hasText: /^Versiones/ }).click();
+  await expect(sheet.getByRole('heading', { name: 'Versiones' })).toBeVisible();
+  await expect(sheet.locator('.version-option')).toHaveCount(2);
+  const labels = await sheet.locator('.version-option b').allTextContents();
+  expect(labels).toContain('Castellano · 4K');
+  expect(labels).toContain('Español · 1080P');
+  expect(labels.join(' ')).not.toMatch(/\.(mkv|mp4)/i);
+
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  await expect(more).toBeFocused();
+  await expect(page.locator('.vod-controls-dock')).toBeVisible();
+  expect(errors).toEqual([]);
+});

@@ -22,6 +22,7 @@ import { DEFAULT_PLAYBACK_PREFERENCES, PlaybackPreferencesService } from '../../
 import { progressCompleted } from '../../core/progress';
 import { BingeSessionService } from '../../core/binge-session.service';
 import type { PlaybackPreferences } from '../../models';
+import { LiveRecoveryBudget } from './live-recovery';
 
 type TrackChoice = { key: string; label: string; disabled?: boolean; lang?: string; forced?: boolean };
 type SubtitleCue = { start: number; end: number; text: string };
@@ -35,47 +36,6 @@ const SEGMENT_PROMPT_DURATION_MS = 7_000;
 const NEXT_EPISODE_COUNTDOWN_MS = 8_000;
 const EPISODE_PROMPT_TICK_MS = 250;
 const SKIP_RING_CIRCUMFERENCE = 2 * Math.PI * 16;
-
-/** Bounded retry budget for one active live playback. */
-export class LiveRecoveryBudget {
-  private attempts: number[] = [];
-  private previousPosition = Number.NaN;
-  private previousWallTime = 0;
-  private stablePlaybackMs = 0;
-
-  constructor(private readonly maxAttempts = 3, private readonly windowMs = 120_000, private readonly stableResetMs = 60_000) {}
-
-  observeProgress(positionSeconds: number, now = Date.now()): void {
-    if (!Number.isFinite(positionSeconds)) return;
-    const positionDelta = positionSeconds - this.previousPosition;
-    const wallDelta = this.previousWallTime ? now - this.previousWallTime : 0;
-    if (positionDelta > 0.03 && positionDelta <= 2.5 && wallDelta > 0 && wallDelta <= 2_500) {
-      this.stablePlaybackMs += Math.min(wallDelta, 1_500);
-      if (this.stablePlaybackMs >= this.stableResetMs) this.attempts = [];
-    } else if (positionDelta > 2.5 || positionDelta <= 0 || wallDelta > 2_500) {
-      this.stablePlaybackMs = 0;
-    }
-    this.previousPosition = positionSeconds;
-    this.previousWallTime = now;
-  }
-
-  consume(now = Date.now()): boolean {
-    this.attempts = this.attempts.filter(at => now - at < this.windowMs);
-    if (this.attempts.length >= this.maxAttempts) return false;
-    this.attempts.push(now);
-    this.stablePlaybackMs = 0;
-    this.previousPosition = Number.NaN;
-    this.previousWallTime = 0;
-    return true;
-  }
-
-  reset(): void {
-    this.attempts = [];
-    this.previousPosition = Number.NaN;
-    this.previousWallTime = 0;
-    this.stablePlaybackMs = 0;
-  }
-}
 
 type WebkitFullscreenVideo = HTMLVideoElement & {
   webkitEnterFullscreen?: () => void;
@@ -113,6 +73,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
   private readonly destroyRef = inject(DestroyRef);
   readonly loading = signal(true);
   readonly failed = signal(false);
+  readonly invalidLink = signal(false);
   readonly progressSyncWarning = signal(false);
   readonly traktSyncWarning = signal('');
   readonly nextEpisode = signal<Episode | null>(null);
@@ -250,6 +211,8 @@ export class PlayerComponent implements OnInit, OnDestroy {
     return chips;
   });
   readonly controlsVisible = signal(true);
+  readonly controlSheetOpen = signal(false);
+  readonly playbackRateChoices = PLAYBACK_RATES;
   readonly audioChoices = signal<TrackChoice[]>([]);
   readonly subtitleChoices = signal<TrackChoice[]>([]);
   readonly externalSubtitle = signal<ExternalSubtitleState | null>(null);
@@ -574,7 +537,11 @@ export class PlayerComponent implements OnInit, OnDestroy {
     const current = this.playbackRate();
     const index = PLAYBACK_RATES.indexOf(current as (typeof PLAYBACK_RATES)[number]);
     const next = PLAYBACK_RATES[(index + 1) % PLAYBACK_RATES.length];
-    this.playbackRate.set(next);
+    this.setPlaybackRate(next);
+  }
+  setPlaybackRate(rate: number): void {
+    if (!PLAYBACK_RATES.includes(rate as (typeof PLAYBACK_RATES)[number])) return;
+    this.playbackRate.set(rate);
     this.applyPlaybackRate();
     this.revealControls();
   }
@@ -622,7 +589,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
 
   @HostListener('document:keydown.escape', ['$event'])
   exitCssFullscreenOnEscape(event: KeyboardEvent): void {
-    if (this.confirmOpen() || event.defaultPrevented) return;
+    if (this.confirmOpen() || event.defaultPrevented || this.controlSheetOpen()) return;
     const openPicker = this.playerSurfaceRef?.nativeElement.querySelector<HTMLDetailsElement>('details.track-picker[open],details.version-picker[open]');
     if (openPicker) {
       event.preventDefault();
@@ -671,7 +638,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
     this.liveChannelListOpen.set(true);
     if (!this.liveChannelNavigation() && !this.liveChannelNavigationLoading()) this.loadLiveChannelNavigation();
     this.loadLiveChannelList();
-    setTimeout(() => this.liveChannelSearchInputElement()?.focus(), 0);
+    this.timers.setTimeout('channelFocus', () => this.liveChannelSearchInputElement()?.focus(), 0);
   }
 
   onLiveChannelEscape(event: Event): void {
@@ -815,7 +782,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
     this.liveChannelItems.set([]);
     this.liveChannelListNumbers.set({});
     this.liveChannelSource = undefined;
-    if (restoreFocus) setTimeout(() => this.liveChannelToggleElement()?.focus(), 0);
+    if (restoreFocus) this.timers.setTimeout('channelFocus', () => this.liveChannelToggleElement()?.focus(), 0);
   }
 
   async switchLiveChannel(channel: CatalogItem): Promise<void> {
@@ -990,6 +957,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
     const observedUrl = this.router.url;
     if (!force && this.routeObservedUrl === observedUrl) return;
     this.routeObservedUrl = observedUrl;
+    this.invalidLink.set(false);
     if (screen === 'legacy-player') { if (!this.legacyAdopting) await this.adoptLegacyPlayer(); return; }
     this.legacyAdopting = false;
     if (screen !== 'playback') {
@@ -1005,7 +973,10 @@ export class PlayerComponent implements OnInit, OnDestroy {
     let parsedItem = legacy ? (itemId && /^[0-9]{1,32}$/.test(itemId) ? { id: itemId, slug: '' } : null)
       : this.contentRoutes.parseRef(this.route.snapshot.paramMap.get(kind === 'series' ? 'seriesRef' : 'itemRef'));
     const parsedEpisode = legacy ? null : this.contentRoutes.parseEpisodeRef(this.route.snapshot.paramMap.get('episodeRef'));
-    if (!['live', 'movie', 'series'].includes(kind) || !parsedItem || kind === 'series' && !legacy && !parsedEpisode || kind === 'series' && legacy && (!episodeId || !/^[0-9]{1,32}$/.test(episodeId)) || kind !== 'series' && (parsedEpisode || episodeId)) { this.clearLiveChannelContext(); this.showUnavailable('La ruta de contenido no es válida.'); return; }
+    if (!['live', 'movie', 'series'].includes(kind) || !parsedItem || kind === 'series' && !legacy && !parsedEpisode || kind === 'series' && legacy && (!episodeId || !/^[0-9]{1,32}$/.test(episodeId)) || kind !== 'series' && (parsedEpisode || episodeId)) {
+      await this.rejectRouteSelection('Este enlace no es válido. Busca el título en tu catálogo para abrirlo de nuevo.');
+      return;
+    }
     const pendingSuffix = `:${kind}:${parsedItem.id}:${legacy ? episodeId || '' : parsedEpisode?.id || ''}`;
     if (!legacy) {
       const query = this.router.parseUrl(this.router.url).queryParamMap;
@@ -1294,6 +1265,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
   }
 
   private showUnavailable(detail: string): void {
+    this.invalidLink.set(true);
     this.liveChannelSelectionPending.set(false);
     if (this.currentLiveSourceId() && this.currentLiveItemId()) this.loadLiveChannelNavigation();
     this.failed.set(true); this.loading.set(false); this.failureTitle.set('Este contenido no está disponible'); this.failureDetail.set(detail);
@@ -1716,7 +1688,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
     this.revealControls();
     if (event.key === 'Tab' && target === surface && wasHidden) {
       event.preventDefault();
-      setTimeout(() => {
+      this.timers.setTimeout('controlsFocus', () => {
         const controls = this.controlsDockElement();
         const candidates = controls ? Array.from(controls.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),summary')) : [];
         (event.shiftKey ? candidates.at(-1) : candidates[0])?.focus();
@@ -1765,33 +1737,43 @@ export class PlayerComponent implements OnInit, OnDestroy {
   currentVersionId(): string {
     return this.playbackState.kind() === 'episode' ? this.playbackState.seriesId() || '' : this.playbackState.itemId();
   }
-  playbackVersionLabel(item: CatalogItem): string {
-    const parts: string[] = [];
-    const language = (item.language || '').trim();
-    if (!language || language.toLowerCase() === 'und') parts.push('Idioma no especificado');
-    else parts.push(this.languageDisplayName(language));
+  private playbackVersionBaseLabel(item: CatalogItem): string {
+    const raw = (item.language || '').trim().replaceAll('_', '-').toLowerCase();
+    const language = !raw || raw === 'und' ? '' : this.languageDisplayName(raw);
     const resolution = this.playbackVersionResolution(item.title);
-    if (resolution) parts.push(resolution);
-    const extension = (item.containerExtension || '').replace(/^\./, '').trim().toLowerCase();
-    if (/^[a-z0-9]{1,10}$/.test(extension)) parts.push(`.${extension}`);
-    return parts.join(' · ') || 'Versión IPTV';
+    return [language, resolution].filter(Boolean).join(' · ');
+  }
+  playbackVersionLabel(item: CatalogItem): string {
+    const base = this.playbackVersionBaseLabel(item);
+    if (base) return base;
+    const unknown = this.playbackVersions()
+      .filter(candidate => !this.playbackVersionBaseLabel(candidate))
+      .sort((left, right) => left.id.localeCompare(right.id, 'en', { numeric: true }));
+    return `Versión ${Math.max(1, unknown.findIndex(candidate => candidate.id === item.id) + 1)}`;
   }
   playbackVersionOptionLabel(item: CatalogItem): string {
-    const base = this.playbackVersionLabel(item);
-    const key = (candidate: CatalogItem) => `${this.playbackVersionLabel(candidate)}\u0000${candidate.title}`;
-    const targetKey = key(item);
-    const equivalent = this.playbackVersions().filter(candidate => key(candidate) === targetKey);
+    const base = this.playbackVersionBaseLabel(item);
+    if (!base) return this.playbackVersionLabel(item);
+    const equivalent = this.playbackVersions().filter(candidate => this.playbackVersionBaseLabel(candidate) === base);
     if (equivalent.length < 2) return base;
     const ordered = equivalent.slice().sort((left, right) => left.id.localeCompare(right.id, 'en', { numeric: true }));
-    const alternative = ordered.findIndex(candidate => candidate.id === item.id) + 1;
-    return `${base} · Alternativa ${alternative || 1}`;
+    const option = ordered.findIndex(candidate => candidate.id === item.id) + 1;
+    return `${base} · Opción ${option || 1}`;
+  }
+  private playbackVersionResolutionRank(item: CatalogItem): number {
+    const resolution = this.playbackVersionResolution(item.title).toLowerCase();
+    const ranks: Record<string, number> = {
+      '8k': 0, '7680': 1, '4k': 2, '4320': 3, '2160': 4, '2k': 5, '1440p': 7, '1440': 7, '1080p': 8, '1080': 8,
+      '720p': 9, '720': 9, '576p': 10, '576': 10, '540p': 11, '540': 11, '480p': 12, '480': 12, '360p': 13, '360': 13, '240p': 14, '240': 14,
+    };
+    return resolution ? ranks[resolution] ?? 50 : 99;
   }
   private playbackVersionResolution(title: string): string {
     const match = /(?:^|[^a-z0-9])(8k|4k|2k|7680|4320|2160|1440|1080|720|576|540|480|360|240)(p|i)?(?:[^a-z0-9]|$)/i.exec(title);
     if (!match) return '';
     const token = match[1].toLowerCase();
     const suffix = (match[2] || '').toLowerCase();
-    return /^\d+$/.test(token) ? `${token}${suffix}` : token.toUpperCase();
+    return /^\d+$/.test(token) ? `${token}${suffix}`.toUpperCase() : token.toUpperCase();
   }
   private playbackVersionRank(item: CatalogItem): number {
     switch ((item.language || '').trim().replaceAll('_', '-').toLowerCase()) {
@@ -1808,6 +1790,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
     return items.slice().sort((left, right) =>
       Number(right.id === current) - Number(left.id === current)
       || this.playbackVersionRank(left) - this.playbackVersionRank(right)
+      || this.playbackVersionResolutionRank(left) - this.playbackVersionResolutionRank(right)
       || left.title.localeCompare(right.title, 'es'));
   }
   private resetPlaybackVersions(): void {
@@ -1822,6 +1805,14 @@ export class PlayerComponent implements OnInit, OnDestroy {
   }
   private closeControlPickers(): void {
     this.playerSurfaceRef?.nativeElement.querySelectorAll<HTMLDetailsElement>('details.track-picker[open],details.version-picker[open]').forEach(details => { details.open = false; });
+  }
+  closeControlPicker(kind: 'track' | 'version'): void {
+    const details = this.playerSurfaceRef?.nativeElement.querySelector<HTMLDetailsElement>(kind === 'track' ? 'details.track-picker' : 'details.version-picker');
+    if (!details?.open) return;
+    const summary = details.querySelector<HTMLElement>('summary');
+    details.open = false;
+    this.revealControls();
+    summary?.focus();
   }
   private closeOtherControlPickers(keep: HTMLDetailsElement | null): void {
     this.playerSurfaceRef?.nativeElement.querySelectorAll<HTMLDetailsElement>('details.track-picker[open],details.version-picker[open]').forEach(details => {
@@ -1941,7 +1932,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
     const surface = this.playerSurfaceRef?.nativeElement;
     const active = document.activeElement;
     const keyboardFocus = active instanceof HTMLElement && active.matches(':focus-visible') && !!surface?.contains(active);
-    if (!this.isPlaying() || this.loading() || this.failed() || keyboardFocus || this.liveChannelListOpen() || surface?.querySelector('details[open]')) { this.controlsVisible.set(true); return; }
+    if (!this.isPlaying() || this.loading() || this.failed() || keyboardFocus || this.liveChannelListOpen() || this.controlSheetOpen() || surface?.querySelector('details[open]')) { this.controlsVisible.set(true); return; }
     if (active instanceof HTMLElement && active !== surface && surface?.contains(active)) {
       if (surface?.hasAttribute('tabindex')) surface.focus({ preventScroll: true });
       else active.blur();
@@ -2240,7 +2231,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
     const surface = this.playerSurfaceRef?.nativeElement;
     const active = document.activeElement;
     if (active !== document.body && !surface?.contains(active)) return;
-    setTimeout(() => {
+    this.timers.setTimeout('nextOfferFocus', () => {
       const current = document.activeElement;
       if (current === document.body || surface?.contains(current)) this.nextEpisodeOfferElement()?.focus();
     }, 0);
@@ -2366,7 +2357,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
     const hls = this.hls;
     const reloadSource = () => {
       const format = this.sourcePlayback?.format || playback.format;
-      setTimeout(() => {
+      this.timers.setTimeout('liveReload', () => {
         if (this.playback()?.id === playback.id && !this.closing) void this.loadMedia(playback.url, format, playback.id);
       }, 500);
     };
@@ -2382,7 +2373,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
     } catch {
       reloadSource();
     }
-    setTimeout(() => {
+    this.timers.setTimeout('liveRecovery', () => {
       if (this.playback()?.id === playback.id) this.liveRecoveryInFlight = false;
     }, 1_000);
   }
@@ -2654,6 +2645,10 @@ export class PlayerComponent implements OnInit, OnDestroy {
     }
     this.failed.set(false); this.loading.set(true); this.needsTap.set(false);
     void this.handleRouteSelection(String(this.route.snapshot.data['screen'] || ''), String(this.route.snapshot.data['contentKind'] || ''), this.route.snapshot.paramMap.get('sourceId'), this.route.snapshot.paramMap.get('itemId'), this.route.snapshot.paramMap.get('episodeId'), true);
+  }
+
+  recoverLink(search: boolean): void {
+    void this.router.navigateByUrl('/', { replaceUrl: true, state: { openSearch: search } });
   }
 
   canOfferTranscode(): boolean {
@@ -3533,7 +3528,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
   }
 
   private syncTrackSelectValuesSoon(): void {
-    setTimeout(() => {
+    this.timers.setTimeout('trackSelect', () => {
       if (this.closing || this.playback()?.id !== this.sourcePlayback?.id) return;
       this.syncTrackSelectValues();
     }, 0);
@@ -3799,7 +3794,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
     const playback = this.playback();
     if (!playback) return;
     this.autoExternalSubtitleScheduled = true;
-    setTimeout(() => {
+    this.timers.setTimeout('externalSubtitles', () => {
       if (this.closing || this.playback()?.id !== playback.id || this.failed() || this.playbackState.kind() === 'live') return;
       void this.maybeAutoFetchExternalSubtitles();
     }, 600);

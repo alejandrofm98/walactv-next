@@ -1,7 +1,8 @@
 import { Component, DestroyRef, ElementRef, Input, OnInit, afterNextRender, computed, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { catchError, forkJoin, of } from 'rxjs';
+import { Subscription, catchError, forkJoin, of } from 'rxjs';
+import { PendingTask } from '../../core/pending-task';
 import { ApiService } from '../../core/api.service';
 import { LocalStorageService } from '../../core/local-storage.service';
 import type { CatalogItem, LibrarySection } from '../../models';
@@ -59,7 +60,8 @@ export class LibrarySearchComponent implements OnInit {
     { id: 'favorites', label: 'Mi lista', glyph: 'heart' },
   ];
 
-  private searchTimer?: ReturnType<typeof setTimeout>;
+  private readonly debounce = new PendingTask();
+  private request?: Subscription;
   private requestGeneration = 0;
   private readonly previousOverflow: string;
 
@@ -68,7 +70,7 @@ export class LibrarySearchComponent implements OnInit {
     if (typeof document !== 'undefined') document.body.style.overflow = 'hidden';
     this.destroyRef.onDestroy(() => {
       if (typeof document !== 'undefined') document.body.style.overflow = this.previousOverflow;
-      if (this.searchTimer) clearTimeout(this.searchTimer);
+      this.debounce.cancel();
     });
     afterNextRender(() => this.searchInput()?.nativeElement.focus());
   }
@@ -113,7 +115,8 @@ export class LibrarySearchComponent implements OnInit {
     this.results.set(EMPTY_RESULTS);
     this.searched.set(false);
     this.error.set('');
-    if (this.searchTimer) clearTimeout(this.searchTimer);
+    this.debounce.cancel();
+    this.request?.unsubscribe();
     const term = this.trimmed();
     if (term.length < 2) {
       this.requestGeneration++;
@@ -121,7 +124,7 @@ export class LibrarySearchComponent implements OnInit {
       return;
     }
     this.loading.set(true);
-    this.searchTimer = setTimeout(() => { this.searchTimer = undefined; this.runSearch(); }, 240);
+    this.debounce.schedule(240, () => this.runSearch());
   }
 
   private runSearch(): void {
@@ -134,7 +137,8 @@ export class LibrarySearchComponent implements OnInit {
     const search = (kind: SearchSection, unified: boolean) => this.api.items(source.id, kind, '', '', 1, term, unified).pipe(
       catchError(() => of(null)),
     );
-    forkJoin({ live: search('live', false), movie: search('movie', true), series: search('series', true) })
+    this.request?.unsubscribe();
+    this.request = forkJoin({ live: search('live', false), movie: search('movie', true), series: search('series', true) })
       .pipe(takeUntilDestroyed(this.destroyRef)).subscribe(({ live, movie, series }) => {
         if (generation !== this.requestGeneration) return;
         this.loading.set(false);
@@ -175,7 +179,7 @@ export class LibrarySearchComponent implements OnInit {
   submit(): void {
     const term = this.trimmed();
     if (term.length < 2) return;
-    if (this.searchTimer) { clearTimeout(this.searchTimer); this.searchTimer = undefined; }
+    this.debounce.cancel();
     const item = this.flat()[this.activeIndex()];
     if (item) { this.choose(item); return; }
     this.remember(term);

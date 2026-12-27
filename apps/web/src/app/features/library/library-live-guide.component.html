@@ -21,10 +21,15 @@
     </div>
   </div>
 
-  <div class="tv-guide-scrubber" aria-label="Recorrido del día">
+  <details class="tv-guide-day" [open]="dayOpen()" (toggle)="syncDayOpen($event)">
+    <summary class="tv-guide-day-summary">
+      <span><strong>Recorrido del día</strong><small>{{ rangeLabel() }}</small></span>
+      <svg aria-hidden="true"><use href="/icons.svg#chevron-down"/></svg>
+    </summary>
+    <div class="tv-guide-scrubber" aria-label="Recorrido del día">
     <div class="tv-guide-scrubber-head">
       <strong>Recorrido del día</strong>
-      <span class="tv-guide-scrubber-hint">Arrastra la barra, la parrilla o usa <kbd>Shift</kbd> + rueda para avanzar</span>
+      <span class="tv-guide-scrubber-hint">Arrastra la barra o la parrilla<span class="tv-guide-hint-wheel"> o usa <kbd>Shift</kbd> + rueda</span> para avanzar</span>
     </div>
     <div class="tv-guide-scrubber-track"
          role="slider"
@@ -47,7 +52,8 @@
         <span class="tv-guide-scrubber-tick" [class.is-major]="tick.major" [class.is-first]="tick.first" [class.is-last]="tick.last" [style.left.%]="tick.left">{{ tick.label }}</span>
       }
     </div>
-  </div>
+    </div>
+  </details>
 
   @if (host.liveGuidesLoading() && !rows().length) {
     <div class="tv-guide-state" role="status">
@@ -161,7 +167,7 @@
         }
       </button>
     }
-    <span class="tv-guide-note">Arrastra la parrilla, mueve la barra de tiempo o usa <kbd>Shift</kbd> + rueda · clic en un programa para ver su sinopsis</span>
+    <span class="tv-guide-note">Arrastra la parrilla o mueve la barra de tiempo · toca un programa para ver su sinopsis</span>
   </footer>
 
   @if (openVariantRow(); as row) {

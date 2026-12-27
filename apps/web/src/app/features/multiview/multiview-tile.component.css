@@ -174,4 +174,4 @@
 .mv-tile.is-active { border-color: color-mix(in srgb, var(--color-accent) 60%, var(--color-line)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent) 24%, transparent), 0 18px 40px -24px rgba(0, 0, 0, 0.9); }
 .mv-live, .mv-audio-badge { border-color: rgba(255, 255, 255, 0.14); background: rgba(8, 8, 10, 0.58); font-size: 0.6875rem; font-weight: 600; }
 .mv-live i { background: var(--color-live); box-shadow: none; }
-.mv-audio-badge { color: var(--color-accent); border-color: color-mix(in srgb, var(--color-accent) 36%, transparent); }
+.mv-audio-badge { color: var(--color-accent-ink); background: var(--color-accent-strong); border-color: transparent; font-size: .875rem; }

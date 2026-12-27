@@ -20,7 +20,7 @@ import { ContentRoutes } from '../../core/content-routes';
         <div class="login-quote">
           <p class="login-eyebrow">Tu cine en casa</p>
           <h1>Tu contenido,<br><em>en un solo lugar.</em></h1>
-          <p class="login-lead">Tus canales, tus películas y tus series, con tu progreso siempre a mano. Sin ruido.</p>
+          <p class="login-lead">Tus canales, películas y series, con tu progreso siempre a mano.</p>
         </div>
         <p class="login-foot"><svg aria-hidden="true"><use href="/icons.svg#shield"/></svg> Acceso privado · Solo para tu hogar</p>
       </section>
@@ -205,9 +205,9 @@ import { ContentRoutes } from '../../core/content-routes';
       .login-card { width: min(440px, 100%); margin: 0 auto; }
     }
     @media (max-width: 520px) {
-      .login-showcase { padding: 22px 18px 20px; gap: 18px; }
-      .login-showcase h1 { font-size: clamp(2.4rem, 10.6vw, 3.05rem); }
-      .login-eyebrow { font-size: 1.2rem; }
+      .login-showcase { padding: 20px 18px 8px; gap: 16px; }
+      .login-showcase h1 { font-size: clamp(2rem, 9vw, 2.7rem); }
+      .login-eyebrow, .login-lead { display: none; }
       .login-formside { padding: 18px 18px 34px; }
       .login-heading { margin-bottom: 16px; }
       .login-heading h2 { font-size: 2.25rem; }

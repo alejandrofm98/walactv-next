@@ -1,4 +1,4 @@
-import { Component, Input } from '@angular/core';
+import { Component, Input, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import type { LibraryComponent } from './library.component';
@@ -13,4 +13,5 @@ import { LibraryLiveGuideComponent } from './library-live-guide.component';
 })
 export class LibraryCatalogComponent {
   @Input({ required: true }) host!: LibraryComponent;
+  readonly filtersOpen = signal(false);
 }

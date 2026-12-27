@@ -1,6 +1,7 @@
 import { Component, DestroyRef, ElementRef, HostListener, Injector, Input, afterNextRender, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
+import { HomeSportsComponent } from './home-sports.component';
 import type { CatalogItem, HomeRowPreference, LibraryItemAction, Progress } from '../../models';
 import type { LibraryComponent } from './library.component';
 
@@ -16,7 +17,7 @@ const MENU_ESTIMATED_HEIGHT = 396;
 @Component({
   selector: 'wtv-library-home',
   standalone: true,
-  imports: [FormsModule, RouterLink],
+  imports: [FormsModule, RouterLink, HomeSportsComponent],
   templateUrl: './library-home.component.html',
   styleUrl: './library-home.component.css',
 })
@@ -32,7 +33,7 @@ export class LibraryHomeComponent {
   readonly feedbackItem = signal<CatalogItem | null>(null);
   readonly moodOpen = signal(false);
   readonly moodChoice = signal('familia');
-  readonly featuredPaused = signal(typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  readonly featuredPaused = signal(true);
   readonly featuredHovered = signal(false);
   private static readonly featuredRotationMs = 9000;
   readonly moods: MoodChoice[] = [
@@ -257,7 +258,8 @@ export class LibraryHomeComponent {
     event.stopPropagation();
     const trigger = this.menuTrigger;
     this.actionErrorKey.set(entry.contentKey);
-    this.host.requestLibraryAction(event, entry.contentKey, this.host.progressHeading(entry), action, trigger);
+    if (action === 'hidden') this.host.scheduleHide(entry);
+    else this.host.requestLibraryAction(event, entry.contentKey, this.host.progressHeading(entry), action, trigger);
     this.closeMenu(false);
     if (trigger?.isConnected) trigger.focus({ preventScroll: true });
   }

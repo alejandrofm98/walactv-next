@@ -113,6 +113,26 @@
 }
 
 /* Barra de recorrido del día */
+.tv-guide-day > summary { display: none; }
+.tv-guide-day > .tv-guide-scrubber { display: grid; }
+.tv-guide-day-summary {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 2px;
+  list-style: none;
+  color: var(--color-text-soft);
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+.tv-guide-day-summary::-webkit-details-marker { display: none; }
+.tv-guide-day-summary span { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; }
+.tv-guide-day-summary strong { font-weight: 600; }
+.tv-guide-day-summary small { color: var(--color-text-muted); font-family: var(--font-mono); font-size: 0.6875rem; }
+.tv-guide-day-summary svg { width: 17px; height: 17px; color: var(--color-text-muted); transition: transform 0.18s var(--ease-out); }
+.tv-guide-day[open] .tv-guide-day-summary svg { transform: rotate(180deg); color: var(--color-accent); }
 .tv-guide-scrubber { display: grid; gap: 7px; margin: 0 2px 2px; }
 .tv-guide-scrubber-head {
   display: flex;
@@ -751,15 +771,27 @@
 }
 
 @media (max-width: 760px) {
+  :host { --guide-row-height: 78px; }
+  .tv-guide { gap: 8px; }
+  .tv-guide-toolbar { gap: 6px 10px; }
   .tv-guide-summary { font-size: 0.75rem; }
   .tv-guide-time-nav { width: 100%; justify-content: space-between; }
-  .tv-guide-time-range { flex: 1; }
+  .tv-guide-time-range { flex: 1; min-height: 36px; }
+  .tv-guide-nav-btn { flex-basis: 36px; width: 36px; height: 36px; }
+  .tv-guide-now-btn { min-height: 36px; padding: 0 11px; font-size: 0.75rem; }
   .tv-guide-key-hint { display: none; }
+  .tv-guide-day > summary { display: flex; }
+  .tv-guide-day:not([open]) > .tv-guide-scrubber { display: none; }
+  .tv-guide-day[open] > .tv-guide-scrubber { padding: 4px 0 8px; }
+  .tv-guide-scrubber-head strong { display: none; }
   .tv-guide-scrubber-head { align-items: flex-start; }
   .tv-guide-scrubber-hint { justify-content: flex-start; }
+  .tv-guide-hint-wheel { display: none; }
   .tv-guide-scrubber-now::after { display: none; }
   .tv-guide-scrubber-tick:not(.is-major) { display: none; }
   .tv-guide-corner { padding-inline: 10px; }
+  .tv-guide-note { display: none; }
+  .tv-guide-footer { gap: 6px 10px; }
 }
 
 @media (max-width: 820px) {

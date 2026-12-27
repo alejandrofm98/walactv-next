@@ -36,7 +36,7 @@
   @if (host.listActionNotice() && !newListOpen() && !addTitlesListId()) { <p class="library-save-status" role="status">{{ host.listActionNotice() }}</p> }
 
   @if (!activeList()) {
-    <nav class="library-tabs" role="tablist" aria-label="Biblioteca">
+    <nav class="library-tabs" role="tablist" aria-label="Secciones de Mi lista">
       <button type="button" role="tab" class="library-tab" [class.is-active]="activeTab() === 'favorites'" [attr.aria-selected]="activeTab() === 'favorites'" (click)="setTab('favorites')">Mi lista <span>{{ favoriteEntries().length }}</span></button>
       <button type="button" role="tab" class="library-tab" [class.is-active]="activeTab() === 'history'" [attr.aria-selected]="activeTab() === 'history'" (click)="setTab('history')">Historial <span>{{ historyVisibleCount() }}</span></button>
       <button type="button" role="tab" class="library-tab" [class.is-active]="activeTab() === 'lists'" [attr.aria-selected]="activeTab() === 'lists'" (click)="setTab('lists')">Listas <span>{{ host.lists().length }}</span></button>
@@ -105,6 +105,7 @@
       }
     </div>
   } @else if (activeTab() === 'favorites') {
+    @if (host.favorites().length || host.seriesFollows().length) {
     <div class="library-toolbar">
       <div class="library-chips" role="group" aria-label="Filtrar Mi lista">
         @for (filter of favFilters; track filter.id) {
@@ -128,6 +129,7 @@
       </div>
     </div>
 
+    }
     @if ((host.favoritesLoading() && !host.favorites().length) || (host.seriesFollowsLoading() && !host.seriesFollows().length)) {
       <div class="source-recovery" role="status"><span class="loader"></span><strong>Cargando Mi lista…</strong></div>
     } @else if (filteredFavorites().length) {
@@ -157,16 +159,17 @@
           </article>
         }
       </div>
-    } @else if (!host.favoritesLoading()) {
+    } @else if (!host.favoritesLoading() && !filteredFollows().length && !host.favoritesError() && !host.seriesFollowsError()) {
       <div class="empty-state library-empty">
-        <strong>{{ host.favorites().length ? 'Nada con ese filtro' : 'Tu lista está vacía' }}</strong>
-        <small>{{ host.favorites().length ? 'Prueba con otro tipo de contenido o limpia los filtros.' : 'Guarda películas, episodios o canales para encontrarlos aquí.' }}</small>
-        @if (host.favorites().length) {
+        @if (host.favorites().length || host.seriesFollows().length) {
+          <strong>No hay resultados con esos filtros</strong>
           <button type="button" class="outline-button" (click)="clearFavFilters()">Limpiar filtros</button>
         } @else {
+          <strong>Tu lista está vacía</strong>
+          <small>Guarda películas, episodios o canales para encontrarlos aquí.</small>
           <div class="empty-actions">
-            <button type="button" class="lime-button" (click)="host.selectSection('live')">Ver canales</button>
-            <button type="button" class="outline-button" (click)="host.selectSection('movie')">Explorar películas</button>
+            <button type="button" class="lime-button" (click)="host.selectSection('movie')">Descubrir películas</button>
+            <button type="button" class="outline-button" (click)="host.selectSection('live')">Ver canales</button>
           </div>
         }
       </div>
@@ -242,7 +245,7 @@
             </span>
             <div class="history-copy">
               <h3>{{ historyTitle(entry.progress) }}</h3>
-              <p>{{ entry.progress.title }}</p>
+              @if (entry.progress.title && entry.progress.title !== historyTitle(entry.progress)) { <p>{{ entry.progress.title }}</p> }
               <div class="history-meta">
                 <span class="history-state" [class.is-progress]="entry.status === 'inprogress'"><i aria-hidden="true"></i>{{ entry.status === 'watched' ? 'Visto' : 'En curso · ' + entry.percent + '%' }}</span>
                 <span>{{ historyTypeLabel(entry.progress) }}</span>
@@ -345,7 +348,7 @@
             }
           </div>
         } @else {
-          <p class="library-dialog-empty">No hay más títulos de tu biblioteca por añadir. Abre una ficha para añadir cualquier otro título.</p>
+          <p class="library-dialog-empty">No hay más títulos de tu catálogo por añadir. Abre una ficha para añadir cualquier otro título.</p>
         }
         <footer class="library-dialog-foot"><button type="button" class="lime-button" (click)="closeAddTitles()">Listo</button></footer>
       </section>

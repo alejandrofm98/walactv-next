@@ -107,7 +107,7 @@ export class LibraryFavoritesComponent {
         if (filter === 'watched' && !watched) return false;
         return !query || this.normalize(`${entry.catalogTitle || ''} ${entry.title || ''}`).includes(query);
       })
-      .map((entry): HistoryEntry => ({ progress: entry, status: this.historyWatched(entry) ? 'watched' : 'inprogress', percent: this.host.progressPercent(entry) }))
+      .map((entry): HistoryEntry => ({ progress: entry, status: this.historyWatched(entry) ? 'watched' : 'inprogress', percent: Math.round(this.host.progressPercent(entry)) }))
       .sort((a, b) => String(b.progress.updatedAt || '').localeCompare(String(a.progress.updatedAt || '')));
   });
   readonly historyVisibleCount = computed(() => this.host.progress().filter(entry => !entry.hidden && !entry.nextUp).length);

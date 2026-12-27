@@ -1,53 +1,33 @@
     <div class="app-frame">
       <a class="skip-link" href="#main-content">Saltar al contenido</a>
-      <aside class="sidebar">
+      <header class="top-header">
         <a class="brand" href="/" (click)="openHome($event)"><span class="brand-mark"><img src="/logo.png" alt="" width="36" height="19"></span><span>walac<span>tv</span></span></a>
-        <div class="sidebar-rule"></div>
-        <button class="sidebar-search" type="button" [disabled]="!source()" [attr.aria-label]="'Buscar canales, películas y series (' + searchShortcut + ')'" (click)="openGlobalSearch($event.currentTarget)">
-          <svg aria-hidden="true"><use href="/icons.svg#search"/></svg>
-          <span>Buscar</span>
-          <kbd>{{ searchShortcut }}</kbd>
-        </button>
-        <nav class="sidebar-nav" aria-label="Navegación principal">
+        <nav class="top-nav" aria-label="Navegación principal">
           @for (group of groups(); track group.name) {
-            @if (!$first) { <span class="nav-rule" aria-hidden="true"></span> }
             @for (item of group.items; track item.id) {
-              <button class="nav-link" [class.active]="section() === item.id" [attr.aria-current]="section() === item.id ? 'page' : null" (click)="selectSection(item.id)"><span class="nav-glyph"><svg aria-hidden="true"><use [attr.href]="'/icons.svg#' + item.glyph"/></svg></span>{{ item.label }} @if(item.id === 'live'){<i class="nav-live"></i>}</button>
+              @if (item.id !== 'settings') {
+                <button class="nav-link" [class.active]="section() === item.id" [attr.aria-current]="section() === item.id ? 'page' : null" (click)="selectSection(item.id)">
+                  <span class="nav-glyph"><svg aria-hidden="true"><use [attr.href]="'/icons.svg#' + item.glyph"/></svg></span>
+                  <span class="nav-text">{{ item.id === 'live' ? 'Directo' : item.label }}</span>
+                  @if (item.id === 'live') { <i class="nav-live"></i> }
+                </button>
+              }
             }
           }
         </nav>
-        <div class="sidebar-bottom">
-          @if (source() && catalogStatus()) {
-            <div class="source-sync" aria-live="polite">
-              @if (catalogSyncStatusLabel(); as syncState) {
-                <strong class="source-sync-state" [class.is-syncing]="catalogStatus()?.status === 'syncing'" [class.is-error]="catalogStatus()?.status === 'error'">{{ syncState }}</strong>
-              }
-              <span><span class="source-sync-key">Actualizado</span><span class="source-sync-value">{{ catalogUpdatedLabel() }}</span></span>
-              @if (catalogNextSyncLabel(); as nextSync) {
-                <span><span class="source-sync-key">Próxima</span><span class="source-sync-value">{{ nextSync }}</span></span>
-              }
-            </div>
+        <div class="top-actions">
+          @if (source()) {
+            <button class="top-icon top-search" type="button" aria-label="Buscar canales, películas y series" title="Buscar" (click)="openGlobalSearch($event.currentTarget)"><svg aria-hidden="true"><use href="/icons.svg#search"/></svg></button>
           }
-          <div class="profile-line"><span class="avatar">{{ initials() }}</span><span class="profile-name">{{ auth.user()?.username }}</span><button class="logout" title="Cerrar sesión" aria-label="Cerrar sesión" (click)="logout()"><svg aria-hidden="true"><use href="/icons.svg#logout"/></svg></button></div>
+          <button class="top-icon notifications-trigger" type="button" [attr.aria-label]="'Avisos' + (unreadNotifications() ? ', ' + unreadNotifications() + ' sin leer' : '')" title="Avisos" (click)="openNotifications()">
+            <svg aria-hidden="true"><use href="/icons.svg#bell"/></svg>
+            @if (unreadNotifications()) { <span class="notifications-badge">{{ unreadNotifications() }}</span> }
+          </button>
+          <button class="top-avatar" type="button" [class.is-active]="section() === 'settings'" [attr.aria-current]="section() === 'settings' ? 'page' : null" aria-label="Ajustes" title="Ajustes" (click)="selectSection('settings')"><svg aria-hidden="true"><use href="/icons.svg#settings"/></svg></button>
         </div>
-      </aside>
+      </header>
 
       <main #mainContent id="main-content" class="main-area" tabindex="-1">
-        <header class="topbar">
-          <a class="mobile-brand" href="/" aria-label="WalacTV, ir a Inicio" (click)="openHome($event)"><span class="brand-mark"><img src="/logo.png" alt="" width="36" height="19"></span><span class="mobile-brand-word">walac<span>tv</span></span></a>
-          <div class="breadcrumb">{{ section() === 'home' ? 'WalacTV' : 'Inicio / ' + sectionLabel() }}</div>
-          <div class="topbar-right">
-            @if (source()) {
-              <button class="topbar-icon" type="button" aria-label="Buscar canales, películas y series" title="Buscar" (click)="openGlobalSearch($event.currentTarget)"><svg aria-hidden="true"><use href="/icons.svg#search"/></svg></button>
-            }
-            <button class="topbar-icon notifications-trigger" type="button" [attr.aria-label]="'Avisos' + (unreadNotifications() ? ', ' + unreadNotifications() + ' sin leer' : '')" title="Avisos" (click)="openNotifications()">
-              <svg aria-hidden="true"><use href="/icons.svg#bell"/></svg>
-              @if (unreadNotifications()) { <span class="notifications-badge">{{ unreadNotifications() }}</span> }
-            </button>
-            <button class="topbar-icon" type="button" [class.is-active]="section() === 'settings'" [attr.aria-current]="section() === 'settings' ? 'page' : null" aria-label="Ajustes" title="Ajustes" (click)="selectSection('settings')"><svg aria-hidden="true"><use href="/icons.svg#settings"/></svg></button>
-            <button class="user-pill" aria-label="Cerrar sesión" title="Cerrar sesión" (click)="logout()"><span>{{ initials() }}</span><svg aria-hidden="true"><use href="/icons.svg#logout"/></svg></button>
-          </div>
-        </header>
 
         @if (runtimeCompatibilityNotice()) { <div class="runtime-compatibility-notice" role="alert">{{ runtimeCompatibilityNotice() }}</div> }
         @if (route.snapshot.data['screen'] === 'detail' && source() && !detailFor() && error()) {
@@ -63,18 +43,23 @@
           <section class="source-recovery"><span class="loader"></span><strong>Cargando fuente…</strong></section>
         } @else if (route.snapshot.data['screen'] === 'detail' && !source()) {
           <section class="source-recovery source-recovery-error"><span class="recovery-error-icon" aria-hidden="true"><svg><use href="/icons.svg#alert"/></svg></span><strong>Este enlace no está disponible</strong><small>{{ error() || 'La fuente no coincide con este enlace.' }}</small><a class="lime-button" routerLink="/">Volver a Inicio</a></section>
+        } @else if (route.snapshot.data['screen'] === 'detail') {
+          @if (detailFor() && source()) {
+            <wtv-library-detail [host]="self" />
+          } @else if (!error()) {
+            <section class="source-recovery"><span class="loader"></span><strong>Cargando ficha…</strong></section>
+          }
         } @else if (!source() && section() !== 'favorites' && section() !== 'settings') {
           <section class="welcome-layout">
             <div class="connect-intro">
               <p class="connect-eyebrow">Primer paso</p>
               <h1>Conecta tu <em>proveedor.</em></h1>
-              <p class="connect-lead">Añade tu lista M3U o tu cuenta Xtream. WalacTV la analiza y organiza canales, películas y series por ti.</p>
+              <p class="connect-lead">Elige cómo te entregaron los datos de acceso. WalacTV organizará tus canales, películas y series.</p>
               <ol class="connect-steps">
-                <li><span class="step-n">1</span><div><strong>Pega tu lista</strong><p>M3U o Xtream Codes; la URL se guarda cifrada.</p></div></li>
+                <li><span class="step-n">1</span><div><strong>Introduce tus datos</strong><p>Usa la lista o la cuenta que te dio tu proveedor.</p></div></li>
                 <li><span class="step-n">2</span><div><strong>La analizamos</strong><p>Canales, películas, series y versiones en unos minutos.</p></div></li>
-                <li><span class="step-n">3</span><div><strong>Disfruta</strong><p>Tu biblioteca aparece organizada en Inicio.</p></div></li>
+                <li><span class="step-n">3</span><div><strong>Disfruta</strong><p>Tu catálogo aparece organizado en Inicio.</p></div></li>
               </ol>
-              <p class="connect-secure"><svg aria-hidden="true"><use href="/icons.svg#shield"/></svg><span>Tu fuente se guarda cifrada en el servidor. Las credenciales solo se descifran en memoria, nunca en la interfaz.</span></p>
             </div>
             <form class="connect-card" (ngSubmit)="connect()">
               <div class="source-type-choice" role="group" aria-label="Tipo de fuente">
@@ -99,17 +84,23 @@
               <div class="privacy-note"><span aria-hidden="true"><svg><use href="/icons.svg#shield"/></svg></span><span>Tus credenciales viajan cifradas y solo se descifran en memoria; nunca se muestran en la interfaz.</span></div>
               @if (error()) { <div class="inline-error" role="alert">{{ error() }}</div> }
               <button class="lime-button connect-button" [disabled]="!canConnect()">{{ busy() ? 'Comprobando fuente…' : 'Guardar y analizar' }} <svg aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg></button>
-              <p class="connect-legal">Al guardar, WalacTV valida la fuente antes de incorporarla a tu biblioteca.</p>
+              <p class="connect-legal">Al guardar, WalacTV valida la fuente antes de incorporarla a tu catálogo.</p>
             </form>
           </section>
         } @else if (section() === 'events') {
-          <wtv-library-events [host]="self" />
+          @defer (on immediate) { <wtv-library-events [host]="self" /> }
+          @loading { <p role="status">Cargando eventos…</p> }
+          @error { <p role="alert">No se pudieron cargar los eventos. Recarga la página.</p> }
         } @else if (section() === 'home') {
           <wtv-library-home [host]="self" />
         } @else if (section() === 'favorites') {
-          <wtv-library-favorites [host]="self" />
+          @defer (on immediate) { <wtv-library-favorites [host]="self" /> }
+          @loading { <p role="status">Cargando Mi lista…</p> }
+          @error { <p role="alert">No se pudo cargar Mi lista. Recarga la página.</p> }
         } @else if (section() === 'settings') {
-          <wtv-library-settings [host]="self" />
+          @defer (on immediate) { <wtv-library-settings [host]="self" /> }
+          @loading { <p role="status">Cargando ajustes…</p> }
+          @error { <p role="alert">No se pudieron cargar los ajustes. Recarga la página.</p> }
         } @else {
           <wtv-library-catalog [host]="self" />
         }
@@ -122,11 +113,19 @@
           </button>
         }
       </nav>
-      <wtv-library-detail [host]="self" />
       <wtv-library-notifications [host]="self" />
-      @if (searchOpen()) { <wtv-library-search [host]="self" /> }
-      @if (categoryBrowserOpen()) { <wtv-library-categories [host]="self" /> }
-      @if (homeLanguagePickerOpen()) { <wtv-library-home-languages [host]="self" /> }
+      @if (searchOpen()) {
+        @defer (on immediate) { <wtv-library-search [host]="self" /> }
+        @error { <button class="toast" (click)="closeGlobalSearch()">No se pudo cargar la búsqueda. Cerrar</button> }
+      }
+      @if (categoryBrowserOpen()) {
+        @defer (on immediate) { <wtv-library-categories [host]="self" /> }
+        @error { <button class="toast" (click)="closeCategoryBrowser()">No se pudieron cargar las categorías. Cerrar</button> }
+      }
+      @if (homeLanguagePickerOpen()) {
+        @defer (on immediate) { <wtv-library-home-languages [host]="self" /> }
+        @error { <button class="toast" (click)="closeHomeLanguagePicker()">No se pudieron cargar los idiomas. Cerrar</button> }
+      }
       @if (pendingLibraryAction(); as pending) {
         <div class="modal-backdrop library-confirm-backdrop" (click)="cancelLibraryAction()" (keydown)="handleDetailKeydown($event, 'library')">
           <section #libraryConfirmDialog class="episode-modal library-confirm-modal" role="alertdialog" aria-modal="true" aria-labelledby="library-confirm-title" aria-describedby="library-confirm-description" (click)="$event.stopPropagation()" tabindex="-1">
@@ -141,5 +140,11 @@
         </div>
       }
       @if (confirmDeleteSource()) { <div class="modal-backdrop" (click)="closeDeleteConfirmation()" (keydown)="handleDetailKeydown($event, 'delete')"><section #deleteDialog class="episode-modal confirm-source-modal" role="alertdialog" aria-modal="true" aria-labelledby="delete-source-title" aria-describedby="delete-source-description" (click)="$event.stopPropagation()"><div class="modal-heading"><div><p class="eyebrow">Eliminar fuente</p><h2 id="delete-source-title">¿Eliminar la fuente guardada?</h2></div><button class="cancel-delete-close" aria-label="Cancelar" (click)="closeDeleteConfirmation()"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button></div><p id="delete-source-description">Se borrarán los datos cifrados del proveedor (servidor o URL de lista y credenciales) y el catálogo asociado. Para volver a conectarlo, tendrás que introducirlos de nuevo.</p>@if(error()){<div class="inline-error" role="alert">{{ error() }}</div>}<div class="confirm-actions"><button #cancelDelete class="outline-button" (click)="closeDeleteConfirmation()">Cancelar</button><button class="delete-button" [disabled]="busy()" (click)="disconnect()">{{ busy() ? 'Eliminando…' : 'Eliminar fuente' }}</button></div></section></div> }
-      @if (notice()) { <div class="toast" role="status">{{ notice() }}<button aria-label="Cerrar aviso" (click)="notice.set('')"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button></div> }
+      @if (pendingHide(); as entry) {
+        <div class="toast undo-hide" role="status">
+          <span>Se quitará «{{ progressHeading(entry) }}» en 8 segundos.</span>
+          <button type="button" id="undo-hide" (click)="undoHide()">Deshacer</button>
+          <button type="button" (click)="commitHide()">Quitar ahora</button>
+        </div>
+      } @else if (notice()) { <div class="toast" role="status">{{ notice() }}<button aria-label="Cerrar aviso" (click)="notice.set('')"><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button></div> }
     </div>

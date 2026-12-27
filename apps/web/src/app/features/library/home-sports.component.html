@@ -1,0 +1,62 @@
+<section class="home-sports" aria-labelledby="home-sports-title" [attr.aria-busy]="loading() ? 'true' : null">
+  <header class="home-sports-heading">
+    <h2 id="home-sports-title">Deportes ahora</h2>
+    <a class="home-sports-link" routerLink="/eventos">Ver eventos <svg aria-hidden="true"><use href="/icons.svg#chevron-right"/></svg></a>
+  </header>
+
+  @if (loading()) {
+    <div class="home-sports-skeleton" role="status" aria-label="Cargando eventos">
+      @for (_ of [1, 2, 3]; track $index) { <span aria-hidden="true"></span> }
+    </div>
+  } @else if (error()) {
+    <div class="home-sports-state" role="alert">
+      <span>{{ error() }}</span>
+      <button type="button" class="home-sports-retry" (click)="retry()">Reintentar</button>
+    </div>
+  } @else if (!rows().length) {
+    <p class="home-sports-empty">No hay eventos en directo ni próximos en este momento. Consulta toda la programación en <a routerLink="/eventos">Eventos</a>.</p>
+  } @else {
+    <div class="home-sports-track" role="region" tabindex="0" aria-roledescription="carrusel" aria-label="Deportes ahora, desplázate horizontalmente para ver más eventos">
+      @for (row of rows(); track row.event.id) {
+        <button type="button"
+                class="home-sport-card"
+                [class.is-unavailable]="!row.playable"
+                [disabled]="!row.playable"
+                [attr.aria-label]="row.ariaLabel"
+                [attr.aria-busy]="openingEventId() === row.event.id ? 'true' : null"
+                (click)="openEvent(row)">
+          <span class="home-sport-top">
+            <span class="home-sport-kicker" [attr.title]="row.competition + ' · ' + row.event.time">{{ row.competition }} <span aria-hidden="true">·</span> {{ row.event.time }}</span>
+            <span class="home-sport-status" [class.is-live]="row.phase === 'live'">
+              @if (row.phase === 'live') { <i aria-hidden="true"></i> }
+              {{ row.statusLabel }}
+            </span>
+          </span>
+          <strong class="home-sport-teams">{{ row.event.teams }}</strong>
+          <span class="home-sport-foot">
+            @if (row.playable) {
+              <span class="home-sport-channel">
+                <span class="home-sport-mark" aria-hidden="true">{{ row.channelMark }}</span>
+                <span class="home-sport-channel-name">{{ row.channelName }}</span>
+                @if (row.quality) { <span class="home-sport-quality">{{ row.quality }}</span> }
+                @if (row.availableChannelCount > 1) {
+                  <span class="home-sport-more-channels" [attr.title]="row.channelNames">+{{ row.availableChannelCount - 1 }}</span>
+                }
+              </span>
+              <span class="home-sport-play">
+                @if (openingEventId() === row.event.id) {
+                  Abriendo…
+                } @else {
+                  <svg aria-hidden="true"><use href="/icons.svg#play"/></svg>Ver
+                }
+              </span>
+            } @else {
+              <span class="home-sport-unavailable">Sin canal disponible</span>
+            }
+          </span>
+        </button>
+      }
+    </div>
+  }
+  @if (actionError()) { <p class="home-sports-action-error" role="alert">{{ actionError() }}</p> }
+</section>

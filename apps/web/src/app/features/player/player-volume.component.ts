@@ -37,7 +37,7 @@ export class PlayerVolumeComponent implements OnDestroy {
     const target = event.target;
     if (target instanceof HTMLElement && (target.isContentEditable || target.closest('select,textarea,input:not([type="range"]),[contenteditable="true"]'))) return;
     if (this.host.confirmOpen() || this.host.stillWatchingOpen()) return;
-    if (target instanceof Element && target.closest('details.track-picker[open],details.version-picker[open]')) return;
+    if (target instanceof Element && target.closest('details.track-picker[open],details.version-picker[open],.more-sheet')) return;
     event.preventDefault();
     if (key === 'm' || key === 'M') {
       this.hidePercent();

@@ -51,6 +51,10 @@ type vodJob struct {
 	stopParent      func() bool
 	pending         bool
 	gatewayWG       sync.WaitGroup
+	inputMu         sync.Mutex
+	inputCancel     context.CancelFunc
+	inputDone       chan struct{}
+	inputWaiting    bool
 	diagnosticMu    sync.Mutex
 	failureCause    string
 	upstreamStatus  atomic.Int32
@@ -702,6 +706,56 @@ func (a *API) serveVODInput(w http.ResponseWriter, r *http.Request, p *playback,
 		http.NotFound(w, r)
 		return
 	}
+	// FFmpeg can open a new range before releasing the previous socket.
+	// Interrupt both upstream reads and blocked writes to the old socket,
+	// then wait for Body.Close before consuming another provider connection.
+	ctx, cancel := context.WithCancel(r.Context())
+	stop := context.AfterFunc(job.ctx, cancel)
+	defer func() { stop(); cancel() }()
+	job.inputMu.Lock()
+	if job.inputWaiting {
+		job.inputMu.Unlock()
+		http.Error(w, "Lectura ocupada", http.StatusServiceUnavailable)
+		return
+	}
+	if previous := job.inputDone; previous != nil {
+		job.inputWaiting = true
+		job.inputCancel()
+		job.inputMu.Unlock()
+		select {
+		case <-previous:
+			job.inputMu.Lock()
+			job.inputWaiting = false
+		case <-ctx.Done():
+			job.inputMu.Lock()
+			job.inputWaiting = false
+			job.inputMu.Unlock()
+			return
+		case <-time.After(3 * time.Second):
+			job.inputMu.Lock()
+			job.inputWaiting = false
+			job.inputMu.Unlock()
+			http.Error(w, "Lectura ocupada", http.StatusServiceUnavailable)
+			return
+		}
+	}
+	job.inputCancel = cancel
+	job.inputDone = make(chan struct{})
+	defer close(job.inputDone)
+	job.inputMu.Unlock()
+	if ctx.Err() != nil || job.ctx.Err() != nil {
+		return
+	}
+	deadlineDone := make(chan struct{})
+	stopWrite := context.AfterFunc(ctx, func() {
+		defer close(deadlineDone)
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now())
+	})
+	defer func() {
+		if !stopWrite() {
+			<-deadlineDone
+		}
+	}()
 	a.private.mu.Lock()
 	current := a.private.playbacks[p.ID] == p && p.VOD == job && !p.Closing
 	upstream := p.Assets[p.RootAsset]
@@ -715,9 +769,6 @@ func (a *API) serveVODInput(w http.ResponseWriter, r *http.Request, p *playback,
 		http.Error(w, "Contenido no disponible", 502)
 		return
 	}
-	ctx, cancel := context.WithCancel(r.Context())
-	stop := context.AfterFunc(job.ctx, cancel)
-	defer func() { stop(); cancel() }()
 	req, err := http.NewRequestWithContext(ctx, r.Method, u.String(), nil)
 	if err != nil {
 		http.Error(w, "Contenido no disponible", 502)
@@ -730,6 +781,9 @@ func (a *API) serveVODInput(w http.ResponseWriter, r *http.Request, p *playback,
 	}
 	resp, err := requestMediaWithRetry(a.private.media, req)
 	if err != nil {
+		if ctx.Err() != nil {
+			return
+		}
 		job.setFailureCause(classifyMediaError(err), 0)
 		http.Error(w, "Contenido no disponible", 502)
 		return
@@ -748,7 +802,7 @@ func (a *API) serveVODInput(w http.ResponseWriter, r *http.Request, p *playback,
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(resp.StatusCode)
 	if r.Method != http.MethodHead && resp.StatusCode != 416 {
-		if _, err := io.Copy(w, resp.Body); err != nil && job.ctx.Err() == nil {
+		if _, err := io.Copy(w, resp.Body); err != nil && ctx.Err() == nil && job.ctx.Err() == nil {
 			job.setFailureCause(classifyMediaError(err), 0)
 		}
 	}

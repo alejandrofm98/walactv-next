@@ -2,7 +2,7 @@
   <header class="events-head">
     <div>
       <h1>Eventos</h1>
-      <p>Elige un evento y prepara la señal en el sintonizador.</p>
+      <p>Elige un evento para ver qué canales lo emiten.</p>
     </div>
     <div class="events-head-side">
       @if (updatedLabel(); as updated) { <span class="events-updated">Actualizado · {{ updated }}</span> }
@@ -25,7 +25,8 @@
     <div class="events-state events-state-error" role="alert">
       <span class="events-state-icon" aria-hidden="true"><svg><use href="/icons.svg#alert"/></svg></span>
       <strong>Eventos no disponibles en esta versión</strong>
-      <small>La API necesita actualizarse para consultar la cartelera y mapear sus canales.</small>
+      <small>Puedes consultar la programación en directo.</small>
+      <button class="outline-button" type="button" (click)="host.selectSection('live')">Ver canales</button>
     </div>
   } @else if (error() && !data()) {
     <div class="events-state events-state-error" role="alert">
@@ -127,7 +128,7 @@
               <div class="events-state events-state-empty">
                 <span class="events-state-icon" aria-hidden="true"><svg><use href="/icons.svg#calendar"/></svg></span>
                 <strong>{{ hasActiveFilters() ? 'Sin coincidencias' : 'Sin eventos para este día' }}</strong>
-                <small>{{ hasActiveFilters() ? 'Prueba con otro término, deporte o muestra todos los canales.' : 'La cartelera de este día no tiene eventos con canales mapeados.' }}</small>
+                <small>{{ hasActiveFilters() ? 'Prueba con otro término o deporte, o muestra todos los canales.' : 'No encontramos canales para los eventos de este día.' }}</small>
                 @if (hasActiveFilters()) {
                   <div class="events-state-actions">
                     <button type="button" class="events-primary" (click)="clearFilters()">Limpiar filtros</button>
@@ -250,7 +251,8 @@
       <div class="events-state events-state-empty">
         <span class="events-state-icon" aria-hidden="true"><svg><use href="/icons.svg#calendar"/></svg></span>
         <strong>Sin eventos disponibles</strong>
-        <small>La fuente no devolvió próximos eventos con canales mapeados.</small>
+        <small>No encontramos próximos eventos en tus canales.</small>
+        <button class="outline-button" type="button" (click)="host.selectSection('live')">Ver canales</button>
       </div>
     }
   }

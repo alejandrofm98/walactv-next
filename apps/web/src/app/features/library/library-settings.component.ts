@@ -1,4 +1,4 @@
-import { Component, Input, inject, signal } from '@angular/core';
+import { Component, DestroyRef, Input, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ConfirmDialogComponent } from '../../shared/confirm-dialog.component';
 import { PlaybackPreferencesService } from '../../core/playback-preferences.service';
@@ -17,7 +17,10 @@ type SettingsTab = 'reproduccion' | 'maraton' | 'cuenta';
 export class LibrarySettingsComponent {
   @Input({ required: true }) host!: LibraryComponent;
   readonly playbackPrefs = inject(PlaybackPreferencesService);
+  private readonly destroyRef = inject(DestroyRef);
   readonly activeTab = signal<SettingsTab>('reproduccion');
+  readonly saveToastVisible = signal(false);
+  private saveToastTimer: ReturnType<typeof setTimeout> | undefined;
 
   readonly tabs: Array<{ id: SettingsTab; label: string; note: string }> = [
     { id: 'reproduccion', label: 'Reproducción', note: 'Audio, subtítulos y velocidad' },
@@ -51,34 +54,39 @@ export class LibrarySettingsComponent {
   readonly everyOptions = [2, 3, 4, 5, 6];
   readonly speedLabel = (value: number): string => this.speeds.find(speed => speed.value === value)?.label || '1×';
 
+  constructor() {
+    effect(() => {
+      const notice = this.playbackPrefs.notice();
+      if (!notice) return;
+      this.saveToastVisible.set(true);
+      clearTimeout(this.saveToastTimer);
+      this.saveToastTimer = setTimeout(() => this.saveToastVisible.set(false), 2400);
+    });
+    this.destroyRef.onDestroy(() => clearTimeout(this.saveToastTimer));
+  }
+
   selectTab(tab: SettingsTab): void { this.activeTab.set(tab); }
 
   update<K extends keyof PlaybackPreferences>(key: K, value: PlaybackPreferences[K]): void {
     this.playbackPrefs.update({ [key]: value } as Partial<PlaybackPreferences>);
   }
 
-  setAudioLanguage(event: Event): void {
-    this.update('audioLanguage', (event.target as HTMLSelectElement).value as PlaybackAudioLanguage);
-  }
+  setAudioLanguageValue(value: PlaybackAudioLanguage): void { this.update('audioLanguage', value); }
 
-  setSubtitleLanguage(event: Event): void {
-    this.update('subtitleLanguage', (event.target as HTMLSelectElement).value as PlaybackSubtitleLanguage);
-  }
+  setSubtitleLanguageValue(value: PlaybackSubtitleLanguage): void { this.update('subtitleLanguage', value); }
 
-  setSpeed(event: Event): void {
-    const value = Number((event.target as HTMLSelectElement).value);
-    const speed = this.speeds.find(item => item.value === value)?.value || 1;
+  setSpeedValue(value: number): void {
+    const speed = this.speeds.find(item => item.value === Number(value))?.value || 1;
     this.update('playbackSpeed', speed);
   }
 
-  setNextEpisodeTrigger(event: Event): void {
-    const value = (event.target as HTMLSelectElement).value === 'end' ? 'end' : 'credits';
-    this.update('nextEpisodeTrigger', value);
+  setNextEpisodeTriggerValue(value: string): void {
+    this.update('nextEpisodeTrigger', value === 'end' ? 'end' : 'credits');
   }
 
-  setStillWatchingEvery(event: Event): void {
-    const value = Number((event.target as HTMLSelectElement).value);
-    if (Number.isInteger(value) && value >= 2 && value <= 10) this.update('stillWatchingEvery', value);
+  setStillWatchingEveryValue(value: number): void {
+    const count = Number(value);
+    if (Number.isInteger(count) && count >= 2 && count <= 10) this.update('stillWatchingEvery', count);
   }
 
   toggle(key: 'forcedSubtitles' | 'onlyPreferredTracks' | 'rememberTracks' | 'autoSkipIntro' | 'autoSkipRecap' | 'autoplayNext' | 'stillWatching' | 'blurUnwatched'): void {

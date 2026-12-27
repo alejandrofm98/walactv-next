@@ -3,7 +3,7 @@
 
   <header class="mv-top">
     <span class="mv-live"><i aria-hidden="true"></i>En directo</span>
-    @if (active()) { <span class="mv-audio-badge"><svg aria-hidden="true"><use href="/icons.svg#volume"/></svg>Sonido</span> }
+    @if (active() && state() === 'playing' && !needsSound()) { <span class="mv-audio-badge"><svg aria-hidden="true"><use href="/icons.svg#volume"/></svg>Con sonido</span> }
   </header>
 
   @if (state() === 'loading') {

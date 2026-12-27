@@ -548,7 +548,9 @@ func TestVODGatewayTranscodesMatroskaFixtureAndSeeksWithoutParallelUpstream(t *t
 	}
 	fixtureRoot := t.TempDir()
 	fixture := filepath.Join(fixtureRoot, "fixture.mkv")
-	generate := exec.Command(ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=160x90:rate=10", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "7", "-threads", "1", "-c:v", "libx265", "-x265-params", "pools=1:frame-threads=1:log-level=error", "-pix_fmt", "yuv420p", "-c:a", "eac3", "-b:a", "96k", "-f", "matroska", "-y", fixture)
+	// A seven-second clip can fit inside FFmpeg's read-ahead and contain
+	// only one keyframe. Give the demuxer indexed clusters well beyond it.
+	generate := exec.Command(ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=160x90:rate=10", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "45", "-threads", "1", "-c:v", "libx265", "-x265-params", "keyint=10:pools=1:frame-threads=1:log-level=error", "-pix_fmt", "yuv420p", "-c:a", "eac3", "-b:a", "96k", "-f", "matroska", "-y", fixture)
 	if output, err := generate.CombinedOutput(); err != nil {
 		t.Fatalf("could not create HEVC/EAC3 Matroska fixture: %v (%s)", err, output)
 	}
@@ -623,7 +625,18 @@ func TestVODGatewayTranscodesMatroskaFixtureAndSeeksWithoutParallelUpstream(t *t
 	case <-time.After(4 * time.Second):
 		t.Fatal("first FFmpeg process did not cancel")
 	}
-	second := startAndInspect(2)
+	near := startAndInspect(2)
+	near.stop()
+	select {
+	case <-near.done:
+	case <-time.After(4 * time.Second):
+		t.Fatal("short seek FFmpeg process did not cancel")
+	}
+	upstream.nonzeroRange.Store(false)
+	upstream.rangeMu.Lock()
+	upstream.ranges = nil
+	upstream.rangeMu.Unlock()
+	second := startAndInspect(35)
 	if !upstream.nonzeroRange.Load() {
 		second.stop()
 		<-second.done
@@ -639,7 +652,7 @@ func TestVODGatewayTranscodesMatroskaFixtureAndSeeksWithoutParallelUpstream(t *t
 		t.Fatal("seek FFmpeg process did not cancel")
 	}
 	mp4 := filepath.Join(fixtureRoot, "fixture-moov-at-end.mp4")
-	generateMP4 := exec.Command(ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=160x90:rate=10", "-f", "lavfi", "-i", "sine=frequency=660:sample_rate=48000", "-t", "7", "-threads", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-y", mp4)
+	generateMP4 := exec.Command(ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=160x90:rate=10", "-f", "lavfi", "-i", "sine=frequency=660:sample_rate=48000", "-t", "45", "-threads", "1", "-c:v", "libx264", "-g", "10", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-y", mp4)
 	if output, err := generateMP4.CombinedOutput(); err != nil {
 		t.Fatalf("could not create MP4 fixture with moov at end: %v (%s)", err, output)
 	}
@@ -652,7 +665,7 @@ func TestVODGatewayTranscodesMatroskaFixtureAndSeeksWithoutParallelUpstream(t *t
 	upstream.ranges = nil
 	upstream.rangeMu.Unlock()
 	p.Assets["root"] = "https://provider.example/vod/secret/movie.mp4"
-	mp4Seek := startAndInspect(2)
+	mp4Seek := startAndInspect(35)
 	if !upstream.nonzeroRange.Load() {
 		mp4Seek.stop()
 		<-mp4Seek.done

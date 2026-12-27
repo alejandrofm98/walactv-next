@@ -132,6 +132,7 @@ export class LibraryLiveGuideComponent {
   readonly openVariantsKey = signal<string | null>(null);
   readonly selectedProgram = signal<SelectedGuideProgram | null>(null);
   readonly guidePanning = signal(false);
+  readonly dayOpen = signal(typeof window === 'undefined' || window.innerWidth > 760);
 
   readonly visibleLive = computed(() => this.host.visibleCatalogItems().filter(item => item.kind === 'live'));
   readonly missingCount = computed(() => this.visibleLive().filter(item => this.host.liveGuideNeedsLoad(item)).length);
@@ -648,4 +649,6 @@ export class LibraryLiveGuideComponent {
     const title = this.host.displayTitle(item.title, 'live');
     return title.replace(/^\s*(?:ES|AV|TV|GO|VO|M\+|MPlus|TF|PRIME|PLAYER|ATRES|4K|8K)\s*:\s*/i, '').trim() || title;
   }
+
+  syncDayOpen(event: Event): void { this.dayOpen.set((event.currentTarget as HTMLDetailsElement).open); }
 }

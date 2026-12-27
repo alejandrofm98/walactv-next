@@ -2,7 +2,7 @@ import { Component, DestroyRef, ElementRef, HostListener, Injector, OnInit, View
 import { HttpErrorResponse } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, NavigationEnd, Router, RouterLink, UrlTree } from '@angular/router';
-import { Subscription, catchError, concat, filter, firstValueFrom, forkJoin, map, of, switchMap, takeWhile, timer, toArray } from 'rxjs';
+import { Observable, Subscription, catchError, concat, filter, firstValueFrom, forkJoin, map, of, retry, switchMap, takeWhile, throwError, timer, toArray } from 'rxjs';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ApiService } from '../../core/api.service';
 import { apiErrorMessage } from '../../core/api-error';
@@ -25,6 +25,8 @@ import { LibraryNotificationsComponent } from './library-notifications.component
 import { displayMediaTitle, inferMediaQuality } from '../../core/media-info';
 import { AccountLanguageOption, AccountSession, AdminUser, AppNotification, CatalogItem, CatalogKind, CatalogLanguage, CatalogStatus, Category, ContentFeedback, DiscoveryPage, Episode, Favorite, HomeRowPreference, LibraryItemAction, LibraryItemState, LibrarySection, ListKind, LiveGuide, LiveGuideProgram, MetadataEpisode, MetadataResponse, OpenSubtitlesStatus, PlaybackKind, Progress, ProgressResponse, Reminder, RuntimeVersion, SeriesContinuation, SeriesFollow, Source, SpanishMetadata, TraktStatus, UserList, UserListItem } from '../../models';
 import { WATCHED_PROGRESS_PERCENT } from '../../core/progress';
+import { PendingTask } from '../../core/pending-task';
+import { GuideBatch } from './guide-batch';
 
 const SECTIONS: { id: LibrarySection; label: string; shortLabel?: string; glyph: string; group: string }[] = [
   { id: 'home', label: 'Inicio', glyph: 'home', group: 'Explorar' },
@@ -33,7 +35,7 @@ const SECTIONS: { id: LibrarySection; label: string; shortLabel?: string; glyph:
   { id: 'movie', label: 'Películas', glyph: 'movie', group: 'Explorar' },
   { id: 'series', label: 'Series', glyph: 'series', group: 'Explorar' },
   { id: 'favorites', label: 'Mi lista', glyph: 'heart', group: 'Explorar' },
-  { id: 'settings', label: 'Ajustes', glyph: 'shield', group: 'Cuenta' },
+  { id: 'settings', label: 'Ajustes', glyph: 'settings', group: 'Cuenta' },
 ];
 
 interface HomeRecommendationRow { id: string; kicker: string; title: string; items: CatalogItem[]; }
@@ -55,14 +57,14 @@ const HOME_GENRE_NAMES: Record<string, string> = {
 
 const HOME_COPY: Record<string, Record<string, string>> = {
   'es-ES': {
-    catalog: 'Catálogo', home: 'Inicio', exploreCatalog: 'Explorar catálogo', movies: 'Películas', series: 'Series',
+    catalog: 'Mi catálogo', home: 'Inicio', exploreCatalog: 'Descubrir catálogo', movies: 'Películas', series: 'Series',
     progressUnavailable: 'No se pudo sincronizar el progreso de Trakt.', retryProgress: 'Reintentar progreso', availableInIptv: 'Disponible en tu IPTV',
     movie: 'Película', seriesSingular: 'Serie',
-    viewOptions: 'Ver ficha', explore: 'Explorar', moviesLower: 'películas', seriesLower: 'series', traktProgress: 'Progreso de Trakt',
+    viewOptions: 'Ver ficha', explore: 'Descubrir', moviesLower: 'películas', seriesLower: 'series', traktProgress: 'Progreso de Trakt',
     resumePlayback: 'Progreso', continueWatching: 'Seguir viendo', nextEpisode: 'Siguiente episodio', search: 'Buscar', inCatalogToContinue: 'en el catálogo para continuar',
     searchInCatalog: 'Buscar en el catálogo', continueExact: 'Continuar reproducción', chooseVersion: 'Buscar y elegir versión', openingProgress: 'Abriendo…', viewDetails: 'Ver detalles', loadingRecommendations: 'Cargando recomendaciones', updatingRecommendations: 'Actualizando recomendaciones…',
     viewingActions: 'Acciones', markWatched: 'Marcar visto', markUnwatched: 'Marcar como no visto', hideContinue: 'Quitar de Seguir viendo', restartPlayback: 'Empezar desde cero', loadingLibraryState: 'Cargando estado…', retryLibraryState: 'Reintentar', refreshTraktState: 'Actualizar Trakt', stateWatched: 'Visto', stateUnwatched: 'No visto', stateHidden: 'Oculto de Seguir viendo', stateVisible: 'Visible en Seguir viendo', localOnly: 'Solo local; Trakt no está actualizado.', noActions: 'Sin acciones de visionado guardadas.', syncPending: 'Pendiente de envío a Trakt.', syncComplete: 'Sincronizado con Trakt.', syncFailed: 'Falló Trakt; guardado local.',
-    someRecommendationsFailed: 'No se cargaron algunas recomendaciones.', updating: 'Actualizando…', retry: 'Reintentar', viewCatalog: 'Ver catálogo',
+    someRecommendationsFailed: 'No se cargaron algunas recomendaciones.', updating: 'Actualizando…', retry: 'Reintentar', viewCatalog: 'Ver mi catálogo',
     scrollForMore: 'desplázate horizontalmente para ver más títulos', recommendationsUnavailable: 'No se pudieron cargar las recomendaciones',
     titleInformation: 'Información del título', carousel: 'carrusel', timeOf: 'de', seen: 'visto',
     noRecommendations: 'Sin recomendaciones', noMoreRecommendations: 'Sin más recomendaciones', tryAgain: 'Reintentar',
@@ -71,14 +73,14 @@ const HOME_COPY: Record<string, Record<string, string>> = {
     spanishSpain: 'Español (España)', latinSpanish: 'Español latino', english: 'Inglés',
   },
   'es-MX': {
-    catalog: 'Catálogo', home: 'Inicio', exploreCatalog: 'Explorar catálogo', movies: 'Películas', series: 'Series',
+    catalog: 'Mi catálogo', home: 'Inicio', exploreCatalog: 'Descubrir catálogo', movies: 'Películas', series: 'Series',
     progressUnavailable: 'No se pudo sincronizar el progreso de Trakt.', retryProgress: 'Reintentar progreso', availableInIptv: 'Disponible en tu IPTV',
     movie: 'Película', seriesSingular: 'Serie',
-    viewOptions: 'Ver ficha', explore: 'Explorar', moviesLower: 'películas', seriesLower: 'series', traktProgress: 'Progreso de Trakt',
+    viewOptions: 'Ver ficha', explore: 'Descubrir', moviesLower: 'películas', seriesLower: 'series', traktProgress: 'Progreso de Trakt',
     resumePlayback: 'Progreso', continueWatching: 'Continuar viendo', nextEpisode: 'Siguiente episodio', search: 'Buscar', inCatalogToContinue: 'en el catálogo para continuar',
     searchInCatalog: 'Buscar en el catálogo', continueExact: 'Continuar reproducción', chooseVersion: 'Buscar y elegir versión', openingProgress: 'Abriendo…', viewDetails: 'Ver detalles', loadingRecommendations: 'Actualizando recomendaciones…',
     viewingActions: 'Acciones', markWatched: 'Marcar visto', markUnwatched: 'Marcar como no visto', hideContinue: 'Quitar de Continuar viendo', restartPlayback: 'Empezar desde cero', loadingLibraryState: 'Cargando estado…', retryLibraryState: 'Reintentar', refreshTraktState: 'Actualizar Trakt', stateWatched: 'Visto', stateUnwatched: 'No visto', stateHidden: 'Oculto de Continuar viendo', stateVisible: 'Visible en Continuar viendo', localOnly: 'Solo local; Trakt no está actualizado.', noActions: 'Sin acciones de visionado guardadas.', syncPending: 'Pendiente de envío a Trakt.', syncComplete: 'Sincronizado con Trakt.', syncFailed: 'Falló Trakt; guardado local.',
-    someRecommendationsFailed: 'No se cargaron algunas recomendaciones.', updating: 'Actualizando…', retry: 'Reintentar', viewCatalog: 'Ver catálogo',
+    someRecommendationsFailed: 'No se cargaron algunas recomendaciones.', updating: 'Actualizando…', retry: 'Reintentar', viewCatalog: 'Ver mi catálogo',
     scrollForMore: 'desplázate horizontalmente para ver más títulos', recommendationsUnavailable: 'No se pudieron cargar las recomendaciones',
     titleInformation: 'Información del título', carousel: 'carrusel', timeOf: 'de', seen: 'visto',
     noRecommendations: 'Sin recomendaciones', noMoreRecommendations: 'Sin más recomendaciones', tryAgain: 'Reintentar',
@@ -87,14 +89,14 @@ const HOME_COPY: Record<string, Record<string, string>> = {
     spanishSpain: 'Español de España', latinSpanish: 'Español latino', english: 'Inglés',
   },
   'en-US': {
-    catalog: 'Catalog', home: 'Home', exploreCatalog: 'Explore catalog', movies: 'Movies', series: 'Series',
+    catalog: 'My catalog', home: 'Home', exploreCatalog: 'Discover catalog', movies: 'Movies', series: 'Series',
     progressUnavailable: 'Could not sync Trakt progress.', retryProgress: 'Retry progress', availableInIptv: 'Available on your IPTV',
     movie: 'Movie', seriesSingular: 'Series',
-    viewOptions: 'View details', explore: 'Explore', moviesLower: 'movies', seriesLower: 'series', traktProgress: 'Trakt progress',
+    viewOptions: 'View details', explore: 'Discover', moviesLower: 'movies', seriesLower: 'series', traktProgress: 'Trakt progress',
     resumePlayback: 'Progress', continueWatching: 'Continue watching', nextEpisode: 'Next episode', search: 'Search', inCatalogToContinue: 'in the catalog to continue',
     searchInCatalog: 'Find in catalog', continueExact: 'Continue playback', chooseVersion: 'Find and choose a version', openingProgress: 'Opening…', viewDetails: 'View details', loadingRecommendations: 'Loading recommendations', updatingRecommendations: 'Updating recommendations…',
     viewingActions: 'Actions', markWatched: 'Mark watched', markUnwatched: 'Mark as unwatched', hideContinue: 'Remove from Continue watching', restartPlayback: 'Start over', loadingLibraryState: 'Loading state…', retryLibraryState: 'Retry', refreshTraktState: 'Refresh Trakt', stateWatched: 'Watched', stateUnwatched: 'Not watched', stateHidden: 'Hidden from Continue watching', stateVisible: 'Visible in Continue watching', localOnly: 'Local only; Trakt is not up to date.', noActions: 'No viewing actions saved yet.', syncPending: 'Waiting to sync with Trakt.', syncComplete: 'Synced with Trakt.', syncFailed: 'Trakt sync failed; saved locally.',
-    someRecommendationsFailed: 'Some recommendations failed to load.', updating: 'Updating…', retry: 'Retry', viewCatalog: 'View catalog',
+    someRecommendationsFailed: 'Some recommendations failed to load.', updating: 'Updating…', retry: 'Retry', viewCatalog: 'View my catalog',
     scrollForMore: 'scroll horizontally to see more titles', recommendationsUnavailable: 'Recommendations could not be loaded',
     titleInformation: 'Title information', carousel: 'carousel', timeOf: 'of', seen: 'watched',
     noRecommendations: 'No recommendations', noMoreRecommendations: 'No more recommendations', tryAgain: 'Retry',
@@ -137,10 +139,13 @@ export class LibraryComponent implements OnInit {
   readonly startSection = signal<StartSection>('home');
   readonly catalogSort = signal<Record<CatalogKind, CatalogSort>>({ live: 'default', movie: 'default', series: 'default' });
   private initialRootPending = false;
-  readonly liveGuides = signal<Record<string, LiveGuide>>({});
-  readonly liveGuidesLoading = signal(false);
+  private readonly guideBatch = new GuideBatch(this.api,
+    () => this.section() === 'live' && this.runtimeSupports('live-guide-batch') ? this.source()?.id : undefined,
+    () => this.liveGuideGrouped());
+  readonly liveGuides = this.guideBatch.guides;
+  readonly liveGuidesLoading = this.guideBatch.loading;
   readonly liveGuideGrouped = signal(false);
-  readonly liveGuideCooldownUntil = signal(0);
+  readonly liveGuideCooldownUntil = this.guideBatch.cooldownUntil;
   readonly liveClock = signal(Date.now());
   readonly homeLanguagePickerOpen = signal(false);
   readonly homeLanguages = signal<CatalogLanguage[]>([]);
@@ -150,14 +155,12 @@ export class LibraryComponent implements OnInit {
   private homeLanguageTrigger: HTMLElement | null = null;
   private homeLanguagesLoadedSourceId = '';
   private static readonly liveGuideClientTtlMs = 180_000;
-  private readonly liveGuideFetchedAt = new Map<string, number>();
+  private readonly liveGuideFetchedAt = this.guideBatch.fetchedAt;
   private searchTriggerElement: HTMLElement | null = null;
   private categoryBrowserTrigger: HTMLElement | null = null;
-  private liveGuidePending = new Set<string>();
-  private liveGuideInFlight = new Set<string>();
-  private readonly liveGuideFailedAt = new Map<string, number>();
-  private liveGuideTimer?: ReturnType<typeof setTimeout>;
-  private liveGuidesRequest?: Subscription;
+  private readonly liveGuidePending = this.guideBatch.pending;
+  private readonly liveGuideInFlight = this.guideBatch.inFlight;
+  private readonly liveGuideFailedAt = this.guideBatch.failedAt;
   readonly groups = computed(() => {
     const primarySections = SECTIONS;
     return [...new Set(primarySections.map(section => section.group))].map(name => ({ name, items: primarySections.filter(section => section.group === name) }));
@@ -366,7 +369,23 @@ export class LibraryComponent implements OnInit {
   readonly seriesContinuationLoadingKeys = signal<Record<string, boolean>>({});
   readonly seriesContinuationErrors = signal<Record<string, string>>({});
   readonly progress = signal<Progress[]>([]);
-  readonly continueWatchingProgress = computed(() => this.progress().filter(entry => entry.nextUp === true || this.progressPercent(entry) < WATCHED_PROGRESS_PERCENT));
+  readonly pendingHide = signal<Progress | null>(null);
+  private readonly hideTask = new PendingTask();
+  readonly savingHide = signal('');
+  readonly continueWatchingProgress = computed(() => {
+    const excluded = this.pendingHide()?.contentKey || this.savingHide();
+    return this.progress().filter(entry => (!excluded || entry.contentKey !== excluded)
+      && (entry.nextUp === true || this.progressPercent(entry) < WATCHED_PROGRESS_PERCENT));
+  });
+  readonly featuredProgress = computed(() => {
+    const item = this.homeFeatured();
+    const sourceId = this.source()?.id;
+    if (!item || !sourceId) return null;
+    return this.continueWatchingProgress().find(entry => this.progressCanResumeExact(entry)
+      && entry.destination?.sourceId === sourceId
+      && (item.kind === 'movie' ? entry.kind === 'movie' && entry.destination.itemId === item.id
+        : item.kind === 'series' && entry.kind === 'episode' && entry.destination.seriesId === item.id)) ?? null;
+  });
   readonly progressOpening = signal('');
   readonly progressActionError = signal('');
   readonly libraryStates = signal<Record<string, LibraryItemState>>({});
@@ -468,7 +487,7 @@ export class LibraryComponent implements OnInit {
       && (episode.season < primary.season || episode.season === primary.season && episode.episode < primary.episode)
       && !this.detailEpisodeWatched(episode));
   });
-  private searchTimer?: ReturnType<typeof setTimeout>;
+  private readonly searchTask = new PendingTask();
   private progressArtworkRetryTimer?: ReturnType<typeof setTimeout>;
   private progressArtworkRetried = false;
   private categoryRequest?: Subscription;
@@ -510,6 +529,7 @@ export class LibraryComponent implements OnInit {
   private detailScrollStyles: { body: string; root: string } | null = null;
   private catalogLinkScrollY: number | null = null;
   private detailReturnScrollY: number | null = null;
+  private keepDetailScrollOnNavigate = false;
   private pendingCatalogScrollY: number | null = null;
   private libraryConfirmTrigger: HTMLElement | null = null;
   private deleteTrigger: HTMLElement | null = null;
@@ -527,7 +547,19 @@ export class LibraryComponent implements OnInit {
   private catalogLanguageAuto = false;
 
   constructor() {
-    this.destroyRef.onDestroy(() => { this.destroyed = true; this.restoreDetailScroll(); if (this.searchTimer) clearTimeout(this.searchTimer); if (this.liveGuideTimer) clearTimeout(this.liveGuideTimer); if (this.progressArtworkRetryTimer) clearTimeout(this.progressArtworkRetryTimer); this.traktStatusRequest?.unsubscribe(); this.opensubtitlesStatusRequest?.unsubscribe(); this.versionsRequest?.unsubscribe(); this.liveGuideRequest?.unsubscribe(); this.liveGuidesRequest?.unsubscribe(); });
+    this.destroyRef.onDestroy(() => {
+      this.destroyed = true;
+      this.detailScrollRestoreCleanup?.();
+      this.hideTask.cancel();
+      this.restoreDetailScroll();
+      this.searchTask.cancel();
+      this.guideBatch.cancel();
+      clearTimeout(this.progressArtworkRetryTimer);
+      this.traktStatusRequest?.unsubscribe();
+      this.opensubtitlesStatusRequest?.unsubscribe();
+      this.versionsRequest?.unsubscribe();
+      this.liveGuideRequest?.unsubscribe();
+    });
     effect(() => {
       const outcome = this.traktDeviceAuth.outcome();
       if (!outcome) return;
@@ -679,7 +711,7 @@ export class LibraryComponent implements OnInit {
     const missing = required.filter(capability => !this.runtimeSupports(capability));
     if (!missing.length) return '';
     const labels: Record<string, string> = {
-      'admin-users': 'administración', 'cinemeta-discovery': 'Explorar Cinemeta', 'library-item-state': 'estado de biblioteca',
+      'admin-users': 'administración', 'cinemeta-discovery': 'Descubrir Cinemeta', 'library-item-state': 'estado del catálogo',
       'live-playback-diagnostics': 'diagnóstico de reproducción', 'series-follows': 'seguimiento de series', 'unified-vod-catalog': 'catálogo unificado',
     };
     return `La API necesita actualizarse para habilitar: ${missing.map(capability => labels[capability] || capability).join(', ')}.`;
@@ -950,11 +982,8 @@ export class LibraryComponent implements OnInit {
     if (item.kind === 'series') return this.homeText('seriesSingular');
     return this.homeText('providerCategory');
   }
-  homeItemRating(item: CatalogItem): string {
-    const rating = item.rating;
-    if (typeof rating !== 'number' || !Number.isFinite(rating) || rating <= 0) return '';
-    return rating.toFixed(1).replace('.', ',');
-  }
+  homeItemRating(item: CatalogItem): string { return this.ratingText(item.rating); }
+  homeFeaturedRating(): string { return this.ratingText(this.homeFeaturedMetadata()?.rating); }
   homeRecommendationAria(item: CatalogItem): string {
     const kind = item.kind === 'series' ? this.homeText('seriesSingular') : this.homeText('movie');
     const category = this.homeItemCategory(item);
@@ -1008,6 +1037,11 @@ export class LibraryComponent implements OnInit {
         this.languages.set([]); this.catalogStatus.set(null); this.contentUrls.set({}); this.resetHomeForSource();
       }
       this.sources.set(sources); this.source.set(nextSource);
+      if (nextSource && window.history.state?.openSearch === true) {
+        this.initialRootPending = false;
+        window.history.replaceState({ ...window.history.state, openSearch: false }, '');
+        this.openGlobalSearch();
+      }
       if (nextSource) this.pollCatalogStatus();
       if (this.initialRootPending) {
         this.initialRootPending = false;
@@ -1024,7 +1058,7 @@ export class LibraryComponent implements OnInit {
   private isContentDetailRoute(): boolean { return this.route.snapshot.data['screen'] === 'detail'; }
 
   private handleContentRoute(): void {
-    if (this.searchTimer) { clearTimeout(this.searchTimer); this.searchTimer = undefined; }
+    this.searchTask.cancel();
     const screen = this.route.snapshot.data['screen'];
     const legacy = this.route.snapshot.data['legacy'] === true;
     const sourceId = this.source()?.id;
@@ -1239,6 +1273,51 @@ export class LibraryComponent implements OnInit {
 
   detailPlaybackNavigationState(): Record<string, unknown> {
     return { ...this.contentNavigationState(), returnToDetail: true };
+  }
+  rememberDetailScrollForPlayback(): void {
+    if (typeof window === 'undefined') return;
+    try {
+      sessionStorage.setItem('wtv-detail-scroll', JSON.stringify({ path: window.location.pathname, y: Math.round(window.scrollY), at: Date.now() }));
+    } catch { /* sessionStorage may be unavailable */ }
+  }
+  private detailScrollRestoreCleanup: (() => void) | null = null;
+  private restoreDetailScrollWhenReady(top: number): void {
+    if (typeof window === 'undefined' || top <= 0) return;
+    this.detailScrollRestoreCleanup?.();
+    let attempts = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = () => cleanup();
+    const cleanup = () => {
+      if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
+      window.removeEventListener('wheel', stop);
+      window.removeEventListener('touchstart', stop);
+      window.removeEventListener('keydown', stop);
+      if (this.detailScrollRestoreCleanup === cleanup) this.detailScrollRestoreCleanup = null;
+    };
+    const apply = () => {
+      if (this.destroyed || !this.detailFor()) { cleanup(); return; }
+      window.scrollTo({ top, left: 0, behavior: 'auto' });
+      attempts++;
+      if (Math.abs(window.scrollY - top) <= 2 || attempts >= 14) { cleanup(); return; }
+      timer = setTimeout(apply, 120);
+    };
+    window.addEventListener('wheel', stop, { passive: true });
+    window.addEventListener('touchstart', stop, { passive: true });
+    window.addEventListener('keydown', stop);
+    this.detailScrollRestoreCleanup = cleanup;
+    apply();
+  }
+  private takeDetailScrollRestore(): number | null {
+    if (typeof window === 'undefined') return null;
+    try {
+      const raw = sessionStorage.getItem('wtv-detail-scroll');
+      if (!raw) return null;
+      sessionStorage.removeItem('wtv-detail-scroll');
+      const parsed = JSON.parse(raw) as { path?: unknown; y?: unknown; at?: unknown };
+      if (typeof parsed.path !== 'string' || typeof parsed.y !== 'number' || typeof parsed.at !== 'number') return null;
+      if (parsed.path !== window.location.pathname || Date.now() - parsed.at > 30 * 60 * 1000) return null;
+      return parsed.y > 0 ? parsed.y : null;
+    } catch { return null; }
   }
 
   rememberCatalogContext(event: MouseEvent, focusKey: string): void {
@@ -1506,7 +1585,7 @@ export class LibraryComponent implements OnInit {
     const text = query.trim().slice(0, 150);
     this.closeGlobalSearch(false);
     this.clearLiveGuide();
-    if (this.searchTimer) { clearTimeout(this.searchTimer); this.searchTimer = undefined; }
+    this.searchTask.cancel();
     this.cancelSavedLiveChannels();
     this.facetGeneration++;
     this.categoryRequest?.unsubscribe();
@@ -1598,9 +1677,8 @@ export class LibraryComponent implements OnInit {
   selectSection(section: LibrarySection): void {
     this.favoriteActionError.set('');
     this.clearLiveGuide();
-    if (this.liveGuideTimer) { clearTimeout(this.liveGuideTimer); this.liveGuideTimer = undefined; }
-    this.liveGuidePending.clear();
-    if (this.searchTimer) { clearTimeout(this.searchTimer); this.searchTimer = undefined; }
+    this.guideBatch.cancel();
+    this.searchTask.cancel();
     if (section !== this.section()) {
       this.cancelSavedLiveChannels();
       this.facetGeneration++;
@@ -2144,67 +2222,7 @@ export class LibraryComponent implements OnInit {
       if (this.liveGuideFailedRecently(key, now)) continue;
       this.liveGuidePending.add(key);
     }
-    if (!this.liveGuidePending.size) return;
-    if (this.liveGuideTimer) clearTimeout(this.liveGuideTimer);
-    this.liveGuideTimer = setTimeout(() => { this.liveGuideTimer = undefined; this.flushLiveGuides(); }, immediate ? 0 : 260);
-  }
-
-  private flushLiveGuides(): void {
-    const source = this.source();
-    if (!source || this.section() !== 'live' || !this.runtimeSupports('live-guide-batch')) { this.liveGuidePending.clear(); return; }
-    if (this.liveGuidesLoading()) {
-      this.liveGuideTimer = setTimeout(() => { this.liveGuideTimer = undefined; this.flushLiveGuides(); }, this.liveGuideGrouped() ? 0 : 450);
-      return;
-    }
-    const keys = [...this.liveGuidePending];
-    this.liveGuidePending.clear();
-    const ids: string[] = [];
-    const sending: string[] = [];
-    const prefix = source.id + ':';
-    const batchLimit = this.liveGuideGrouped() ? 24 : 8;
-    for (const key of keys) {
-      if (sending.length >= batchLimit) { this.liveGuidePending.add(key); continue; }
-      if (this.liveGuideInFlight.has(key) || !key.startsWith(prefix)) continue;
-      const id = key.slice(prefix.length);
-      if (!/^[0-9]{1,32}$/.test(id)) continue;
-      this.liveGuideInFlight.add(key);
-      sending.push(key);
-      ids.push(id);
-    }
-    if (!ids.length) return;
-    this.liveGuidesLoading.set(true);
-    this.liveGuidesRequest?.unsubscribe();
-    this.liveGuidesRequest = this.api.liveGuides(source.id, ids).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-      next: ({ guides }) => {
-        this.liveGuidesLoading.set(false);
-        const now = Date.now();
-        const next = { ...this.liveGuides() };
-        for (const key of sending) {
-          const id = key.slice(prefix.length);
-          const guide = guides?.[id];
-          if (guide && guide.status !== 'unavailable') {
-            next[key] = guide;
-            this.liveGuideFetchedAt.set(key, now);
-          } else {
-            this.liveGuideFailedAt.set(key, now);
-          }
-          this.liveGuideInFlight.delete(key);
-        }
-        this.liveGuides.set(next);
-        if (this.liveGuidePending.size) {
-          this.liveGuideTimer = setTimeout(() => { this.liveGuideTimer = undefined; this.flushLiveGuides(); }, this.liveGuideGrouped() ? 0 : 300);
-        }
-      },
-      error: () => {
-        this.liveGuidesLoading.set(false);
-        const now = Date.now();
-        this.liveGuideCooldownUntil.set(now + 60_000);
-        for (const key of sending) {
-          this.liveGuideInFlight.delete(key);
-          this.liveGuideFailedAt.set(key, now);
-        }
-      },
-    });
+    this.guideBatch.schedule(immediate ? 0 : 260);
   }
 
   loadMoreLiveGuides(): void {
@@ -2212,7 +2230,6 @@ export class LibraryComponent implements OnInit {
     if (!source || this.section() !== 'live' || this.liveGuidesLoading() || !this.runtimeSupports('live-guide-batch')) return;
     const now = Date.now();
     if (now < this.liveGuideCooldownUntil()) return;
-    if (this.liveGuideTimer) { clearTimeout(this.liveGuideTimer); this.liveGuideTimer = undefined; }
     const untried: string[] = [];
     const retries: string[] = [];
     const batchLimit = this.liveGuideGrouped() ? 24 : 8;
@@ -2228,7 +2245,7 @@ export class LibraryComponent implements OnInit {
     const chosen = [...untried, ...retries].slice(0, batchLimit);
     if (!chosen.length) return;
     for (const key of chosen) this.liveGuidePending.add(key);
-    this.flushLiveGuides();
+    this.guideBatch.flush();
   }
 
   toggleLiveGuide(item: CatalogItem): void {
@@ -2277,9 +2294,17 @@ export class LibraryComponent implements OnInit {
     });
   }
 
+  private readonly guideTime = computed(() => new Intl.DateTimeFormat(this.accountLanguage() || undefined, { timeStyle: 'short' }));
+  private readonly guideDateTime = computed(() => new Intl.DateTimeFormat(this.accountLanguage() || undefined, { dateStyle: 'medium', timeStyle: 'short' }));
+  liveGuideNext(guide: LiveGuide): LiveGuideProgram | null {
+    this.liveClock();
+    return guide.next && Date.parse(guide.next.startsAt) > Date.now() ? guide.next : null;
+  }
+  guideStartTime(program: LiveGuideProgram): string {
+    return this.guideTime().format(Date.parse(program.startsAt));
+  }
   liveGuideTime(program: LiveGuideProgram): string {
-    const locale = this.accountLanguage() || undefined;
-    const format = (value: string) => new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value));
+    const format = (value: string) => Number.isFinite(Date.parse(value)) ? this.guideDateTime().format(Date.parse(value)) : '—';
     return `${format(program.startsAt)} – ${format(program.endsAt)}`;
   }
 
@@ -2450,8 +2475,7 @@ export class LibraryComponent implements OnInit {
   }
 
   private commitSearchDraft(): void {
-    if (this.searchTimer) clearTimeout(this.searchTimer);
-    this.searchTimer = undefined;
+    this.searchTask.cancel();
     this.search.set(this.searchDraft().slice(0, 150));
   }
 
@@ -2500,16 +2524,14 @@ export class LibraryComponent implements OnInit {
   }
   onSearch(value: string): void {
     this.searchDraft.set(value.slice(0, 150));
-    if (this.searchTimer) clearTimeout(this.searchTimer);
-    this.searchTimer = setTimeout(() => {
-      this.searchTimer = undefined;
+    this.searchTask.schedule(280, () => {
       this.search.set(this.searchDraft());
       this.otherContent.set(false);
       this.itemsRequest?.unsubscribe();
       this.busy.set(true);
       this.page.set(1); this.viewState.discoveryCursors.set([]); this.viewState.discoveryNextCursor.set('');
       void this.navigateCatalogRoute(true, true);
-    }, 280);
+    });
   }
 
   toggleOtherContent(): void {
@@ -2677,7 +2699,7 @@ export class LibraryComponent implements OnInit {
     const source = this.source(), section = this.section();
     if (!source || (section !== 'movie' && section !== 'series')) return;
     if (!this.runtimeSupports('cinemeta-discovery')) {
-      this.busy.set(false); this.items.set([]); this.error.set('La API no ofrece Explorar Cinemeta. Actualiza la API o vuelve a Biblioteca.');
+      this.busy.set(false); this.items.set([]); this.error.set('La API no ofrece Descubrir Cinemeta. Actualiza la API o vuelve a Mi catálogo.');
       this.catalogRecoveryAvailable.set(true);
       return;
     }
@@ -2712,7 +2734,7 @@ export class LibraryComponent implements OnInit {
         this.viewState.discoveryStatus.set('unavailable');
         const detail = err?.status === 429 ? 'Cinemeta ha limitado las consultas.' : 'Cinemeta no está disponible temporalmente.';
         this.error.set('');
-        this.catalogNavigationNotice.set(`${detail} Puedes volver a tu biblioteca IPTV; la búsqueda local sigue disponible.`);
+        this.catalogNavigationNotice.set(`${detail} Puedes volver a tu catálogo IPTV; la búsqueda local sigue disponible.`);
         this.catalogRecoveryAvailable.set(true);
       },
     });
@@ -2723,8 +2745,10 @@ export class LibraryComponent implements OnInit {
       this.detailReturnScrollY = this.catalogLinkScrollY;
       this.catalogLinkScrollY = null;
     }
+    const preserveScroll = this.keepDetailScrollOnNavigate;
+    this.keepDetailScrollOnNavigate = false;
+    const restoredScroll = preserveScroll ? null : this.takeDetailScrollRestore();
     this.favoriteActionError.set('');
-    this.lockDetailScroll();
     this.versionSelectionGeneration++;
     this.loadVersionPreference();
     this.detailTrigger = trigger;
@@ -2733,7 +2757,14 @@ export class LibraryComponent implements OnInit {
     this.detailBulkBusy.set(''); this.detailBulkError.set(''); this.detailBulkNotice.set('');
     this.metadata.set({ status: 'loading' }); this.metadataSeason.set(null);
     this.detailFor.set(item); this.detailVersions.set([item]); this.versionsDisclosureOpen.set(false); this.versionsCursorValue = ''; this.versionsLoading.set(false); this.versionsHasMore.set(false); this.versionsPartial.set(false); this.versionsError.set('');
-    this.focusAfterRender(() => this.detailDialogElement()?.querySelector<HTMLButtonElement>('.detail-close')?.focus());
+    this.focusAfterRender(() => {
+      if (!preserveScroll && typeof window !== 'undefined') {
+        if (restoredScroll !== null) this.restoreDetailScrollWhenReady(restoredScroll);
+        else window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+      }
+      const heading = document.querySelector<HTMLElement>('.detail-title');
+      if (heading) heading.focus({ preventScroll: true });
+    });
     this.error.set('');
     const source = this.source();
     if (source) void this.contentRoutes.item(source, item).then(url => { if (this.source()?.id === source.id) this.contentUrls.update(urls => ({ ...urls, [`${item.kind}:${item.id}`]: url })); }).catch(() => undefined);
@@ -2821,43 +2852,54 @@ export class LibraryComponent implements OnInit {
   private versionsCursor(): string { return this.versionsCursorValue; }
 
   versionAttributesSummary(item: CatalogItem): string {
-    return [
-      this.languageName(item.language || 'und'),
-      this.versionResolution(item),
-      this.versionFormat(item),
-    ].filter(Boolean).join(' · ');
+    const parts = [this.versionLanguageLabel(item), this.versionQualityLabel(item), this.versionFormat(item)].filter(Boolean);
+    return parts.length ? parts.join(' · ') : 'Datos de idioma y calidad no disponibles.';
   }
 
-  versionLabel(item: CatalogItem): string {
-    const category = this.categoryName(item.categoryId);
-    const language = this.languageName(item.language || 'und');
-    const resolution = this.versionResolution(item)?.replace(' (indicado)', '');
-    const attributes = [category, language, resolution, this.versionFormat(item), item.title].filter(Boolean).join(' · ');
-    const equivalent = this.detailVersions().filter(version => this.versionLabelAttributes(version) === this.versionLabelAttributes(item));
-    if (equivalent.length < 2) return attributes;
-    const ordered = equivalent.slice().sort((left, right) => left.id.localeCompare(right.id, 'en', { numeric: true }));
-    const alternative = ordered.findIndex(version => version.id === item.id) + 1;
-    return `${attributes} · Alternativa ${alternative || 1}`;
+  versionLabel(item: CatalogItem): string { return this.versionOptionLabel(item); }
+
+  versionLanguageLabel(item: CatalogItem): string {
+    const id = this.normalizeVersionLanguage(item.language || 'und');
+    if (!id || id === 'und') return '';
+    const catalogName = this.languages().find(language => language.id.toLowerCase() === id)?.name?.trim();
+    if (catalogName && !/sin especificar/i.test(catalogName)) return catalogName;
+    if (id === 'mul') return 'Varios idiomas';
+    if (id === 'es') return 'Español';
+    if (id === 'es-es') return 'Castellano';
+    if (id === 'es-419') return 'Español latino';
+    try {
+      const name = new Intl.DisplayNames(['es'], { type: 'language' }).of(id);
+      if (name && name.toLowerCase() !== id) return name.charAt(0).toUpperCase() + name.slice(1);
+    } catch { /* Unknown or malformed provider language tag. */ }
+    return id.toUpperCase();
   }
 
-  private versionLabelAttributes(item: CatalogItem): string {
-    return [item.categoryId || '', this.normalizeVersionLanguage(item.language || 'und'), this.versionResolutionCode(item) || '', this.versionFormat(item), item.title].join('\u0000');
+  versionQualityLabel(item: CatalogItem): string {
+    return (this.versionResolutionCode(item) || '').toUpperCase();
+  }
+
+  private versionBaseLabel(item: CatalogItem): string {
+    return [this.versionLanguageLabel(item), this.versionQualityLabel(item)].filter(Boolean).join(' · ');
   }
 
   versionOptionLabel(item: CatalogItem): string {
-    const language = this.languageName(item.language || 'und');
-    const resolution = this.versionResolution(item)?.replace(' (indicado)', '');
-    const base = [language, resolution, this.versionFormat(item)].filter(Boolean).join(' · ');
+    const base = this.versionBaseLabel(item);
+    if (!base) {
+      const unknown = this.detailVersions()
+        .filter(version => !this.versionBaseLabel(version))
+        .sort((left, right) => left.id.localeCompare(right.id, 'en', { numeric: true }));
+      return `Versión ${Math.max(1, unknown.findIndex(version => version.id === item.id) + 1)}`;
+    }
     const key = this.versionOptionKey(item);
     const equivalent = this.detailVersions().filter(version => this.versionOptionKey(version) === key);
     if (equivalent.length < 2) return base;
     const ordered = equivalent.slice().sort((left, right) => left.id.localeCompare(right.id, 'en', { numeric: true }));
-    const alternative = ordered.findIndex(version => version.id === item.id) + 1;
-    return `${base} · Alternativa ${alternative || 1}`;
+    const option = ordered.findIndex(version => version.id === item.id) + 1;
+    return `${base} · Opción ${option || 1}`;
   }
 
   private versionOptionKey(item: CatalogItem): string {
-    return [this.normalizeVersionLanguage(item.language || 'und'), this.versionResolutionCode(item) || '', this.versionFormat(item)].join('\u0000');
+    return [this.normalizeVersionLanguage(item.language || 'und'), this.versionResolutionCode(item) || ''].join('\u0000');
   }
 
   private versionLanguageRank(item: CatalogItem): number {
@@ -2871,27 +2913,32 @@ export class LibraryComponent implements OnInit {
     }
   }
 
+  private versionResolutionRank(item: CatalogItem): number {
+    const code = this.versionResolutionCode(item);
+    const ranks: Record<string, number> = {
+      '8k': 0, '7680': 1, '4k': 2, '4320': 3, '2160': 4, '2k': 5, '1440': 7, '1080': 8,
+      '720': 9, '576': 10, '540': 11, '480': 12, '360': 13, '240': 14,
+    };
+    if (!code) return 99;
+    const digits = /^(\d+)/.exec(code)?.[1];
+    return ranks[code] ?? (digits ? ranks[digits] ?? 50 : 50);
+  }
+
   orderedVersionOptions(): CatalogItem[] {
     const preference = this.versionPreference();
     return this.detailVersions().map((item, index) => ({
       item, index,
       preferred: preference !== null && this.matchesVersionPreference(item, preference),
       languageRank: this.versionLanguageRank(item),
-    })).sort((a, b) => Number(b.preferred) - Number(a.preferred) || a.languageRank - b.languageRank || a.index - b.index)
+      resolutionRank: this.versionResolutionRank(item),
+    })).sort((a, b) => Number(b.preferred) - Number(a.preferred) || a.languageRank - b.languageRank
+      || a.resolutionRank - b.resolutionRank || a.index - b.index)
       .map(entry => entry.item);
   }
 
   isPreferredVersion(item: CatalogItem): boolean {
     const preference = this.versionPreference();
     return preference !== null && this.matchesVersionPreference(item, preference);
-  }
-
-  private versionResolution(item: CatalogItem): string | null {
-    const match = /(?:^|[^a-z0-9])(8k|4k|2k|7680|4320|2160|1440|1080|720|576|540|480|360|240)(p|i)?(?:[^a-z0-9]|$)/i.exec(item.title);
-    if (!match) return null;
-    const token = match[1].toLowerCase();
-    const suffix = (match[2] || '').toLowerCase();
-    return `${/^\d+$/.test(token) ? `${token}${suffix}` : token.toUpperCase()} (indicado)`;
   }
 
   private versionResolutionCode(item: CatalogItem): string | null {
@@ -2951,10 +2998,13 @@ export class LibraryComponent implements OnInit {
     if (!item || !source || item.id === this.detailFor()?.id) return;
     this.rememberVersionPreference(item);
     const sourceId = source.id, anchorId = this.detailFor()?.id, anchorKind = this.detailFor()?.kind;
+    const season = item.kind === 'series' ? this.selectedSeason() : null;
     this.versionsRequest?.unsubscribe(); this.episodesRequest?.unsubscribe(); this.metadataRequest?.unsubscribe(); this.metadataSeasonRequest?.unsubscribe();
     if (item.kind === 'series') { this.episodesFor.set(null); this.episodes.set([]); this.selectedSeason.set(null); this.metadataSeason.set(null); this.episodesLoading.set(false); }
-    void this.contentRoutes.item(source, item).then(destination => {
+    const destinationRequest = item.kind === 'series' ? this.contentRoutes.series(source, item, season) : this.contentRoutes.item(source, item);
+    void destinationRequest.then(destination => {
       if (this.versionSelectionGeneration !== selectionGeneration || this.source()?.id !== sourceId || this.detailFor()?.id !== anchorId || this.detailFor()?.kind !== anchorKind) return;
+      this.keepDetailScrollOnNavigate = true;
       void this.router.navigateByUrl(destination, { replaceUrl: true, state: this.contentNavigationState() });
     });
   }
@@ -3047,7 +3097,25 @@ export class LibraryComponent implements OnInit {
     const extension = (episode.containerExtension || '').trim().replace(/^\./, '').toLowerCase();
     return extension && /^[a-z0-9]{1,10}$/.test(extension) ? `.${extension}` : '';
   }
-  versionResolutionLabel(item: CatalogItem): string { return this.versionResolution(item)?.replace(' (indicado)', '') || ''; }
+  versionResolutionLabel(item: CatalogItem): string { return this.versionQualityLabel(item); }
+
+  detailBackLabel(): string {
+    const item = this.detailFor();
+    const context = typeof window !== 'undefined'
+      ? (window.history.state as { catalogContext?: { userId?: unknown; sourceId?: unknown; section?: unknown } })?.catalogContext
+      : null;
+    const section = context && context.userId === this.auth.user()?.id && context.sourceId === this.source()?.id && typeof context.section === 'string'
+      ? context.section as LibrarySection : null;
+    switch (section) {
+      case 'home': return 'Inicio';
+      case 'live': return 'En directo';
+      case 'events': return 'Eventos';
+      case 'movie': return 'Películas';
+      case 'series': return 'Series';
+      case 'favorites': return 'Mi lista';
+      default: return item?.kind === 'series' ? 'Series' : 'Películas';
+    }
+  }
   private detailEpisodeProgressEntry(episode: Episode): Progress | null {
     if (!episode.contentKey) return null;
     return this.progress().find(entry => entry.kind === 'episode' && !entry.nextUp && entry.contentKey === episode.contentKey) || null;
@@ -3229,6 +3297,7 @@ export class LibraryComponent implements OnInit {
     else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) { event.preventDefault(); first.focus(); }
   }
   private clearDetail(): void {
+    this.detailScrollRestoreCleanup?.();
     this.restoreDetailScroll();
     this.detailReturnScrollY = null;
     this.catalogLinkScrollY = null;
@@ -3257,6 +3326,11 @@ export class LibraryComponent implements OnInit {
   }
 
   private resetHomeForSource(): void {
+    this.undoHide();
+    this.savingHide.set('');
+    this.guideBatch.reset();
+    this.clearLiveGuide();
+    this.searchTask.cancel();
     this.homeRequestGeneration++;
     this.homeRequest?.unsubscribe();
     this.homeCategoryRequest?.unsubscribe();
@@ -3345,21 +3419,26 @@ export class LibraryComponent implements OnInit {
     const generation = ++this.homeRequestGeneration;
     this.homeLoadingSourceId = source.id;
     this.homeLoading.set(true);
-    let recommendationFailures = 0;
+    const failures = new Set<string>();
+    const english = this.accountLanguage() === 'en-US';
+    const popular = (kind: 'movie' | 'series') => this.homeText(kind === 'movie' ? 'popularMovies' : 'popularSeries');
+    const resilient = <T>(label: string, request: Observable<T>) => request.pipe(
+      retry({ count: 1, delay: error => error instanceof HttpErrorResponse && [0, 408, 500, 502, 503, 504].includes(error.status)
+        ? timer(700) : throwError(() => error) }),
+      catchError(() => { failures.add(label); return of(null); }),
+    );
     const currentYear = new Date().getFullYear();
     const discoveryByLanguage = (kind: 'movie' | 'series') => concat(...languages.map(language =>
-      this.api.discovery(source.id, kind, '', '', language, '').pipe(
-        catchError(() => { recommendationFailures++; return of(null); }),
+      resilient(popular(kind), this.api.discovery(source.id, kind, '', '', language, '')).pipe(
         map((page): { language: string; page: DiscoveryPage | null } => ({ language, page })),
       ))).pipe(toArray());
     const yearItemsByLanguage = (kind: 'movie' | 'series') => forkJoin(languages.map(language =>
-      this.api.items(source.id, kind, '', language, 1, '', true, '', false, currentYear).pipe(
-        catchError(() => { recommendationFailures++; return of(null); }),
+      resilient(`${this.homeText(kind === 'movie' ? 'movies' : 'series')} ${currentYear}`,
+        this.api.items(source.id, kind, '', language, 1, '', true, '', false, currentYear)).pipe(
         map(result => ({ language, items: result?.items || [] as CatalogItem[] })),
       )));
     const categoriesByLanguage = (kind: 'movie' | 'series') => forkJoin(languages.map(language =>
-      this.api.categories(source.id, kind, language).pipe(
-        catchError(() => { recommendationFailures++; return of(null); }),
+      resilient(english ? 'Categories' : 'Categorías', this.api.categories(source.id, kind, language)).pipe(
         map(result => ({ language, categories: result?.categories || [] as Category[] })),
       )));
     const requests = forkJoin({
@@ -3375,9 +3454,8 @@ export class LibraryComponent implements OnInit {
     this.homeRequest = requests.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: data => {
         if (generation !== this.homeRequestGeneration || this.source()?.id !== source.id) return;
-        for (const entry of [...data.movies, ...data.series]) {
-          if (entry.page?.status === 'unavailable') recommendationFailures++;
-        }
+        if (data.movies.some(entry => entry.page?.status === 'unavailable')) failures.add(popular('movie'));
+        if (data.series.some(entry => entry.page?.status === 'unavailable')) failures.add(popular('series'));
         const discoveryMovies = mergeItems(data.movies.map(entry => entry.page?.items || []));
         const discoverySeries = mergeItems(data.series.map(entry => entry.page?.items || []));
         const yearMovies = mergeItems(data.yearMovies.map(entry => entry.items));
@@ -3419,9 +3497,8 @@ export class LibraryComponent implements OnInit {
           }
         }
         const categoryRequests = matches.map(match => forkJoin(match.languages.map(language =>
-          this.api.items(source.id, match.type, match.category.id, language, 1, '', true).pipe(
-            catchError(() => { recommendationFailures++; return of({ items: [] as CatalogItem[] }); }),
-            map(result => result.items),
+          resilient(match.definition.title, this.api.items(source.id, match.type, match.category.id, language, 1, '', true)).pipe(
+            map(result => result?.items ?? []),
           ))).pipe(map(groups => mergeItems(groups))));
         const providerRows = (categoryResults: CatalogItem[][]) => {
           const combined = new Map<string, HomeRecommendationRow>();
@@ -3442,32 +3519,35 @@ export class LibraryComponent implements OnInit {
             existing.items = [...new Map([...existing.items, ...row.items].map(item => [item.kind + ':' + item.id, item])).values()].slice(0, 12);
           }
           const freshRows = merged;
-          const allRows = freshRows.length || !recommendationFailures ? freshRows : this.homeRecommendations();
-          void Promise.all(allRows.flatMap(row => row.items).map(async item => [item.kind + ':' + item.id, await this.contentRoutes.item(source, item)] as const)).then(entries => {
+          const sameCatalog = this.homeLoadedSourceId === source.id && this.homeLoadedLanguage === languageKey && this.homeLoadedCatalogVersion === catalogVersion;
+          const allRows = freshRows.length || !failures.size || !sameCatalog ? freshRows : this.homeRecommendations();
+          const unique = new Map(allRows.flatMap(row => row.items).map(item => [item.kind + ':' + item.id, item]));
+          void Promise.all([...unique].map(async ([key, item]) => [key, await this.contentRoutes.item(source, item)] as const)).then(entries => {
             if (generation !== this.homeRequestGeneration || this.source()?.id !== source.id) return;
             this.contentUrls.update(urls => ({ ...urls, ...Object.fromEntries(entries) }));
             this.homeRecommendations.set(allRows);
             this.tryRestorePendingFocus();
             this.restorePendingCatalogScroll();
             this.homeLoadedSourceId = source.id;
-            this.homeLoadedAt = recommendationFailures > 0 && freshRows.length === 0 ? 0 : Date.now();
+            this.homeLoadedAt = failures.size ? 0 : Date.now();
             this.homeLoadedLanguage = languageKey;
             this.homeLoadedCatalogVersion = this.catalogStatus()?.lastSucceededAt || this.catalogStatus()?.updatedAt || '';
             this.homeLoadingSourceId = null;
             this.homeLoading.set(false);
-            this.updateHomeRequestStatus(allRows, recommendationFailures);
+            this.updateHomeRequestStatus(allRows, failures);
           }).catch(() => {
             if (generation !== this.homeRequestGeneration || this.source()?.id !== source.id) return;
             this.homeRecommendations.set(allRows);
             this.tryRestorePendingFocus();
             this.restorePendingCatalogScroll();
             this.homeLoadedSourceId = source.id;
-            this.homeLoadedAt = recommendationFailures > 0 && freshRows.length === 0 ? 0 : Date.now();
+            this.homeLoadedAt = 0;
             this.homeLoadedLanguage = languageKey;
             this.homeLoadedCatalogVersion = this.catalogStatus()?.lastSucceededAt || this.catalogStatus()?.updatedAt || '';
             this.homeLoadingSourceId = null;
             this.homeLoading.set(false);
-            this.updateHomeRequestStatus(allRows, recommendationFailures + 1);
+            failures.add(english ? 'Title links' : 'Enlaces de títulos');
+            this.updateHomeRequestStatus(allRows, failures);
           });
         };
         if (!matches.length) { finish([]); return; }
@@ -3485,11 +3565,12 @@ export class LibraryComponent implements OnInit {
     });
   }
 
-  private updateHomeRequestStatus(rows: HomeRecommendationRow[], failures: number): void {
-    if (!failures) { this.homeLoadError.set(''); this.homeLoadWarning.set(''); return; }
+  private updateHomeRequestStatus(rows: HomeRecommendationRow[], failures: Set<string>): void {
+    if (!failures.size) { this.homeLoadError.set(''); this.homeLoadWarning.set(''); return; }
     if (rows.length) {
       this.homeLoadError.set('');
-      this.homeLoadWarning.set('No se cargaron algunas recomendaciones.');
+      const prefix = this.accountLanguage() === 'en-US' ? 'Could not refresh' : 'No se pudo actualizar';
+      this.homeLoadWarning.set(`${prefix}: ${[...failures].join(', ')}.`);
     } else {
       this.homeLoadWarning.set('');
       this.homeLoadError.set('Comprueba la conexión.');
@@ -3518,7 +3599,12 @@ export class LibraryComponent implements OnInit {
   }
 
   markHomeBackdropFailed(): void { this.homeFeaturedBackdropFailed.set(true); }
-  hasFeaturedPoster(featured: CatalogItem): boolean { return !!(featured.imageUrl || this.homeFeaturedMetadata()?.posterUrl || featured.fallbackImageUrl); }
+  readonly failedPoster = signal<CatalogItem | null>(null);
+  featuredPosterError(event: Event, item: CatalogItem): void {
+    this.showPosterFallback(event, item.fallbackImageUrl);
+    if ((event.currentTarget as HTMLImageElement).hidden) this.failedPoster.set(item);
+  }
+  hasFeaturedPoster(featured: CatalogItem): boolean { return this.failedPoster() !== featured && !!(featured.imageUrl || this.homeFeaturedMetadata()?.posterUrl || featured.fallbackImageUrl); }
   retryHome(): void { this.loadHome(true, true); }
 
   loadLibrary(forceProgress = false): void {
@@ -3814,7 +3900,7 @@ export class LibraryComponent implements OnInit {
       : 'No se pudo cargar el progreso; inténtalo de nuevo.';
     const status = this.progressIntegrationStatus();
     if (!status || status === 'healthy') return '';
-    if (status === 'not_configured') return 'Trakt no está configurado; este progreso procede de tu biblioteca local.';
+    if (status === 'not_configured') return 'Trakt no está configurado; este progreso procede de tu catálogo local.';
     const cause = this.progressIntegrationErrorCode();
     const reason = cause === 'rate_limited' ? 'Trakt ha limitado las solicitudes'
       : cause === 'authorization_required' ? 'Trakt requiere una nueva autorización'
@@ -4076,7 +4162,7 @@ export class LibraryComponent implements OnInit {
       return;
     }
     this.clearLiveGuide();
-    if (this.searchTimer) { clearTimeout(this.searchTimer); this.searchTimer = undefined; }
+    this.searchTask.cancel();
     this.facetGeneration++;
     this.categoryRequest?.unsubscribe();
     this.itemsRequest?.unsubscribe();
@@ -4136,7 +4222,7 @@ export class LibraryComponent implements OnInit {
     this.favoriteActionError.set('');
     if (item.kind === 'series') { this.notice.set('Abre un episodio para añadirlo a Mi lista.'); return; }
     const contentKey = item.contentKey;
-    if (!contentKey) { this.notice.set('Este contenido todavía no tiene una clave de biblioteca disponible. Actualiza el catálogo.'); return; }
+    if (!contentKey) { this.notice.set('Este contenido todavía no tiene una clave de catálogo disponible. Actualiza el catálogo.'); return; }
     if (this.favoriteBusy(contentKey)) return;
     const current = this.favorites().find(f => f.contentKey === contentKey);
     if (current) { this.removeFavorite(current); return; }
@@ -4180,7 +4266,7 @@ export class LibraryComponent implements OnInit {
   loadLibraryItemState(contentKey: string, force = false): void {
     if (!contentKey || this.libraryStateLoading(contentKey) || (!force && this.libraryStateFor(contentKey))) return;
     if (!this.runtimeSupports('library-item-state')) {
-      this.libraryStateErrors.update(values => ({ ...values, [contentKey]: 'La API necesita actualizarse para consultar el estado de biblioteca.' }));
+      this.libraryStateErrors.update(values => ({ ...values, [contentKey]: 'La API necesita actualizarse para consultar el estado del catálogo.' }));
       return;
     }
     this.libraryStateLoadingKeys.update(values => ({ ...values, [contentKey]: true }));
@@ -4236,16 +4322,47 @@ export class LibraryComponent implements OnInit {
     this.pendingLibraryAction.set(null);
     this.performLibraryAction(pending.contentKey, pending.title, pending.action, pending.action === 'unwatched');
   }
+  // The server removes local progress and may sync Trakt. Give the user a
+  // chance to undo before issuing that irreversible request.
+  scheduleHide(entry: Progress): void {
+    if (!entry.contentKey || this.pendingHide() || this.savingHide() || this.libraryActionBusy(entry.contentKey)) return;
+    this.pendingHide.set(entry);
+    this.hideTask.schedule(8000, () => this.commitHide());
+    this.focusAfterRender(() => document.getElementById('undo-hide')?.focus({ preventScroll: true }));
+  }
+  undoHide(): void {
+    this.hideTask.cancel();
+    const entry = this.pendingHide();
+    this.pendingHide.set(null);
+    if (entry) this.focusAfterRender(() => this.focusTargetForKey(this.progressFocusKey(entry))?.focus());
+  }
+  commitHide(): void {
+    this.hideTask.cancel();
+    const entry = this.pendingHide();
+    this.pendingHide.set(null);
+    if (!entry || this.libraryActionBusy(entry.contentKey)) return;
+    if (!this.progress().includes(entry)) {
+      this.notice.set('El progreso ha cambiado. Vuelve a elegir el título.');
+      return;
+    }
+    this.savingHide.set(entry.contentKey);
+    this.performLibraryAction(entry.contentKey, this.progressHeading(entry), 'hidden', false);
+  }
   private performLibraryAction(contentKey: string, title: string, action: LibraryItemAction, confirmHistoryRemoval: boolean): void {
     this.libraryActionBusyKeys.update(values => ({ ...values, [contentKey]: true }));
     this.libraryActionErrors.update(values => ({ ...values, [contentKey]: '' }));
     this.api.setLibraryItemState(contentKey, action, confirmHistoryRemoval).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: state => {
+        if (action === 'hidden') {
+          this.progress.update(rows => rows.filter(row => row.contentKey !== contentKey));
+          this.savingHide.set('');
+        }
         this.libraryStates.update(values => ({ ...values, [contentKey]: state }));
         this.libraryStateErrors.update(values => ({ ...values, [contentKey]: '' }));
         this.loadProgress(true);
       },
       error: err => {
+        if (action === 'hidden') this.savingHide.set('');
         this.libraryActionErrors.update(values => ({ ...values, [contentKey]: this.safeMessage(err, `No se pudo guardar el estado de «${title}».`) }));
         this.libraryActionBusyKeys.update(values => ({ ...values, [contentKey]: false }));
         const trigger = this.libraryConfirmTrigger;
@@ -4426,6 +4543,11 @@ export class LibraryComponent implements OnInit {
     if (entry.durationSeconds > 0) return `${this.formatTime(entry.positionSeconds)} ${this.homeText('timeOf')} ${this.formatTime(entry.durationSeconds)}`;
     if (entry.progressPercent !== undefined) return `${Math.round(this.progressPercent(entry))}% ${this.homeText('seen')}`;
     return this.formatTime(entry.positionSeconds);
+  }
+  remainingTime(entry: Progress): string {
+    if (entry.nextUp || !(entry.durationSeconds > entry.positionSeconds)) return this.progressActionLabel(entry);
+    const minutes = Math.ceil((entry.durationSeconds - entry.positionSeconds) / 60);
+    return this.accountLanguage().startsWith('en') ? `${minutes} min left` : `${minutes === 1 ? 'Queda' : 'Quedan'} ${minutes} min`;
   }
   progressHeading(entry: Progress): string {
     return entry.kind === 'episode' ? entry.catalogTitle || entry.title : entry.title;
