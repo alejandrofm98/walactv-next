@@ -146,6 +146,8 @@ export interface TraktStatus {
   healthExpiresAt?: string | null;
   syncState: TraktSyncState;
 }
+export interface OpenSubtitlesStatus { configured: boolean; connected: boolean; state: 'not_configured' | 'configuration_required' | 'disconnected' | 'connected'; }
+export interface ExternalSubtitleAuto { status: 'ready' | 'empty' | 'disabled'; id?: string; label?: string; language?: string; cueCount?: number; vtt?: string; }
 export interface TraktDeviceAuthorization { userCode: string; verificationUrl: string; expiresIn: number; interval: number; }
 export interface TraktDevicePoll { status: 'pending' | 'connected' | 'expired' | 'denied' | 'none'; retryAfterSeconds?: number; }
 export interface ApiErrorBody { error?: { code?: string; message?: string; }; }

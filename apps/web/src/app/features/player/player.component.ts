@@ -331,6 +331,9 @@ export class PlayerComponent implements OnInit, OnDestroy {
   private externalSearchGeneration = 0;
   private generationSubtitleTrackId = '';
   private autoTrackInspectionAttempted = false;
+  private autoExternalSubtitleAttempted = false;
+  private autoExternalSubtitleScheduled = false;
+  private subtitleSelectionTouched = false;
   private trackRevision = '';
   private inspectedTracks: VodTrack[] = [];
   private transcodeSelection: {trackRevision?: string; audioTrackId?: string; subtitleTrackId?: string} = {};
@@ -931,7 +934,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
     this.transcoding.set(false); this.transcodeBusy.set(false); this.transcodeDuration.set(0); this.transcodeOffset.set(0); this.shownPosition.set(0); this.timelinePreview.set(null);
     this.audioChoices.set([]); this.subtitleChoices.set([]); this.selectedAudio.set(''); this.selectedSubtitle.set('off'); this.tracksMessage.set(''); this.tracksBusy.set(false); this.inspectedTracks = []; this.trackRevision = '';
     this.externalSearchGeneration++; this.externalSubtitle.set(null); this.externalSubtitleResults.set([]); this.externalSubtitleCues = []; this.externalSearchBusy.set(false); this.externalSearchMessage.set(''); this.externalDownloadBusy.set(false);
-    this.transcodeSelection = {}; this.transcodeGeneration = ''; this.generationSubtitleTrackId = ''; this.autoTrackInspectionAttempted = false; this.controlsVisible.set(true);
+    this.transcodeSelection = {}; this.transcodeGeneration = ''; this.generationSubtitleTrackId = ''; this.autoTrackInspectionAttempted = false; this.autoExternalSubtitleAttempted = false; this.autoExternalSubtitleScheduled = false; this.subtitleSelectionTouched = false; this.controlsVisible.set(true);
     this.resetMediaInfo();
     this.resetPlaybackVersions();
     this.resetLiveChannelNavigation();
@@ -1746,7 +1749,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
   }
 
   private maybeAutoInspectTracks(): void {
-    if (this.autoTrackInspectionAttempted || !this.isFilePlayback() || this.transcoding() || this.tracksBusy() || this.inspectedTracks.length || this.subtitleChoices().length > 0 || this.externalSubtitle()) return;
+    if (this.autoTrackInspectionAttempted || !this.isFilePlayback() || this.transcoding() || this.tracksBusy() || this.inspectedTracks.length || this.subtitleChoices().length > 0) return;
     this.autoTrackInspectionAttempted = true;
     void this.inspectTracks();
   }
@@ -1953,6 +1956,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
     const nativeDuration = video && Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
     this.nativeDurationValue.set(nativeDuration);
     if (this.selectedSubtitle().startsWith('external:')) this.applySelectedExternalSubtitle();
+    this.scheduleAutoExternalSubtitles();
     if (!video || nativeDuration <= 0) return;
     let resumeAt = this.playbackState.resumePosition();
     if (resumeAt <= 0) {
@@ -2047,6 +2051,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
     }
     this.startSubtitlePolling();
     if (this.selectedSubtitle().startsWith('external:')) this.applySelectedExternalSubtitle();
+    this.scheduleAutoExternalSubtitles();
     if (this.playbackState.kind() !== 'live' && this.traktScrobbleState !== 'playing') {
       this.traktScrobbleState = 'playing';
       void this.reportTraktEvent('start');
@@ -3433,6 +3438,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
   }
 
   async chooseSubtitle(event: Event): Promise<void> {
+    this.subtitleSelectionTouched = true;
     const select = event.target as HTMLSelectElement;
     const key = select.value;
     if (key.startsWith('external:')) {
@@ -3578,6 +3584,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
       if (generation !== this.externalSearchGeneration || this.closing || this.playback()?.id !== playback.id) return;
       const code = error instanceof HttpErrorResponse ? error.error?.error?.code : '';
       if (code === 'SUBTITLES_DISABLED' || (error instanceof HttpErrorResponse && error.status === 503)) this.externalSearchMessage.set('OpenSubtitles no está configurado en esta instalación.');
+      else if (code === 'OPENSUBTITLES_NOT_CONNECTED' || code === 'OPENSUBTITLES_REAUTH') this.externalSearchMessage.set('Conecta tu cuenta de OpenSubtitles en Ajustes → Cuenta.');
       else if (code === 'SUBTITLES_QUOTA') this.externalSearchMessage.set('OpenSubtitles ha limitado las consultas. Inténtalo de nuevo más tarde.');
       else this.externalSearchMessage.set('No se pudo consultar OpenSubtitles. Inténtalo de nuevo más tarde.');
     } finally {
@@ -3617,6 +3624,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
       const code = error instanceof HttpErrorResponse ? error.error?.error?.code : '';
       if (code === 'SUBTITLES_QUOTA') this.externalSearchMessage.set('OpenSubtitles ha agotado la cuota de descargas diaria. Inténtalo de nuevo más tarde.');
       else if (code === 'SUBTITLES_DISABLED') this.externalSearchMessage.set('OpenSubtitles no está configurado en esta instalación.');
+      else if (code === 'OPENSUBTITLES_NOT_CONNECTED' || code === 'OPENSUBTITLES_REAUTH') this.externalSearchMessage.set('Conecta tu cuenta de OpenSubtitles en Ajustes → Cuenta.');
       else if (code === 'SUBTITLE_CANDIDATE_EXPIRED') this.externalSearchMessage.set('La búsqueda ha caducado. Vuelve a buscar subtítulos.');
       else this.externalSearchMessage.set('No se pudieron descargar los subtítulos. Prueba con otro resultado.');
     } finally {
@@ -3784,6 +3792,50 @@ export class PlayerComponent implements OnInit, OnDestroy {
     else if (this.selectedSubtitle().startsWith('server:') && this.isPlaying()) this.startSubtitlePolling();
   }
 
+  private scheduleAutoExternalSubtitles(): void {
+    if (this.autoExternalSubtitleScheduled || this.autoExternalSubtitleAttempted || this.closing || this.failed() || this.playbackState.kind() === 'live') return;
+    if (this.subtitleSelectionTouched || this.selectedSubtitle() !== 'off' || this.externalSubtitle()) return;
+    if (this.activePrefs().subtitleLanguage === 'off') return;
+    const playback = this.playback();
+    if (!playback) return;
+    this.autoExternalSubtitleScheduled = true;
+    setTimeout(() => {
+      if (this.closing || this.playback()?.id !== playback.id || this.failed() || this.playbackState.kind() === 'live') return;
+      void this.maybeAutoFetchExternalSubtitles();
+    }, 600);
+  }
+
+  private async maybeAutoFetchExternalSubtitles(): Promise<void> {
+    const playback = this.playback();
+    if (!playback || this.autoExternalSubtitleAttempted || this.closing || this.failed() || this.playbackState.kind() === 'live') return;
+    if (this.subtitleSelectionTouched || this.selectedSubtitle() !== 'off' || this.externalSubtitle()) return;
+    if (this.activePrefs().subtitleLanguage === 'off') return;
+    this.autoExternalSubtitleAttempted = true;
+    try {
+      const result = await firstValueFrom(this.api.autoExternalSubtitles(playback.id));
+      if (!result || result.status !== 'ready' || typeof result.vtt !== 'string' || !result.vtt.startsWith('WEBVTT')) return;
+      if (this.closing || this.playback()?.id !== playback.id || this.subtitleSelectionTouched || this.selectedSubtitle() !== 'off' || this.externalSubtitle()) return;
+      const cues = this.parseSubtitleCues(result.vtt);
+      if (!cues.length) return;
+      const id = (result.id || '').trim();
+      if (!id) return;
+      const external: ExternalSubtitleState = {
+        id,
+        label: (result.label || 'Subtítulo').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 128) || 'Subtítulo',
+        language: (result.language || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 16),
+      };
+      this.externalSubtitleCues = cues;
+      this.externalSubtitle.set(external);
+      this.selectedSubtitle.set(`external:${external.id}`);
+      this.applySelectedExternalSubtitle();
+      this.externalSearchMessage.set(`Subtítulos automáticos: ${this.languageDisplayName(external.language)} · ${external.label}`);
+      this.syncTrackSelectValues();
+      this.syncTrackSelectValuesSoon();
+    } catch {
+      /* La integración puede no estar conectada; el menú de pistas permite reintentar manualmente. */
+    }
+  }
+
   private parseCueTime(value: string): number {
     const match = /^(?:(\d{2,}):)?(\d{2}):(\d{2})\.(\d{3})$/.exec(value.trim());
     if (!match) return NaN;
@@ -3867,6 +3919,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
       await this.loadMedia(manifest.href, 'hls', playback.id, this.transcodeResumeAfterStart);
       if (this.selectedSubtitle().startsWith('server:')) this.startSubtitlePolling();
       else if (this.selectedSubtitle().startsWith('external:')) this.applySelectedExternalSubtitle();
+      else this.scheduleAutoExternalSubtitles();
     } catch (error) {
       if (this.closing) return;
       let vodDiagnostic: { cause: string; upstreamStatus?: number } | undefined;

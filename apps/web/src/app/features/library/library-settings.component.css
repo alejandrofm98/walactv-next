@@ -321,6 +321,8 @@
   letter-spacing: 0.08em;
 }
 .trakt-device { padding: 14px; border: 1px solid var(--color-line); border-radius: 14px; background: color-mix(in srgb, var(--color-text) 2%, transparent); }
+.opensubtitles-form { display: grid; gap: 10px; }
+.opensubtitles-form .settings-action { width: 100%; justify-content: center; }
 .trakt-verify { min-height: 44px; text-decoration: none; }
 .settings-cancel { min-height: 44px; padding-inline: 8px; }
 .settings-actions-row { gap: 8px; }

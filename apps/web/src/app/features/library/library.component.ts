@@ -23,7 +23,7 @@ import { LibraryCategoriesComponent } from './library-categories.component';
 import { LibraryHomeLanguagesComponent } from './library-home-languages.component';
 import { LibraryNotificationsComponent } from './library-notifications.component';
 import { displayMediaTitle, inferMediaQuality } from '../../core/media-info';
-import { AccountLanguageOption, AccountSession, AdminUser, AppNotification, CatalogItem, CatalogKind, CatalogLanguage, CatalogStatus, Category, ContentFeedback, DiscoveryPage, Episode, Favorite, HomeRowPreference, LibraryItemAction, LibraryItemState, LibrarySection, ListKind, LiveGuide, LiveGuideProgram, MetadataEpisode, MetadataResponse, PlaybackKind, Progress, ProgressResponse, Reminder, RuntimeVersion, SeriesContinuation, SeriesFollow, Source, SpanishMetadata, TraktStatus, UserList, UserListItem } from '../../models';
+import { AccountLanguageOption, AccountSession, AdminUser, AppNotification, CatalogItem, CatalogKind, CatalogLanguage, CatalogStatus, Category, ContentFeedback, DiscoveryPage, Episode, Favorite, HomeRowPreference, LibraryItemAction, LibraryItemState, LibrarySection, ListKind, LiveGuide, LiveGuideProgram, MetadataEpisode, MetadataResponse, OpenSubtitlesStatus, PlaybackKind, Progress, ProgressResponse, Reminder, RuntimeVersion, SeriesContinuation, SeriesFollow, Source, SpanishMetadata, TraktStatus, UserList, UserListItem } from '../../models';
 import { WATCHED_PROGRESS_PERCENT } from '../../core/progress';
 
 const SECTIONS: { id: LibrarySection; label: string; shortLabel?: string; glyph: string; group: string }[] = [
@@ -398,6 +398,14 @@ export class LibraryComponent implements OnInit {
   readonly traktBusy = signal(false);
   readonly traktChecking = this.traktDeviceAuth.checking;
   readonly traktError = this.traktDeviceAuth.error;
+  readonly opensubtitlesStatus = signal<OpenSubtitlesStatus | null>(null);
+  readonly opensubtitlesLoading = signal(false);
+  readonly opensubtitlesUnavailable = signal(false);
+  readonly opensubtitlesBusy = signal(false);
+  readonly opensubtitlesError = signal('');
+  readonly opensubtitlesNotice = signal('');
+  readonly opensubtitlesUsername = signal('');
+  readonly opensubtitlesPassword = signal('');
   readonly adminUsers = signal<AdminUser[]>([]);
   readonly adminUsersLoading = signal(false);
   readonly adminUsersLoaded = signal(false);
@@ -470,6 +478,7 @@ export class LibraryComponent implements OnInit {
   private facetGeneration = 0;
   private preferencesRequest?: Subscription;
   private traktStatusRequest?: Subscription;
+  private opensubtitlesStatusRequest?: Subscription;
   private homeRequest?: Subscription;
   private homeCategoryRequest?: Subscription;
   private homeFeaturedRequest?: Subscription;
@@ -519,7 +528,7 @@ export class LibraryComponent implements OnInit {
   private catalogLanguageAuto = false;
 
   constructor() {
-    this.destroyRef.onDestroy(() => { this.destroyed = true; this.restoreDetailScroll(); if (this.searchTimer) clearTimeout(this.searchTimer); if (this.liveGuideTimer) clearTimeout(this.liveGuideTimer); if (this.progressArtworkRetryTimer) clearTimeout(this.progressArtworkRetryTimer); this.traktStatusRequest?.unsubscribe(); this.versionsRequest?.unsubscribe(); this.liveGuideRequest?.unsubscribe(); this.liveGuidesRequest?.unsubscribe(); });
+    this.destroyRef.onDestroy(() => { this.destroyed = true; this.restoreDetailScroll(); if (this.searchTimer) clearTimeout(this.searchTimer); if (this.liveGuideTimer) clearTimeout(this.liveGuideTimer); if (this.progressArtworkRetryTimer) clearTimeout(this.progressArtworkRetryTimer); this.traktStatusRequest?.unsubscribe(); this.opensubtitlesStatusRequest?.unsubscribe(); this.versionsRequest?.unsubscribe(); this.liveGuideRequest?.unsubscribe(); this.liveGuidesRequest?.unsubscribe(); });
     effect(() => {
       const outcome = this.traktDeviceAuth.outcome();
       if (!outcome) return;
@@ -647,6 +656,7 @@ export class LibraryComponent implements OnInit {
         }
         this.loadLibrary();
         this.loadTraktStatus();
+        this.loadOpenSubtitlesStatus();
         this.loadAccountPreferences(() => this.loadSources());
         if (this.section() === 'settings') { this.loadAdminUsers(); this.loadAccountSessions(); }
       },
@@ -1157,6 +1167,7 @@ export class LibraryComponent implements OnInit {
     if (isPendingNavigation && !pendingNeedsLoad) return;
     if (routeSection === 'settings') {
       this.loadTraktStatus();
+      this.loadOpenSubtitlesStatus();
       this.loadAdminUsers();
       this.loadAccountSessions();
     }
@@ -1578,7 +1589,7 @@ export class LibraryComponent implements OnInit {
 
   private loadSelectedSection(): void {
     const section = this.section();
-    if (section === 'settings') { this.loadTraktStatus(); this.loadAdminUsers(); this.loadAccountSessions(); }
+    if (section === 'settings') { this.loadTraktStatus(); this.loadOpenSubtitlesStatus(); this.loadAdminUsers(); this.loadAccountSessions(); }
     if (section === 'home' && this.source()) this.loadHome();
     else if (['live', 'movie', 'series'].includes(section) && this.source()) this.loadCatalog();
     else if (section === 'favorites') { this.loadFavorites(); this.loadProgress(); this.loadLists(); }
@@ -1771,6 +1782,100 @@ export class LibraryComponent implements OnInit {
         this.traktStatusUnavailable.set(!this.traktStatus());
         this.traktStatusLoading.set(false);
         if (this.traktStatus() && refresh) this.traktError.set('No se pudo comprobar Trakt; se muestra el último estado conocido.');
+      },
+    });
+  }
+
+  loadOpenSubtitlesStatus(): void {
+    const hadStatus = !!this.opensubtitlesStatus();
+    this.opensubtitlesLoading.set(true);
+    this.opensubtitlesStatusRequest?.unsubscribe();
+    this.opensubtitlesStatusRequest = this.api.opensubtitlesStatus().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: status => {
+        this.opensubtitlesStatus.set(status);
+        this.opensubtitlesLoading.set(false);
+        this.opensubtitlesUnavailable.set(false);
+        if (this.opensubtitlesError().startsWith('No se pudo comprobar')) this.opensubtitlesError.set('');
+      },
+      error: () => {
+        this.opensubtitlesUnavailable.set(!hadStatus);
+        this.opensubtitlesLoading.set(false);
+        if (hadStatus) this.opensubtitlesError.set('No se pudo comprobar OpenSubtitles; se muestra el último estado conocido.');
+      },
+    });
+  }
+
+  openSubtitlesStateLabel(status: OpenSubtitlesStatus): string {
+    switch (status.state) {
+      case 'not_configured': return 'No configurado';
+      case 'configuration_required': return 'Configuración pendiente';
+      case 'connected': return 'Conectado';
+      default: return 'Sin conectar';
+    }
+  }
+
+  openSubtitlesDescription(status: OpenSubtitlesStatus): string {
+    if (!status.configured && status.connected) return 'Falta la clave de aplicación en el servidor; tu cuenta guardada se conserva.';
+    if (!status.configured) return 'La integración no está configurada en el servidor.';
+    if (status.connected) return 'Los subtítulos se buscarán y cargarán automáticamente para el episodio o película actual según tu idioma preferido.';
+    return 'Conecta tu cuenta para descargar subtítulos automáticamente, sin buscarlos en cada capítulo.';
+  }
+
+  setOpenSubtitlesUsername(value: string): void {
+    this.opensubtitlesUsername.set(value);
+    this.opensubtitlesError.set('');
+  }
+
+  setOpenSubtitlesPassword(value: string): void {
+    this.opensubtitlesPassword.set(value);
+    this.opensubtitlesError.set('');
+  }
+
+  canConnectOpenSubtitles(): boolean {
+    return !!this.opensubtitlesStatus()?.configured && !this.opensubtitlesBusy()
+      && !!this.opensubtitlesUsername().trim() && !!this.opensubtitlesPassword();
+  }
+
+  connectOpenSubtitles(): void {
+    if (!this.canConnectOpenSubtitles()) return;
+    const username = this.opensubtitlesUsername().trim();
+    const password = this.opensubtitlesPassword();
+    this.opensubtitlesBusy.set(true);
+    this.opensubtitlesError.set('');
+    this.opensubtitlesNotice.set('');
+    this.api.connectOpenSubtitles(username, password).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: status => {
+        this.opensubtitlesStatus.set(status);
+        this.opensubtitlesUsername.set('');
+        this.opensubtitlesPassword.set('');
+        this.opensubtitlesUnavailable.set(false);
+        this.opensubtitlesNotice.set('Cuenta de OpenSubtitles conectada.');
+        this.opensubtitlesBusy.set(false);
+      },
+      error: err => {
+        this.opensubtitlesBusy.set(false);
+        this.opensubtitlesError.set(this.safeMessage(err, 'No se pudo conectar OpenSubtitles. Revisa usuario y contraseña.'));
+      },
+    });
+  }
+
+  disconnectOpenSubtitles(): void {
+    if (this.opensubtitlesBusy()) return;
+    this.opensubtitlesBusy.set(true);
+    this.opensubtitlesError.set('');
+    this.opensubtitlesNotice.set('');
+    this.api.disconnectOpenSubtitles().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: () => {
+        const current = this.opensubtitlesStatus();
+        this.opensubtitlesStatus.set({ configured: current?.configured ?? true, connected: false, state: current?.configured ? 'disconnected' : 'not_configured' });
+        this.opensubtitlesUsername.set('');
+        this.opensubtitlesPassword.set('');
+        this.opensubtitlesNotice.set('OpenSubtitles desconectado.');
+        this.opensubtitlesBusy.set(false);
+      },
+      error: err => {
+        this.opensubtitlesBusy.set(false);
+        this.opensubtitlesError.set(this.safeMessage(err, 'No se pudo desconectar OpenSubtitles.'));
       },
     });
   }

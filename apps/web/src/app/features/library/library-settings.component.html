@@ -316,6 +316,49 @@
               @if (host.traktError()) { <p class="inline-error" role="alert">{{ host.traktError() }}</p> }
             </article>
 
+            <article class="integration-card opensubtitles-card">
+              <div class="integration-heading">
+                <span class="language-mark" aria-hidden="true"><svg><use href="/icons.svg#subtitles"/></svg></span>
+                <div><h2>Subtítulos online</h2><p>Conecta tu cuenta de OpenSubtitles para este perfil.</p></div>
+              </div>
+
+              @if (host.opensubtitlesUnavailable()) {
+                <div class="trakt-status-note is-error">
+                  <strong>Estado no disponible</strong>
+                  <p role="alert">No se pudo comprobar OpenSubtitles.</p>
+                  <button class="outline-button settings-action" type="button" [disabled]="host.opensubtitlesLoading()" (click)="host.loadOpenSubtitlesStatus()">{{ host.opensubtitlesLoading() ? 'Comprobando…' : 'Reintentar' }}</button>
+                </div>
+              } @else if (host.opensubtitlesStatus(); as status) {
+                <div class="trakt-status-note" [class.is-warning]="status.state === 'not_configured' || status.state === 'configuration_required'">
+                  <strong>{{ host.openSubtitlesStateLabel(status) }}</strong>
+                  <p>{{ host.openSubtitlesDescription(status) }}</p>
+                  <button class="text-action trakt-refresh" type="button" [disabled]="host.opensubtitlesLoading()" (click)="host.loadOpenSubtitlesStatus()">{{ host.opensubtitlesLoading() ? 'Comprobando…' : 'Comprobar OpenSubtitles' }}</button>
+                </div>
+                @if (status.configured && !status.connected) {
+                  <div class="opensubtitles-form">
+                    <div class="settings-field">
+                      <label class="language-preference-label" for="opensubtitles-username">Usuario de OpenSubtitles</label>
+                      <input id="opensubtitles-username" class="admin-password-input" type="text" autocomplete="username" spellcheck="false" maxlength="120" [ngModel]="host.opensubtitlesUsername()" (ngModelChange)="host.setOpenSubtitlesUsername($event)" [disabled]="host.opensubtitlesBusy()">
+                    </div>
+                    <div class="settings-field">
+                      <label class="language-preference-label" for="opensubtitles-password">Contraseña de OpenSubtitles</label>
+                      <input id="opensubtitles-password" class="admin-password-input" type="password" autocomplete="current-password" spellcheck="false" maxlength="256" [ngModel]="host.opensubtitlesPassword()" (ngModelChange)="host.setOpenSubtitlesPassword($event)" [disabled]="host.opensubtitlesBusy()">
+                    </div>
+                    <button class="lime-button settings-action" type="button" [disabled]="!host.canConnectOpenSubtitles()" (click)="host.connectOpenSubtitles()">{{ host.opensubtitlesBusy() ? 'Conectando…' : 'Conectar OpenSubtitles' }} <svg aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg></button>
+                  </div>
+                }
+                @if (status.connected) {
+                  <div class="settings-actions-row">
+                    <button class="outline-button settings-action" type="button" [disabled]="host.opensubtitlesBusy()" (click)="host.disconnectOpenSubtitles()">{{ host.opensubtitlesBusy() ? 'Desconectando…' : 'Desconectar OpenSubtitles' }}</button>
+                  </div>
+                }
+              } @else if (host.opensubtitlesLoading()) {
+                <p class="settings-copy" role="status">Comprobando OpenSubtitles…</p>
+              }
+              @if (host.opensubtitlesNotice()) { <p class="language-save-status" role="status">{{ host.opensubtitlesNotice() }}</p> }
+              @if (host.opensubtitlesError()) { <p class="inline-error" role="alert">{{ host.opensubtitlesError() }}</p> }
+            </article>
+
             <article class="integration-card source-session-card">
               <div class="integration-heading">
                 <span class="language-mark" aria-hidden="true"><svg><use href="/icons.svg#shield"/></svg></span>

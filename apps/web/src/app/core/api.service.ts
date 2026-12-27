@@ -1,7 +1,7 @@
 import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
-import { AccountPreferences, AccountSession, AdminUser, AppNotification, CatalogKind, CatalogLanguage, CatalogPage, CatalogStatus, Category, ContentFeedback, DiscoveryPage, Episode, EpisodeListResponse, EpisodeSegments, Favorite, HomeRowPreference, ItemVersionsPage, LibraryBulkStateResponse, LibraryItemAction, LibraryItemState, ListKind, LiveChannelNavigation, LiveGuide, MetadataResponse, Playback, PlaybackDiagnostic, PlaybackKind, PlaybackPreferences, Progress, ProgressResponse, Reminder, RuntimeVersion, SeriesContinuation, SeriesFollow, Session, Source, SportsEventsResponse, TraktDeviceAuthorization, TraktDevicePoll, TraktStatus, TranscodePlayback, UserList, UserListItem, VodTracks } from '../models';
+import { AccountPreferences, AccountSession, AdminUser, AppNotification, CatalogKind, CatalogLanguage, CatalogPage, CatalogStatus, Category, ContentFeedback, DiscoveryPage, Episode, EpisodeListResponse, EpisodeSegments, ExternalSubtitleAuto, ExternalSubtitleDownload, ExternalSubtitleSearch, Favorite, HomeRowPreference, ItemVersionsPage, LibraryBulkStateResponse, LibraryItemAction, LibraryItemState, ListKind, LiveChannelNavigation, LiveGuide, MetadataResponse, OpenSubtitlesStatus, Playback, PlaybackDiagnostic, PlaybackKind, PlaybackPreferences, Progress, ProgressResponse, Reminder, RuntimeVersion, SeriesContinuation, SeriesFollow, Session, Source, SportsEventsResponse, TraktDeviceAuthorization, TraktDevicePoll, TraktStatus, TranscodePlayback, UserList, UserListItem, VodTracks } from '../models';
 
 const BASE = '/api/v1';
 
@@ -155,12 +155,20 @@ export class ApiService {
   playbackTracks(id: string): Observable<VodTracks> {
     return this.http.post<VodTracks>(`${BASE}/playbacks/${encodeURIComponent(id)}/tracks`, {}, { headers: this.writeHeaders });
   }
-  searchExternalSubtitles(id: string, languages: string[]): Observable<import('../models').ExternalSubtitleSearch> {
-    return this.http.post<import('../models').ExternalSubtitleSearch>(`${BASE}/playbacks/${encodeURIComponent(id)}/subtitles/search`, { languages }, { headers: this.writeHeaders });
+  searchExternalSubtitles(id: string, languages: string[]): Observable<ExternalSubtitleSearch> {
+    return this.http.post<ExternalSubtitleSearch>(`${BASE}/playbacks/${encodeURIComponent(id)}/subtitles/search`, { languages }, { headers: this.writeHeaders });
   }
-  downloadExternalSubtitle(id: string, candidateId: string): Observable<import('../models').ExternalSubtitleDownload> {
-    return this.http.post<import('../models').ExternalSubtitleDownload>(`${BASE}/playbacks/${encodeURIComponent(id)}/subtitles/download`, { candidateId }, { headers: this.writeHeaders });
+  downloadExternalSubtitle(id: string, candidateId: string): Observable<ExternalSubtitleDownload> {
+    return this.http.post<ExternalSubtitleDownload>(`${BASE}/playbacks/${encodeURIComponent(id)}/subtitles/download`, { candidateId }, { headers: this.writeHeaders });
   }
+  autoExternalSubtitles(id: string): Observable<ExternalSubtitleAuto> {
+    return this.http.post<ExternalSubtitleAuto>(`${BASE}/playbacks/${encodeURIComponent(id)}/subtitles/auto`, {}, { headers: this.writeHeaders });
+  }
+  opensubtitlesStatus(): Observable<OpenSubtitlesStatus> { return this.http.get<OpenSubtitlesStatus>(`${BASE}/integrations/opensubtitles`); }
+  connectOpenSubtitles(username: string, password: string): Observable<OpenSubtitlesStatus> {
+    return this.http.post<OpenSubtitlesStatus>(`${BASE}/integrations/opensubtitles`, { username, password }, { headers: this.writeHeaders });
+  }
+  disconnectOpenSubtitles(): Observable<void> { return this.http.delete<void>(`${BASE}/integrations/opensubtitles`, { headers: this.writeHeaders }); }
   transcodePlayback(id: string, offsetSeconds: number, selection?: { trackRevision?: string; audioTrackId?: string; subtitleTrackId?: string; durationSeconds?: number }): Observable<TranscodePlayback> {
     return this.http.post<TranscodePlayback>(`${BASE}/playbacks/${encodeURIComponent(id)}/transcode`, { offsetSeconds, ...selection }, { headers: this.writeHeaders });
   }

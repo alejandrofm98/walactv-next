@@ -60,16 +60,31 @@ El reproductor SHALL conservar la sincronía de los cues WebVTT embebidos tras s
 - **WHEN** se busca en una conversión con subtítulo textual seleccionado
 - **THEN** los cues quedan alineados con la nueva posición lógica y la pista sintética se reconcilia por etiqueta aunque el navegador cambie la lista de pistas
 
-### Requirement: Subtítulos externos opcionales
-El sistema SHALL poder buscar y descargar subtítulos de OpenSubtitles únicamente desde la API cuando la clave esté configurada, validando propiedad, límites y hosts oficiales, sin persistir archivos ni exponer credenciales, y el reproductor SHALL poder superponerlos sobre reproducción directa o convertida.
+### Requirement: Subtítulos externos por usuario
+El sistema SHALL permitir conectar y desconectar una cuenta de OpenSubtitles por usuario, como Trakt, guardando usuario y contraseña cifrados con AAD de usuario; el servidor SHALL usar solo `OPENSUBTITLES_API_KEY` como clave de aplicación, validar propiedad, límites y hosts oficiales, no persistir archivos de subtítulos ni exponer credenciales, y el reproductor SHALL superponerlos sobre reproducción directa o convertida.
 
-#### Scenario: Búsqueda sin integración configurada
-- **WHEN** el usuario solicita subtítulos externos sin `OPENSUBTITLES_API_KEY`
-- **THEN** la API responde 503 `SUBTITLES_DISABLED` y la reproducción actual continúa sin cambios
+#### Scenario: Cuenta conectada por usuario
+- **WHEN** un usuario conecta credenciales válidas de OpenSubtitles en Ajustes → Cuenta
+- **THEN** se guardan cifradas solo para su cuenta y las peticiones de búsqueda/descarga usan su token en memoria; otro usuario no las comparte
+
+#### Scenario: Búsqueda sin integración o cuenta
+- **WHEN** falta `OPENSUBTITLES_API_KEY` o el usuario no ha conectado su cuenta
+- **THEN** la API responde con un error accionable o estado desactivado y la reproducción actual continúa sin cambios
 
 #### Scenario: Subtítulo externo seleccionado
 - **WHEN** OpenSubtitles devuelve un SRT/WebVTT válido para el candidato elegido
 - **THEN** el reproductor lo muestra en la pista sintética, permite desactivarlo y reactivarlo sin redescargarlo y no abre conexiones adicionales al proveedor IPTV
+
+### Requirement: Carga automática y reutilización por episodio
+El reproductor SHALL intentar cargar automáticamente un subtítulo de OpenSubtitles para películas y episodios cuando el usuario tenga cuenta conectada, el idioma preferido no sea Desactivados y no haya otro subtítulo seleccionado; SHALL reutilizar el mismo subtítulo por usuario, identidad de película/episodio e idioma entre versiones o pistas de audio del mismo capítulo.
+
+#### Scenario: Episodio sin subtítulo seleccionado
+- **WHEN** empieza un episodio o película con OpenSubtitles conectado y sin subtítulo activo
+- **THEN** el reproductor solicita la carga automática y muestra el subtítulo elegido sin pulsar «Buscar subtítulos»
+
+#### Scenario: Otra versión o pista de audio del mismo capítulo
+- **WHEN** se abre otra versión del mismo episodio o cambia la pista de audio dentro de la misma identidad
+- **THEN** se reutiliza el subtítulo en caché acotada de esa identidad e idioma sin nueva búsqueda ni descarga, conservando la superposición al cambiar de audio
 
 ### Requirement: Siguiente episodio con elección explícita
 Al terminar un episodio, el reproductor SHALL ofrecer el siguiente episodio autorizado determinable con temporada, número y título disponibles, junto a volver o cancelar. SHALL esperar una acción explícita y preservar las reglas actuales de progreso, cierre de medios y lease antes de abrirlo.

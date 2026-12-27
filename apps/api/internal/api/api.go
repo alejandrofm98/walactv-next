@@ -38,42 +38,41 @@ type Config struct {
 	VODTranscodingEnabled    bool
 	VODTempDir               string // Internal override used by isolated tests; production defaults to the API-owned tmpfs.
 	OpenSubtitlesAPIKey      string
-	OpenSubtitlesUsername    string
-	OpenSubtitlesPassword    string
 	OpenSubtitlesBaseURL     string // Internal override used by isolated tests; production uses the public OpenSubtitles API.
 	DisableBackgroundWorkers bool   // Internal override for tests that exercise handlers without scheduler side effects.
 }
 
 type API struct {
-	cfg              Config
-	mux              *http.ServeMux
-	private          *privateState
-	loginAttempts    loginAttemptLimiter
-	metadata         *metadataService
-	segments         *introDBService
-	subtitles        *openSubtitlesService
-	discovery        *cinemetaService
-	versions         *iptvVersionsService
-	identityMu       sync.Mutex
-	identityCancel   map[string]identityWorker
-	identitySessions map[string]identityConsentSession
-	identitySlots    chan struct{}
-	events           *eventsService
-	traktClient      *http.Client
-	traktUserLocks   sync.Map
-	traktRateMu      sync.Mutex
-	traktRateNext    map[string]time.Time
-	traktHealth      *traktHealthCache
-	automaticCancel  context.CancelFunc
-	automaticKeysMu  sync.Mutex
-	automaticKeys    map[string]*automaticIdentityKey
-	automaticWorkMu  sync.Mutex
-	automaticWork    map[string]map[string]context.CancelFunc
-	autoPriorityMu   sync.Mutex
-	autoPriority     map[string]time.Time
-	backgroundMu     sync.Mutex
-	backgroundClosed bool
-	backgroundWG     sync.WaitGroup
+	cfg                   Config
+	mux                   *http.ServeMux
+	private               *privateState
+	loginAttempts         loginAttemptLimiter
+	metadata              *metadataService
+	segments              *introDBService
+	subtitles             *openSubtitlesService
+	openSubtitlesAccounts openSubtitlesAccountStore
+	discovery             *cinemetaService
+	versions              *iptvVersionsService
+	identityMu            sync.Mutex
+	identityCancel        map[string]identityWorker
+	identitySessions      map[string]identityConsentSession
+	identitySlots         chan struct{}
+	events                *eventsService
+	traktClient           *http.Client
+	traktUserLocks        sync.Map
+	traktRateMu           sync.Mutex
+	traktRateNext         map[string]time.Time
+	traktHealth           *traktHealthCache
+	automaticCancel       context.CancelFunc
+	automaticKeysMu       sync.Mutex
+	automaticKeys         map[string]*automaticIdentityKey
+	automaticWorkMu       sync.Mutex
+	automaticWork         map[string]map[string]context.CancelFunc
+	autoPriorityMu        sync.Mutex
+	autoPriority          map[string]time.Time
+	backgroundMu          sync.Mutex
+	backgroundClosed      bool
+	backgroundWG          sync.WaitGroup
 }
 
 const (
@@ -159,6 +158,7 @@ func New(cfg Config) *API {
 	a.metadata = newMetadataService(cfg)
 	a.segments = newIntroDBService(cfg)
 	a.subtitles = newOpenSubtitlesService(cfg)
+	a.openSubtitlesAccounts = newPostgresOpenSubtitlesAccountStore(cfg.DB)
 	a.events = newEventsService(cfg)
 	a.traktClient = cfg.HTTPClient
 	a.traktHealth = newTraktHealthCache()
@@ -357,6 +357,9 @@ func (a *API) routes() {
 	a.mux.Handle("GET /api/v1/library/items/{contentKey}/state", a.auth(http.HandlerFunc(a.getLibraryItemState)))
 	a.mux.Handle("GET /api/v1/library/watched", a.auth(http.HandlerFunc(a.getLibraryWatched)))
 	a.mux.Handle("PUT /api/v1/library/items/{contentKey}/next-up", a.auth(a.csrf(http.HandlerFunc(a.putLibraryNextUp))))
+	a.mux.Handle("GET /api/v1/integrations/opensubtitles", a.auth(http.HandlerFunc(a.openSubtitlesStatus)))
+	a.mux.Handle("POST /api/v1/integrations/opensubtitles", a.auth(a.csrf(http.HandlerFunc(a.connectOpenSubtitles))))
+	a.mux.Handle("DELETE /api/v1/integrations/opensubtitles", a.auth(a.csrf(http.HandlerFunc(a.disconnectOpenSubtitles))))
 	a.mux.Handle("GET /api/v1/integrations/trakt", a.auth(http.HandlerFunc(a.traktStatus)))
 	a.mux.Handle("POST /api/v1/integrations/trakt/device", a.auth(a.csrf(http.HandlerFunc(a.startTraktDeviceAuthorization))))
 	a.mux.Handle("POST /api/v1/integrations/trakt/device/poll", a.auth(a.csrf(http.HandlerFunc(a.pollTraktDeviceAuthorization))))
@@ -407,6 +410,7 @@ func (a *API) routes() {
 	a.mux.Handle("GET /api/v1/playbacks/{id}/transcode/{generation}/subtitles.vtt", a.auth(http.HandlerFunc(a.serveVODSubtitles)))
 	a.mux.Handle("POST /api/v1/playbacks/{id}/subtitles/search", a.auth(a.csrf(http.HandlerFunc(a.searchExternalSubtitles))))
 	a.mux.Handle("POST /api/v1/playbacks/{id}/subtitles/download", a.auth(a.csrf(http.HandlerFunc(a.downloadExternalSubtitle))))
+	a.mux.Handle("POST /api/v1/playbacks/{id}/subtitles/auto", a.auth(a.csrf(http.HandlerFunc(a.autoExternalSubtitle))))
 	a.mux.Handle("GET /api/v1/media/{playback}/{asset}", a.auth(http.HandlerFunc(a.proxyMedia)))
 	a.mux.Handle("HEAD /api/v1/media/{playback}/{asset}", a.auth(http.HandlerFunc(a.proxyMedia)))
 }
