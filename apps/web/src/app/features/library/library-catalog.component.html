@@ -146,6 +146,9 @@
   @if (host.favoriteActionError()) {
     <div class="inline-error" role="alert">{{ host.favoriteActionError() }} <button type="button" (click)="host.favoriteActionError.set('')">Cerrar</button></div>
   }
+  @if (actionError(); as message) {
+    <div class="inline-error" role="alert">{{ message }} <button type="button" (click)="dismissActionError()">Cerrar</button></div>
+  }
 
   @if (host.busy()) {
     <div class="loading-grid" [class.live-loading-grid]="host.section() === 'live'" aria-hidden="true">
@@ -221,7 +224,7 @@
     } @else {
       <div class="media-grid">
         @for (item of host.visibleCatalogItems(); track item.kind + ':' + item.id + ':' + item.categoryId; let i = $index) {
-          <article class="media-card">
+          <article class="media-card" (contextmenu)="openCardContextMenu($event, item)">
             <a class="poster" [routerLink]="host.itemUrl(item)" [state]="host.contentNavigationState(item.kind + ':' + item.id)" [attr.data-content-key]="item.kind + ':' + item.id" (click)="host.rememberCatalogContext($event, item.kind + ':' + item.id)" [attr.aria-label]="(item.kind === 'series' ? 'Ver episodios de ' : 'Abrir ficha de ') + host.displayTitle(item.title, item.kind)">
               @if (item.variantCount && item.variantCount > 1) { <span class="poster-variants">{{ item.variantCount }} versiones</span> }
               @if (host.qualityLabel(item); as quality) { <span class="poster-quality">{{ quality }}</span> }
@@ -230,11 +233,11 @@
                 <img class="poster-art" [src]="item.imageUrl" [alt]="'Imagen de ' + host.displayTitle(item.title, item.kind)" loading="lazy" decoding="async" (error)="host.showPosterFallback($event, item.fallbackImageUrl)">
               }
             </a>
+            <button type="button" class="media-card-more" [class.is-active]="isMenuOpen(item)" [attr.aria-label]="'Acciones de ' + host.displayTitle(item.title, item.kind)" aria-haspopup="dialog" [attr.aria-expanded]="isMenuOpen(item)" (click)="openCardMenu($event, item)">
+              <svg aria-hidden="true"><use href="/icons.svg#more"/></svg>
+            </button>
             <div class="media-meta">
               <strong [title]="host.displayTitle(item.title, item.kind)">{{ host.displayTitle(item.title, item.kind) }}</strong>
-              @if (item.kind !== 'series') {
-                <button class="favorite" [class.active]="host.isFavorite(item.contentKey)" [disabled]="!item.contentKey || host.favoriteBusy(item.contentKey)" [attr.aria-busy]="host.favoriteBusy(item.contentKey) ? 'true' : null" [attr.aria-label]="host.isFavorite(item.contentKey) ? 'Quitar de mi lista' : 'Añadir a mi lista'" (click)="host.toggleFavorite(item)"><svg aria-hidden="true"><use [attr.href]="host.isFavorite(item.contentKey) ? '/icons.svg#heart-fill' : '/icons.svg#heart'"/></svg></button>
-              }
             </div>
             <small class="media-sub">{{ host.categoryName(item.categoryId) }} <span aria-hidden="true">·</span> {{ host.languageName(item.language) }}</small>
           </article>
@@ -272,3 +275,92 @@
   }
   <div #catalogSentinel class="catalog-sentinel" aria-hidden="true"></div>
 </section>
+
+@if (menuItem(); as item) {
+  @if (menuMode() === 'sheet') {
+    <div class="progress-menu-backdrop" aria-hidden="true" (click)="$event.stopPropagation(); closeMenu(true)"></div>
+  }
+  <div class="progress-menu"
+       [class.is-sheet]="menuMode() === 'sheet'"
+       [class.is-pointer]="menuMode() === 'pointer'"
+       [style.left.px]="menuMode() === 'pointer' ? menuPosition().x : null"
+       [style.top.px]="menuMode() === 'pointer' ? menuPosition().y : null"
+       role="dialog"
+       [attr.aria-modal]="menuMode() === 'sheet' ? 'true' : null"
+       [attr.aria-label]="'Acciones de ' + host.displayTitle(item.title, item.kind)"
+       tabindex="-1"
+       (click)="$event.stopPropagation()"
+       (contextmenu)="$event.preventDefault(); $event.stopPropagation()">
+    <header class="progress-menu-head">
+      <div class="progress-menu-title">
+        <p class="progress-menu-eyebrow">Acciones</p>
+        <strong>{{ host.displayTitle(item.title, item.kind) }}</strong>
+        <small>{{ item.kind === 'series' ? 'Serie' : 'Película' }}</small>
+      </div>
+      <button type="button" class="progress-menu-close" aria-label="Cerrar" (click)="closeMenu(true)">
+        <svg aria-hidden="true"><use href="/icons.svg#close"/></svg>
+      </button>
+    </header>
+    <div class="progress-menu-body">
+      <button class="progress-menu-item progress-menu-primary" type="button" (click)="triggerDetails($event, item)">
+        <svg aria-hidden="true"><use href="/icons.svg#info"/></svg><span>Ver más detalles</span>
+      </button>
+      @if (item.kind === 'movie') {
+        @if (!item.contentKey) {
+          <p class="progress-menu-note">Este título no tiene clave de catálogo disponible. Actualiza el catálogo para guardar acciones.</p>
+        } @else {
+          <div class="progress-menu-divider" aria-hidden="true"></div>
+          @if (host.libraryStateLoading(item.contentKey) && !host.libraryStateFor(item.contentKey)) {
+            <p class="progress-menu-loading" role="status"><span class="loader" aria-hidden="true"></span><span>Cargando estado…</span></p>
+          }
+          @if (host.libraryStateError(item.contentKey); as message) {
+            <p class="library-state-error" role="alert">{{ message }} <button type="button" (click)="retryLibraryState($event, item)">Reintentar</button></p>
+          }
+          @if (host.libraryStateFor(item.contentKey); as state) {
+            <div class="progress-menu-status">
+              <span class="progress-menu-status-dot" [class.is-watched]="state.watched" [class.is-hidden]="state.hidden" aria-hidden="true"></span>
+              <div>
+                <p class="progress-menu-state-label">{{ host.libraryStateLabel(state) }}</p>
+                @if (state.syncStatus === 'pending' || state.syncStatus === 'failed') {
+                  <p class="progress-menu-sync" [class.is-pending]="state.syncStatus === 'pending'" [class.is-failed]="state.syncStatus === 'failed'">{{ host.librarySyncDescription(state) }}</p>
+                }
+              </div>
+            </div>
+          }
+          <div class="progress-menu-divider" aria-hidden="true"></div>
+          <div class="progress-menu-actions">
+            @if (host.libraryStateFor(item.contentKey); as state) {
+              <button class="progress-menu-item" type="button" (click)="triggerWatched($event, item)" [disabled]="host.libraryActionBusy(item.contentKey)">
+                <svg aria-hidden="true"><use [attr.href]="state.watched ? '/icons.svg#eye-off' : '/icons.svg#check'"/></svg>
+                <span>{{ host.libraryActionBusy(item.contentKey) ? 'Guardando…' : state.watched ? 'Marcar como no vista' : 'Marcar como vista' }}</span>
+              </button>
+            }
+            <button class="progress-menu-item" type="button" (click)="triggerFavorite($event, item)" [disabled]="host.favoriteBusy(item.contentKey)">
+              <svg aria-hidden="true"><use [attr.href]="host.isFavorite(item.contentKey) ? '/icons.svg#heart-fill' : '/icons.svg#heart'"/></svg>
+              <span>{{ host.favoriteBusy(item.contentKey) ? 'Guardando…' : host.isFavorite(item.contentKey) ? 'Quitar de favoritos' : 'Añadir a favoritos' }}</span>
+            </button>
+          </div>
+          @if (host.libraryActionBusy(item.contentKey) || host.favoriteBusy(item.contentKey)) {
+            <p class="progress-menu-busy" role="status">Guardando la decisión…</p>
+          }
+          @if (host.libraryActionError(item.contentKey); as message) { <p class="library-state-error" role="alert">{{ message }}</p> }
+        }
+      } @else {
+        <div class="progress-menu-divider" aria-hidden="true"></div>
+        <div class="progress-menu-actions">
+          <button class="progress-menu-item" type="button" (click)="triggerSeriesWatched($event, item)" [disabled]="host.seriesWatchBusy(item)">
+            <svg aria-hidden="true"><use href="/icons.svg#check"/></svg>
+            <span>{{ host.seriesWatchBusy(item) ? 'Guardando…' : 'Marcar como vista' }}</span>
+          </button>
+          <button class="progress-menu-item" type="button" (click)="triggerFavorite($event, item)" [disabled]="host.seriesFollowBusy(item)">
+            <svg aria-hidden="true"><use [attr.href]="host.seriesFollowFor(item) ? '/icons.svg#heart-fill' : '/icons.svg#heart'"/></svg>
+            <span>{{ host.seriesFollowBusy(item) ? 'Guardando…' : host.seriesFollowFor(item) ? 'Quitar de favoritos' : 'Añadir a favoritos' }}</span>
+          </button>
+        </div>
+        <p class="progress-menu-note">«Marcar como vista» marca como vistos los episodios disponibles de la serie.</p>
+        @if (host.seriesFollowActionError(item); as message) { <p class="library-state-error" role="alert">{{ message }}</p> }
+        @if (host.seriesWatchError(item); as message) { <p class="library-state-error" role="alert">{{ message }}</p> }
+      }
+    </div>
+  </div>
+}

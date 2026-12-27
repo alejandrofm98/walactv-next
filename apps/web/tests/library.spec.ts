@@ -117,7 +117,7 @@ async function mock(page: Page, eventsBase = new Date()) {
     if (path.endsWith('/guide')) return route.fulfill({ json: guide });
     return route.fulfill({ json: {
       user: { id: '1', username: 'Demo', role: 'user' }, csrfToken: crypto.randomUUID(), sources: [source], contractVersion: 1,
-      capabilities: ['sports-events', 'live-playback-diagnostics', 'admin-users', 'cinemeta-discovery', 'library-item-state',
+      capabilities: ['sports-events', 'live-playback-diagnostics', 'admin-users', 'cinemeta-discovery', 'library-item-state', 'library-bulk-actions',
         'live-channel-navigation', 'live-guide-batch', 'm3u-playlist-sources', 'per-user-xtream-provider', 'series-follows', 'unified-vod-catalog'],
       status: 'ready', counts: { movie: 3, series: 3, live: 3 }, categories: [{ id: '1', name: 'Drama' }],
       languages: [{ id: 'es', code: 'es-ES', name: 'Español', catalogLanguage: 'es' }], language: 'es-ES',
@@ -889,5 +889,139 @@ test('reproductor móvil: más controles con velocidad, volumen y versiones', as
   await expect(sheet).toHaveCount(0);
   await expect(more).toBeFocused();
   await expect(page.locator('.vod-controls-dock')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('Películas: menú de acciones de tarjeta sin corazón', async ({ page }) => {
+  const { errors } = await mock(page);
+  let favorites: Array<{ id: string; contentKey: string; title: string; kind: string }> = [];
+  const stateWrites: string[] = [];
+  let movieState = {
+    contentKey: 'movie:1', kind: 'movie', action: null as string | null, watched: false, hidden: false,
+    sequence: 0, updatedAt: null as string | null, syncStatus: 'not_applicable',
+  };
+  await page.route('**/api/v1/favorites', route => {
+    if (route.request().method() === 'POST') {
+      const body = route.request().postDataJSON();
+      const favorite = { id: 'fav-1', contentKey: body.contentKey, title: body.title, kind: body.kind };
+      favorites = [favorite];
+      return route.fulfill({ status: 201, json: favorite });
+    }
+    return route.fulfill({ json: { favorites } });
+  });
+  await page.route('**/api/v1/library/items/*/state', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: movieState });
+    const body = route.request().postDataJSON();
+    stateWrites.push(body.action);
+    movieState = {
+      ...movieState, action: body.action, watched: body.action === 'watched',
+      sequence: movieState.sequence + 1, updatedAt: new Date().toISOString(),
+    };
+    return route.fulfill({ json: movieState });
+  });
+
+  await page.goto('/peliculas');
+  const card = page.locator('.media-card').first();
+  await expect(card.locator('.favorite')).toHaveCount(0);
+  const more = card.locator('.media-card-more');
+  await expect(more).toHaveAttribute('aria-label', 'Acciones de Horizonte');
+  await more.click();
+  const menu = page.locator('.progress-menu');
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('button', { name: 'Ver más detalles' })).toBeVisible();
+  await expect(menu.getByText('No visto', { exact: true })).toBeVisible();
+  await expect(menu.getByRole('button', { name: 'Marcar como vista' })).toBeVisible();
+
+  await menu.getByRole('button', { name: 'Añadir a favoritos' }).click();
+  await expect(menu).toHaveCount(0);
+  await expect(page.locator('.toast')).toContainText('Añadido a Mi lista.');
+  await more.click();
+  await expect(menu.getByRole('button', { name: 'Quitar de favoritos' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(more).toBeFocused();
+
+  await more.click();
+  await menu.getByRole('button', { name: 'Marcar como vista' }).click();
+  await expect.poll(() => stateWrites).toEqual(['watched']);
+  await expect(page.locator('.toast')).toContainText('Marcado como visto.');
+  await more.click();
+  await expect(menu.getByText('Visto', { exact: true })).toBeVisible();
+  await expect(menu.getByRole('button', { name: 'Marcar como no vista' })).toBeVisible();
+
+  await menu.getByRole('button', { name: 'Ver más detalles' }).click();
+  await expect(page.locator('.detail-page')).toBeVisible();
+  await expect(page).toHaveURL(/\/peliculas\/horizonte-1\?o=/);
+  expect(errors).toEqual([]);
+});
+
+test('Series: menú de acciones de tarjeta para favoritos, vista y detalles', async ({ page }) => {
+  const { errors } = await mock(page);
+  const seriesItem: CatalogItem = {
+    id: '1', title: 'Horizonte', kind: 'series', language: 'es-es', containerExtension: 'mkv',
+    categoryId: '1', categoryName: 'Drama', contentKey: 'series:1',
+  };
+  let follows: Array<Record<string, unknown>> = [];
+  const bulkBodies: Array<{ action: string; contentKeys: string[] }> = [];
+  await page.route('**/api/v1/sources/a/items/series/1', route => route.fulfill({ json: seriesItem }));
+  await page.route('**/api/v1/sources/a/items/series/1/versions*', route => route.fulfill({ json: {
+    items: [seriesItem], nextCursor: '', hasMore: false, partial: false, status: 'ready',
+  } }));
+  await page.route('**/api/v1/sources/a/series/1/episodes', route => route.fulfill({ json: {
+    episodes: [
+      { id: '11', title: 'Piloto', season: 1, episode: 1, containerExtension: 'mkv', contentKey: 'episode:11' },
+      { id: '12', title: 'Segundo', season: 1, episode: 2, containerExtension: 'mkv', contentKey: 'episode:12' },
+    ],
+    states: {},
+  } }));
+  await page.route('**/api/v1/series-follows', route => {
+    if (route.request().method() === 'POST') {
+      const body = route.request().postDataJSON();
+      const follow = {
+        id: 'follow-1', sourceId: body.sourceId, sourceLabel: 'Demo', seriesId: body.seriesId,
+        contentKey: 'series:1', title: 'Horizonte', availability: 'available',
+        createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+      };
+      follows = [follow];
+      return route.fulfill({ status: 201, json: follow });
+    }
+    return route.fulfill({ json: { follows } });
+  });
+  await page.route('**/api/v1/library/items/bulk-state', route => {
+    const body = route.request().postDataJSON();
+    bulkBodies.push(body);
+    return route.fulfill({ json: {
+      action: 'watched', contentKeys: body.contentKeys, updatedAt: new Date().toISOString(),
+      states: body.contentKeys.map((contentKey: string) => ({
+        contentKey, kind: 'episode', action: 'watched', watched: true, hidden: false,
+        sequence: 1, updatedAt: new Date().toISOString(), syncStatus: 'not_applicable',
+      })),
+    } });
+  });
+
+  await page.goto('/series');
+  const card = page.locator('.media-card').first();
+  await expect(card.locator('.favorite')).toHaveCount(0);
+  const more = card.locator('.media-card-more');
+  await more.click();
+  const menu = page.locator('.progress-menu');
+  await expect(menu.getByRole('button', { name: 'Ver más detalles' })).toBeVisible();
+  await expect(menu.getByRole('button', { name: 'Marcar como vista' })).toBeVisible();
+  await expect(menu.getByRole('button', { name: 'Añadir a favoritos' })).toBeVisible();
+
+  await menu.getByRole('button', { name: 'Añadir a favoritos' }).click();
+  await expect.poll(() => follows.length).toBe(1);
+  await expect(page.locator('.toast')).toContainText('Serie añadida a Mi lista.');
+  await more.click();
+  await expect(menu.getByRole('button', { name: 'Quitar de favoritos' })).toBeVisible();
+
+  await menu.getByRole('button', { name: 'Marcar como vista' }).click();
+  await expect.poll(() => bulkBodies.length).toBe(1);
+  expect(bulkBodies[0]).toEqual({ action: 'watched', contentKeys: ['episode:11', 'episode:12'] });
+  await expect(page.locator('.toast')).toContainText('Serie marcada como vista (2 episodios).');
+  await more.click();
+  await menu.getByRole('button', { name: 'Ver más detalles' }).click();
+  await expect(page.locator('.detail-page')).toBeVisible();
+  await expect(page).toHaveURL(/\/series\/horizonte-1\?o=/);
   expect(errors).toEqual([]);
 });

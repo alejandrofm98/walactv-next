@@ -367,6 +367,8 @@ export class LibraryComponent implements OnInit {
   readonly seriesFollowsError = signal('');
   readonly seriesFollowBusyKeys = signal<Record<string, boolean>>({});
   readonly seriesFollowActionErrors = signal<Record<string, string>>({});
+  readonly seriesWatchBusyKeys = signal<Record<string, boolean>>({});
+  readonly seriesWatchErrors = signal<Record<string, string>>({});
   readonly seriesOpeningKeys = signal<Record<string, boolean>>({});
   readonly seriesContinuations = signal<Record<string, SeriesContinuation>>({});
   readonly seriesContinuationLoadingKeys = signal<Record<string, boolean>>({});
@@ -1431,15 +1433,20 @@ export class LibraryComponent implements OnInit {
     } catch { return null; }
   }
 
-  rememberCatalogContext(event: MouseEvent, focusKey: string): void {
-    const target = event.currentTarget as HTMLAnchorElement;
-    if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || !target?.href) return;
+  private rememberCatalogNavigationContext(focusKey: string): Record<string, unknown> {
     this.catalogLinkScrollY = window.scrollY;
     this.viewState.catalogReturnScrollY.set(Math.round(window.scrollY));
     const state = this.contentNavigationState(focusKey);
     const context = state['catalogContext'] as CatalogNavigationContext | undefined;
     if (context) context.scrollY = Math.round(window.scrollY);
     window.history.replaceState({ ...window.history.state, ...state }, '', window.location.href);
+    return state;
+  }
+
+  rememberCatalogContext(event: MouseEvent, focusKey: string): void {
+    const target = event.currentTarget as HTMLAnchorElement;
+    if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || !target?.href) return;
+    this.rememberCatalogNavigationContext(focusKey);
   }
 
   private restorePendingCatalogScroll(): void {
@@ -1692,6 +1699,18 @@ export class LibraryComponent implements OnInit {
       await this.router.navigateByUrl(target, { state: this.contentNavigationState(item.kind + ':' + item.id) });
     } catch {
       this.error.set('No se pudo abrir el resultado.');
+    }
+  }
+
+  async openCatalogDetail(item: CatalogItem): Promise<void> {
+    const source = this.source();
+    if (!source) return;
+    const state = this.rememberCatalogNavigationContext(item.kind + ':' + item.id);
+    try {
+      const target = await this.contentRoutes.item(source, item);
+      await this.router.navigateByUrl(target, { state });
+    } catch {
+      this.error.set('No se pudo abrir la ficha del título.');
     }
   }
 
@@ -2193,7 +2212,7 @@ export class LibraryComponent implements OnInit {
       : { sourceType: 'xtream' as const, serverUrl: this.providerServerUrl.trim(), username: this.providerUsername, password: this.providerPassword };
     this.busy.set(true); this.error.set('');
     this.api.connect(payload).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-      next: source => { this.cancelSavedLiveChannels(); this.providerSourceType = 'xtream'; this.providerServerUrl = ''; this.providerUsername = ''; this.providerPassword = ''; this.providerPlaylistUrl = ''; this.providerMaxConnections = 1; this.sourceMaxConnectionsError.set(''); this.sourceMaxConnectionsNotice.set(''); this.viewState.setSourceId(source.id); this.resetHomeForSource(); this.languages.set([]); this.catalogStatus.set(null); this.contentUrls.set({}); this.favorites.set([]); this.progress.set([]); this.libraryStates.set({}); this.watchedMovieKeys.set(new Set()); this.seriesFollows.set([]); this.seriesFollowsLoaded.set(false); this.source.set(source); this.sources.set([source]); this.notice.set(source.label === 'Lista M3U' ? 'Lista M3U conectada.' : 'Cuenta conectada.'); const section = this.section(); if (section === 'home') { this.loadProgress(true); this.loadHome(); this.loadFavorites(); } else { if (section === 'live' || section === 'movie' || section === 'series') this.applyDefaultCatalogLanguage(); else this.catalogLanguageAuto = false; this.loadCatalog(); this.loadLibrary(true); } this.pollCatalogStatus(); },
+      next: source => { this.cancelSavedLiveChannels(); this.providerSourceType = 'xtream'; this.providerServerUrl = ''; this.providerUsername = ''; this.providerPassword = ''; this.providerPlaylistUrl = ''; this.providerMaxConnections = 1; this.sourceMaxConnectionsError.set(''); this.sourceMaxConnectionsNotice.set(''); this.viewState.setSourceId(source.id); this.resetHomeForSource(); this.languages.set([]); this.catalogStatus.set(null); this.contentUrls.set({}); this.favorites.set([]); this.progress.set([]); this.libraryStates.set({}); this.watchedMovieKeys.set(new Set()); this.seriesFollows.set([]); this.seriesFollowsLoaded.set(false); this.seriesWatchBusyKeys.set({}); this.seriesWatchErrors.set({}); this.source.set(source); this.sources.set([source]); this.notice.set(source.label === 'Lista M3U' ? 'Lista M3U conectada.' : 'Cuenta conectada.'); const section = this.section(); if (section === 'home') { this.loadProgress(true); this.loadHome(); this.loadFavorites(); } else { if (section === 'live' || section === 'movie' || section === 'series') this.applyDefaultCatalogLanguage(); else this.catalogLanguageAuto = false; this.loadCatalog(); this.loadLibrary(true); } this.pollCatalogStatus(); },
       error: err => { this.providerPassword = ''; this.error.set(this.safeMessage(err, payload.sourceType === 'm3u' ? 'No se pudo conectar. Revisa la URL de la lista.' : 'No se pudo conectar. Revisa el servidor y las credenciales.')); this.busy.set(false); },
       complete: () => this.busy.set(false),
     });
@@ -2233,7 +2252,7 @@ export class LibraryComponent implements OnInit {
         this.seriesFollows.update(follows => follows.filter(follow => follow.sourceId !== source.id));
         this.seriesContinuations.update(values => { const next = { ...values }; for (const id of removedFollowIDs) delete next[id]; return next; });
         this.cancelSavedLiveChannels(); this.source.set(null); this.sources.set([]); this.viewState.setSourceId(null); this.resetHomeForSource(); this.languages.set([]); this.catalogStatus.set(null); this.sourceMaxConnectionsError.set(''); this.sourceMaxConnectionsNotice.set('');
-        this.favorites.set([]); this.progress.set([]); this.libraryStates.set({}); this.watchedMovieKeys.set(new Set()); this.libraryActionErrors.set({}); this.libraryStateErrors.set({}); this.seriesFollows.set([]); this.seriesFollowsLoaded.set(false); this.contentUrls.set({});
+        this.favorites.set([]); this.progress.set([]); this.libraryStates.set({}); this.watchedMovieKeys.set(new Set()); this.libraryActionErrors.set({}); this.libraryStateErrors.set({}); this.seriesFollows.set([]); this.seriesFollowsLoaded.set(false); this.seriesWatchBusyKeys.set({}); this.seriesWatchErrors.set({}); this.contentUrls.set({});
         this.notice.set('Fuente guardada eliminada.');
       },
       error: err => { this.error.set(this.safeMessage(err, 'No se pudo eliminar la fuente.')); this.busy.set(false); },
@@ -4345,6 +4364,7 @@ export class LibraryComponent implements OnInit {
           this.seriesFollows.update(follows => follows.filter(follow => follow.id !== current.id));
           this.seriesContinuations.update(values => { const next = { ...values }; delete next[current.id]; return next; });
           this.seriesFollowsLoaded.set(true);
+          this.notice.set('Serie quitada de Mi lista.');
         },
         error: fail,
         complete,
@@ -4355,10 +4375,69 @@ export class LibraryComponent implements OnInit {
       next: follow => {
         this.seriesFollows.update(follows => [...follows.filter(existing => existing.id !== follow.id && this.seriesFollowKey(existing) !== key), follow]);
         this.seriesFollowsLoaded.set(true);
+        this.notice.set('Serie añadida a Mi lista.');
       },
       error: fail,
       complete,
     });
+  }
+  private seriesWatchKey(item: CatalogItem): string {
+    return `${this.source()?.id || ''}:${item.id}`;
+  }
+  seriesWatchBusy(item: CatalogItem): boolean { return !!this.seriesWatchBusyKeys()[this.seriesWatchKey(item)]; }
+  seriesWatchError(item: CatalogItem): string { return this.seriesWatchErrors()[this.seriesWatchKey(item)] || ''; }
+  async markSeriesWatchedFromCatalog(item: CatalogItem): Promise<void> {
+    if (item.kind !== 'series') return;
+    const source = this.source();
+    const key = this.seriesWatchKey(item);
+    if (!source || this.seriesWatchBusy(item)) return;
+    this.seriesWatchBusyKeys.update(values => ({ ...values, [key]: true }));
+    this.seriesWatchErrors.update(values => ({ ...values, [key]: '' }));
+    const sourceId = source.id;
+    try {
+      if (!this.runtimeSupports('library-bulk-actions')) {
+        this.seriesWatchErrors.update(values => ({ ...values, [key]: 'La API necesita actualizarse para marcar los episodios como vistos.' }));
+        return;
+      }
+      const payload = await firstValueFrom(this.api.episodes(sourceId, item.id));
+      if (this.source()?.id !== sourceId) return;
+      if (payload.states) this.libraryStates.update(values => ({ ...values, ...payload.states }));
+      const episodes = (payload.episodes || []).filter(episode => !!episode.contentKey);
+      if (!episodes.length) {
+        this.seriesWatchErrors.update(values => ({ ...values, [key]: 'La serie no tiene episodios disponibles para marcar como vistos.' }));
+        return;
+      }
+      const pending = episodes.map(episode => episode.contentKey!).filter(contentKey => !payload.states?.[contentKey]?.watched);
+      if (!pending.length) {
+        this.notice.set('La serie ya está marcada como vista.');
+        return;
+      }
+      const updated: LibraryItemState[] = [];
+      for (let index = 0; index < pending.length; index += 400) {
+        const result = await firstValueFrom(this.api.setLibraryItemsState(pending.slice(index, index + 400), 'watched'));
+        if (this.source()?.id !== sourceId) return;
+        const states = result.states || [];
+        updated.push(...states);
+        this.libraryStates.update(values => {
+          const next = { ...values };
+          for (const state of states) if (state?.contentKey) next[state.contentKey] = state;
+          return next;
+        });
+      }
+      this.loadProgress(true);
+      const count = updated.length || pending.length;
+      const failed = updated.filter(state => state.syncStatus === 'failed').length;
+      const syncPending = updated.filter(state => state.syncStatus === 'pending').length;
+      let message = `Serie marcada como vista (${count} ${count === 1 ? 'episodio' : 'episodios'}).`;
+      if (failed) message += ` ${failed} no se ${failed === 1 ? 'pudo' : 'pudieron'} enviar a Trakt.`;
+      else if (syncPending) message += ' Sincronización con Trakt pendiente.';
+      this.notice.set(message);
+    } catch (err) {
+      if (this.source()?.id !== sourceId) return;
+      this.seriesWatchErrors.update(values => ({ ...values, [key]: this.safeMessage(err, 'No se pudo marcar la serie como vista.') }));
+    } finally {
+      this.seriesWatchBusyKeys.update(values => { const next = { ...values }; delete next[key]; return next; });
+    }
   }
   unfollowSeries(follow: SeriesFollow): void {
     if (!this.runtimeSupports('series-follows')) return;
@@ -4370,6 +4449,7 @@ export class LibraryComponent implements OnInit {
       next: () => {
         this.seriesFollows.update(follows => follows.filter(item => item.id !== follow.id));
         this.seriesContinuations.update(values => { const next = { ...values }; delete next[follow.id]; return next; });
+        this.notice.set('Serie quitada de Mi lista.');
       },
       error: err => {
         this.seriesFollowActionErrors.update(values => ({ ...values, [key]: this.safeMessage(err, 'No se pudo dejar de seguir la serie.') }));
@@ -4728,6 +4808,8 @@ export class LibraryComponent implements OnInit {
         }
         this.libraryStates.update(values => ({ ...values, [contentKey]: state }));
         this.libraryStateErrors.update(values => ({ ...values, [contentKey]: '' }));
+        if (action === 'watched') this.notice.set('Marcado como visto.');
+        else if (action === 'unwatched') this.notice.set('Marcado como no visto.');
         this.loadProgress(true);
       },
       error: err => {
