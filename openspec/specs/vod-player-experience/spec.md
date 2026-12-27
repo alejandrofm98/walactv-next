@@ -61,14 +61,14 @@ El reproductor SHALL conservar la sincronía de los cues WebVTT embebidos tras s
 - **THEN** los cues quedan alineados con la nueva posición lógica y la pista sintética se reconcilia por etiqueta aunque el navegador cambie la lista de pistas
 
 ### Requirement: Subtítulos externos por usuario
-El sistema SHALL permitir conectar y desconectar una cuenta de OpenSubtitles por usuario, como Trakt, guardando usuario y contraseña cifrados con AAD de usuario; el servidor SHALL usar solo `OPENSUBTITLES_API_KEY` como clave de aplicación, validar propiedad, límites y hosts oficiales, no persistir archivos de subtítulos ni exponer credenciales, y el reproductor SHALL superponerlos sobre reproducción directa o convertida.
+El sistema SHALL permitir conectar y desconectar una cuenta de OpenSubtitles por usuario, como Trakt, guardando usuario, contraseña y clave API personal cifrados con AAD de usuario; SHALL validar propiedad, límites y hosts oficiales, no persistir archivos de subtítulos ni exponer credenciales, y el reproductor SHALL superponerlos sobre reproducción directa o convertida.
 
 #### Scenario: Cuenta conectada por usuario
-- **WHEN** un usuario conecta credenciales válidas de OpenSubtitles en Ajustes → Cuenta
+- **WHEN** un usuario conecta su cuenta y su clave API de OpenSubtitles en Ajustes → Cuenta
 - **THEN** se guardan cifradas solo para su cuenta y las peticiones de búsqueda/descarga usan su token en memoria; otro usuario no las comparte
 
 #### Scenario: Búsqueda sin integración o cuenta
-- **WHEN** falta `OPENSUBTITLES_API_KEY` o el usuario no ha conectado su cuenta
+- **WHEN** el usuario no ha conectado su cuenta de OpenSubtitles
 - **THEN** la API responde con un error accionable o estado desactivado y la reproducción actual continúa sin cambios
 
 #### Scenario: Subtítulo externo seleccionado

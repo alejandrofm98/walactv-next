@@ -3584,7 +3584,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
       if (generation !== this.externalSearchGeneration || this.closing || this.playback()?.id !== playback.id) return;
       const code = error instanceof HttpErrorResponse ? error.error?.error?.code : '';
       if (code === 'SUBTITLES_DISABLED' || (error instanceof HttpErrorResponse && error.status === 503)) this.externalSearchMessage.set('OpenSubtitles no está configurado en esta instalación.');
-      else if (code === 'OPENSUBTITLES_NOT_CONNECTED' || code === 'OPENSUBTITLES_REAUTH') this.externalSearchMessage.set('Conecta tu cuenta de OpenSubtitles en Ajustes → Cuenta.');
+      else if (code === 'OPENSUBTITLES_NOT_CONNECTED' || code === 'OPENSUBTITLES_REAUTH' || code === 'OPENSUBTITLES_KEY_REQUIRED') this.externalSearchMessage.set('Conecta tu cuenta de OpenSubtitles en Ajustes → Cuenta.');
       else if (code === 'SUBTITLES_QUOTA') this.externalSearchMessage.set('OpenSubtitles ha limitado las consultas. Inténtalo de nuevo más tarde.');
       else this.externalSearchMessage.set('No se pudo consultar OpenSubtitles. Inténtalo de nuevo más tarde.');
     } finally {
@@ -3624,7 +3624,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
       const code = error instanceof HttpErrorResponse ? error.error?.error?.code : '';
       if (code === 'SUBTITLES_QUOTA') this.externalSearchMessage.set('OpenSubtitles ha agotado la cuota de descargas diaria. Inténtalo de nuevo más tarde.');
       else if (code === 'SUBTITLES_DISABLED') this.externalSearchMessage.set('OpenSubtitles no está configurado en esta instalación.');
-      else if (code === 'OPENSUBTITLES_NOT_CONNECTED' || code === 'OPENSUBTITLES_REAUTH') this.externalSearchMessage.set('Conecta tu cuenta de OpenSubtitles en Ajustes → Cuenta.');
+      else if (code === 'OPENSUBTITLES_NOT_CONNECTED' || code === 'OPENSUBTITLES_REAUTH' || code === 'OPENSUBTITLES_KEY_REQUIRED') this.externalSearchMessage.set('Conecta tu cuenta de OpenSubtitles en Ajustes → Cuenta.');
       else if (code === 'SUBTITLE_CANDIDATE_EXPIRED') this.externalSearchMessage.set('La búsqueda ha caducado. Vuelve a buscar subtítulos.');
       else this.externalSearchMessage.set('No se pudieron descargar los subtítulos. Prueba con otro resultado.');
     } finally {

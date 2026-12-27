@@ -37,7 +37,6 @@ type Config struct {
 	TraktEncryptionKey       []byte
 	VODTranscodingEnabled    bool
 	VODTempDir               string // Internal override used by isolated tests; production defaults to the API-owned tmpfs.
-	OpenSubtitlesAPIKey      string
 	OpenSubtitlesBaseURL     string // Internal override used by isolated tests; production uses the public OpenSubtitles API.
 	DisableBackgroundWorkers bool   // Internal override for tests that exercise handlers without scheduler side effects.
 }

@@ -7,7 +7,7 @@ La integración con OpenSubtitles se configuraba con credenciales globales del s
 ## What Changes
 
 - Añadir conexión/desconexión por usuario con `GET/POST/DELETE /api/v1/integrations/opensubtitles`, migración aditiva `035_opensubtitles_accounts.sql`, cifrado AES-256-GCM por usuario con `IPTV_ENCRYPTION_KEY`, verificación de login y tokens solo en memoria.
-- Mantener únicamente `OPENSUBTITLES_API_KEY` como variable de servidor (clave de aplicación); eliminar usuario/contraseña globales.
+- Eliminar por completo las credenciales globales de servidor: cada usuario introduce su clave API, usuario y contraseña en Ajustes, cifrados por usuario.
 - Añadir `POST /api/v1/playbacks/{id}/subtitles/auto`: elige un subtítulo del idioma preferido y reutiliza una caché acotada por usuario+identidad de película/episodio+idioma para versiones o pistas de audio del mismo capítulo.
 - El reproductor intenta la carga automática al iniciar una película o episodio sin subtítulo activo y conserva la búsqueda manual en el menú de pistas.
 - Añadir la tarjeta de conexión OpenSubtitles en Ajustes → Cuenta similar a Trakt.

@@ -47,7 +47,6 @@ El usuario creará y cargará valores nuevos solo en la configuración privada d
 | `IPTV_EPG_URLS` | Opcional: CSV de hasta 8 URLs XMLTV públicas (`xml` o `xml.gz`) para la guía externa de directo Xtream; vacío desactiva la guía externa |
 | `API_REPLICAS` | Mantener `1` |
 | `VOD_TRANSCODING_ENABLED` | Mantener `false` hasta medir recursos del servidor |
-| `OPENSUBTITLES_API_KEY` | Opcional; clave de aplicación de OpenSubtitles para subtítulos externos. Cada usuario conecta su cuenta desde Ajustes → Cuenta. Puede quedar vacía para desactivar la integración. |
 | `TMDB_API_TOKEN` | Opcional; runtime de API únicamente |
 | `TRAKT_CLIENT_ID` | Opcional; runtime de API únicamente para vincular Trakt |
 | `TRAKT_ENCRYPTION_KEY` | Opcional junto a `TRAKT_CLIENT_ID`; base64 de exactamente 32 bytes, estable y recuperable |

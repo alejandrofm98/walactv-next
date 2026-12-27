@@ -165,8 +165,8 @@ export class ApiService {
     return this.http.post<ExternalSubtitleAuto>(`${BASE}/playbacks/${encodeURIComponent(id)}/subtitles/auto`, {}, { headers: this.writeHeaders });
   }
   opensubtitlesStatus(): Observable<OpenSubtitlesStatus> { return this.http.get<OpenSubtitlesStatus>(`${BASE}/integrations/opensubtitles`); }
-  connectOpenSubtitles(username: string, password: string): Observable<OpenSubtitlesStatus> {
-    return this.http.post<OpenSubtitlesStatus>(`${BASE}/integrations/opensubtitles`, { username, password }, { headers: this.writeHeaders });
+  connectOpenSubtitles(username: string, password: string, apiKey = ''): Observable<OpenSubtitlesStatus> {
+    return this.http.post<OpenSubtitlesStatus>(`${BASE}/integrations/opensubtitles`, { username, password, ...(apiKey ? { apiKey } : {}) }, { headers: this.writeHeaders });
   }
   disconnectOpenSubtitles(): Observable<void> { return this.http.delete<void>(`${BASE}/integrations/opensubtitles`, { headers: this.writeHeaders }); }
   transcodePlayback(id: string, offsetSeconds: number, selection?: { trackRevision?: string; audioTrackId?: string; subtitleTrackId?: string; durationSeconds?: number }): Observable<TranscodePlayback> {

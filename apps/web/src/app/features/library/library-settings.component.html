@@ -329,13 +329,18 @@
                   <button class="outline-button settings-action" type="button" [disabled]="host.opensubtitlesLoading()" (click)="host.loadOpenSubtitlesStatus()">{{ host.opensubtitlesLoading() ? 'Comprobando…' : 'Reintentar' }}</button>
                 </div>
               } @else if (host.opensubtitlesStatus(); as status) {
-                <div class="trakt-status-note" [class.is-warning]="status.state === 'not_configured' || status.state === 'configuration_required'">
+                <div class="trakt-status-note" [class.is-warning]="!status.connected">
                   <strong>{{ host.openSubtitlesStateLabel(status) }}</strong>
                   <p>{{ host.openSubtitlesDescription(status) }}</p>
                   <button class="text-action trakt-refresh" type="button" [disabled]="host.opensubtitlesLoading()" (click)="host.loadOpenSubtitlesStatus()">{{ host.opensubtitlesLoading() ? 'Comprobando…' : 'Comprobar OpenSubtitles' }}</button>
                 </div>
-                @if (status.configured && !status.connected) {
+                @if (!status.connected) {
                   <div class="opensubtitles-form">
+                    <div class="settings-field">
+                      <label class="language-preference-label" for="opensubtitles-api-key">Clave API de OpenSubtitles</label>
+                      <input id="opensubtitles-api-key" class="admin-password-input" type="password" autocomplete="off" spellcheck="false" maxlength="256" [ngModel]="host.opensubtitlesApiKey()" (ngModelChange)="host.setOpenSubtitlesApiKey($event)" [disabled]="host.opensubtitlesBusy()">
+                    </div>
+                    <p class="source-connections-help">Cópiala de tu perfil de consumidor en OpenSubtitles.com. Se guarda cifrada solo en tu cuenta.</p>
                     <div class="settings-field">
                       <label class="language-preference-label" for="opensubtitles-username">Usuario de OpenSubtitles</label>
                       <input id="opensubtitles-username" class="admin-password-input" type="text" autocomplete="username" spellcheck="false" maxlength="120" [ngModel]="host.opensubtitlesUsername()" (ngModelChange)="host.setOpenSubtitlesUsername($event)" [disabled]="host.opensubtitlesBusy()">

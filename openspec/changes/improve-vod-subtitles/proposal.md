@@ -19,4 +19,4 @@ Los subtítulos embebidos podían desfasarse o parpadear al convertir y no habí
 
 ## Impact
 
-API Go y web Angular; variable opcional `OPENSUBTITLES_API_KEY`; sin migraciones, servicios, puertos ni recursos nuevos. No se autoriza push ni despliegue.
+API Go y web Angular; sin variables de entorno, migraciones, servicios, puertos ni recursos nuevos. No se autoriza push ni despliegue.

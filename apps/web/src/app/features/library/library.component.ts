@@ -406,6 +406,7 @@ export class LibraryComponent implements OnInit {
   readonly opensubtitlesNotice = signal('');
   readonly opensubtitlesUsername = signal('');
   readonly opensubtitlesPassword = signal('');
+  readonly opensubtitlesApiKey = signal('');
   readonly adminUsers = signal<AdminUser[]>([]);
   readonly adminUsersLoading = signal(false);
   readonly adminUsersLoaded = signal(false);
@@ -1806,19 +1807,12 @@ export class LibraryComponent implements OnInit {
   }
 
   openSubtitlesStateLabel(status: OpenSubtitlesStatus): string {
-    switch (status.state) {
-      case 'not_configured': return 'No configurado';
-      case 'configuration_required': return 'Configuración pendiente';
-      case 'connected': return 'Conectado';
-      default: return 'Sin conectar';
-    }
+    return status.connected ? 'Conectado' : 'Sin conectar';
   }
 
   openSubtitlesDescription(status: OpenSubtitlesStatus): string {
-    if (!status.configured && status.connected) return 'Falta la clave de aplicación en el servidor; tu cuenta guardada se conserva.';
-    if (!status.configured) return 'La integración no está configurada en el servidor.';
     if (status.connected) return 'Los subtítulos se buscarán y cargarán automáticamente para el episodio o película actual según tu idioma preferido.';
-    return 'Conecta tu cuenta para descargar subtítulos automáticamente, sin buscarlos en cada capítulo.';
+    return 'Introduce tu usuario, contraseña y clave API de OpenSubtitles. Se guardarán cifrados solo en tu cuenta.';
   }
 
   setOpenSubtitlesUsername(value: string): void {
@@ -1831,23 +1825,30 @@ export class LibraryComponent implements OnInit {
     this.opensubtitlesError.set('');
   }
 
+  setOpenSubtitlesApiKey(value: string): void {
+    this.opensubtitlesApiKey.set(value);
+    this.opensubtitlesError.set('');
+  }
+
   canConnectOpenSubtitles(): boolean {
-    return !!this.opensubtitlesStatus()?.configured && !this.opensubtitlesBusy()
-      && !!this.opensubtitlesUsername().trim() && !!this.opensubtitlesPassword();
+    return !!this.opensubtitlesStatus() && !this.opensubtitlesBusy()
+      && !!this.opensubtitlesUsername().trim() && !!this.opensubtitlesPassword() && !!this.opensubtitlesApiKey().trim();
   }
 
   connectOpenSubtitles(): void {
     if (!this.canConnectOpenSubtitles()) return;
     const username = this.opensubtitlesUsername().trim();
     const password = this.opensubtitlesPassword();
+    const apiKey = this.opensubtitlesApiKey().trim();
     this.opensubtitlesBusy.set(true);
     this.opensubtitlesError.set('');
     this.opensubtitlesNotice.set('');
-    this.api.connectOpenSubtitles(username, password).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+    this.api.connectOpenSubtitles(username, password, apiKey).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: status => {
         this.opensubtitlesStatus.set(status);
         this.opensubtitlesUsername.set('');
         this.opensubtitlesPassword.set('');
+        this.opensubtitlesApiKey.set('');
         this.opensubtitlesUnavailable.set(false);
         this.opensubtitlesNotice.set('Cuenta de OpenSubtitles conectada.');
         this.opensubtitlesBusy.set(false);
@@ -1866,10 +1867,10 @@ export class LibraryComponent implements OnInit {
     this.opensubtitlesNotice.set('');
     this.api.disconnectOpenSubtitles().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: () => {
-        const current = this.opensubtitlesStatus();
-        this.opensubtitlesStatus.set({ configured: current?.configured ?? true, connected: false, state: current?.configured ? 'disconnected' : 'not_configured' });
+        this.opensubtitlesStatus.set({ connected: false, state: 'disconnected' });
         this.opensubtitlesUsername.set('');
         this.opensubtitlesPassword.set('');
+        this.opensubtitlesApiKey.set('');
         this.opensubtitlesNotice.set('OpenSubtitles desconectado.');
         this.opensubtitlesBusy.set(false);
       },

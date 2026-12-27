@@ -13,7 +13,7 @@ El reproductor SHALL conservar la sincronía de los cues WebVTT embebidos tras s
 El sistema SHALL poder buscar y descargar subtítulos de OpenSubtitles únicamente desde la API cuando la clave esté configurada, validando propiedad, límites y hosts oficiales, sin persistir archivos ni exponer credenciales, y el reproductor SHALL poder superponerlos sobre reproducción directa o convertida.
 
 #### Scenario: Búsqueda sin integración configurada
-- **WHEN** el usuario solicita subtítulos externos sin `OPENSUBTITLES_API_KEY`
+- **WHEN** el usuario solicita subtítulos externos sin conectar su cuenta de OpenSubtitles
 - **THEN** la API responde 503 `SUBTITLES_DISABLED` y la reproducción actual continúa sin cambios
 
 #### Scenario: Subtítulo externo seleccionado
