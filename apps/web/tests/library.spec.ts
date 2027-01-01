@@ -1136,6 +1136,8 @@ test('reproductor: sincronización de subtítulos y búsqueda multilingüe en Op
   const clip = execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=black:s=160x90:r=5',
     '-t', '12', '-c:v', 'libvpx', '-threads', '1', '-f', 'webm', 'pipe:1']);
   const searchBodies: unknown[] = [];
+  const autoBodies: unknown[] = [];
+  let trackRequests = 0;
   await page.route('**/api/v1/playbacks**', route => {
     const request = route.request();
     if (request.url().endsWith('/playbacks') && request.method() === 'POST') {
@@ -1144,11 +1146,18 @@ test('reproductor: sincronización de subtítulos y búsqueda multilingüe en Op
     }
     if (request.method() === 'DELETE') return route.fulfill({ json: {} });
     if (request.url().endsWith('/heartbeat')) return route.fulfill({ json: {} });
-    if (request.url().endsWith('/tracks')) return route.fulfill({ json: { status: 'unavailable', tracks: [] } });
+    if (request.url().endsWith('/tracks')) {
+      trackRequests++;
+      return route.fulfill({ json: { status: 'unavailable', tracks: [] } });
+    }
     if (request.url().endsWith('/diagnostic')) return route.fulfill({ json: { cause: 'unknown' } });
     if (request.url().endsWith('/subtitles/auto')) {
+      autoBodies.push(request.postDataJSON());
       return route.fulfill({ json: { status: 'ready', id: 'auto-subtitle-1234567890', label: 'Español auto', language: 'es',
-        cueCount: 1, vtt: 'WEBVTT\n\n00:01.000 --> 00:03.000\nHola\n' } });
+        cueCount: 1, vtt: 'WEBVTT\n\n00:01.000 --> 00:03.000\nHola\n', results: [
+          { id: 'auto-spanish-1234567890', label: 'Español auto 1', language: 'es', downloadCount: 60 },
+          { id: 'auto-english-1234567890', label: 'English auto 1', language: 'en', downloadCount: 55 },
+        ] } });
     }
     if (request.url().endsWith('/subtitles/search')) {
       searchBodies.push(request.postDataJSON());
@@ -1176,12 +1185,18 @@ test('reproductor: sincronización de subtítulos y búsqueda multilingüe en Op
   await page.locator('.track-picker summary').click();
   const options = page.locator('.track-options');
   await expect(options).toBeVisible();
+  await expect(options.locator('.subtitle-result')).toHaveCount(2);
+  await expect(options.locator('.external-subtitle-section')).toContainText('2 subtítulos detectados');
+  expect((autoBodies[0] as { languages?: string[] }).languages).toEqual(['es', 'en']);
   await options.locator('.subtitle-language-chip', { hasText: 'Español' }).click();
   await expect(options.locator('.subtitle-language-chip', { hasText: 'Español' })).toHaveAttribute('aria-pressed', 'false');
+  await expect(options.locator('.subtitle-result')).toHaveCount(0);
   await options.locator('.subtitle-language-chip', { hasText: 'Español' }).click();
   await options.locator('.subtitle-language-chip', { hasText: 'Francés' }).click();
-  await options.getByRole('button', { name: 'Buscar subtítulos en OpenSubtitles' }).click();
+  const tracksBeforeRefresh = trackRequests;
+  await options.getByRole('button', { name: 'Recargar pistas y subtítulos' }).click();
   await expect(options.locator('.subtitle-result')).toHaveCount(3);
+  expect(trackRequests).toBeGreaterThan(tracksBeforeRefresh);
   await expect(options.locator('.subtitle-results')).toContainText('Español');
   await expect(options.locator('.subtitle-results')).toContainText('Inglés');
   await expect(options.locator('.subtitle-results')).toContainText('Francés');
@@ -1202,6 +1217,17 @@ test('reproductor: sincronización de subtítulos y búsqueda multilingüe en Op
   await expect.poll(cueTimes).toMatchObject({ start: 1, end: 3 });
   await options.getByRole('button', { name: 'Adelantar subtítulos medio segundo' }).click();
   await expect.poll(cueTimes).toMatchObject({ start: 0.5, end: 2.5 });
+  await expect(options.locator('.subtitle-sync output')).toHaveText('Adelantados 0,5 s');
+  const slider = options.locator('input[type="range"][aria-label="Desfase de subtítulos"]');
+  await expect(slider).toHaveAttribute('min', '-60');
+  await expect(slider).toHaveAttribute('max', '60');
+  await slider.evaluate(el => {
+    const input = el as HTMLInputElement;
+    input.value = '2.5';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await expect(options.locator('.subtitle-sync output')).toHaveText('Retrasados 2,5 s');
+  await expect.poll(cueTimes).toMatchObject({ start: 3.5, end: 5.5 });
   await options.getByRole('button', { name: 'Restablecer' }).click();
   await expect(options.locator('.subtitle-sync output')).toHaveText('Sincronizados');
   await expect.poll(cueTimes).toMatchObject({ start: 1, end: 3 });

@@ -130,9 +130,10 @@ type openSubtitlesDownloadLinkRaw struct {
 }
 
 type openSubtitlesCachedSubtitle struct {
-	response externalSubtitleDownloadResponse
-	storedAt time.Time
-	size     int
+	response   externalSubtitleDownloadResponse
+	candidates []externalSubtitleCandidate
+	storedAt   time.Time
+	size       int
 }
 
 type openSubtitlesService struct {
@@ -222,15 +223,15 @@ func (s *openSubtitlesService) allowedURL(u *url.URL) bool {
 	return host == "opensubtitles.com" || strings.HasSuffix(host, ".opensubtitles.com") || host == "opensubtitles.org" || strings.HasSuffix(host, ".opensubtitles.org")
 }
 
-func (s *openSubtitlesService) cacheGet(key string) (externalSubtitleDownloadResponse, bool) {
+func (s *openSubtitlesService) cacheGet(key string) (externalSubtitleDownloadResponse, []externalSubtitleCandidate, bool) {
 	if key == "" {
-		return externalSubtitleDownloadResponse{}, false
+		return externalSubtitleDownloadResponse{}, nil, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry, ok := s.cache[key]
 	if !ok {
-		return externalSubtitleDownloadResponse{}, false
+		return externalSubtitleDownloadResponse{}, nil, false
 	}
 	if s.now().Sub(entry.storedAt) >= openSubtitlesCacheTTL {
 		delete(s.cache, key)
@@ -238,26 +239,31 @@ func (s *openSubtitlesService) cacheGet(key string) (externalSubtitleDownloadRes
 		if s.cacheBytes < 0 {
 			s.cacheBytes = 0
 		}
-		return externalSubtitleDownloadResponse{}, false
+		return externalSubtitleDownloadResponse{}, nil, false
 	}
-	return entry.response, true
+	candidates := append([]externalSubtitleCandidate(nil), entry.candidates...)
+	return entry.response, candidates, true
 }
 
-func (s *openSubtitlesService) cachePut(key string, response externalSubtitleDownloadResponse) {
+func (s *openSubtitlesService) cachePut(key string, response externalSubtitleDownloadResponse, candidates []externalSubtitleCandidate) {
 	if key == "" || response.VTT == "" || len(response.VTT) > openSubtitlesMaxVTTBytes {
 		return
 	}
 	size := len(response.VTT) + len(response.Label) + len(response.Language) + 96
+	for _, candidate := range candidates {
+		size += len(candidate.Label) + len(candidate.Language) + 64
+	}
 	if size > openSubtitlesCacheMaxBytes {
 		return
 	}
+	storedCandidates := append([]externalSubtitleCandidate(nil), candidates...)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
 	if old, ok := s.cache[key]; ok {
 		s.cacheBytes -= old.size
 	}
-	s.cache[key] = openSubtitlesCachedSubtitle{response: response, storedAt: now, size: size}
+	s.cache[key] = openSubtitlesCachedSubtitle{response: response, candidates: storedCandidates, storedAt: now, size: size}
 	s.cacheBytes += size
 	for cacheKey, entry := range s.cache {
 		if now.Sub(entry.storedAt) >= openSubtitlesCacheTTL {
@@ -544,6 +550,33 @@ func sortExternalSubtitleViews(results []externalSubtitleCandidateView) {
 		}
 		return results[i].ID < results[j].ID
 	})
+}
+
+func externalSubtitleCandidateMaps(candidates []externalSubtitleCandidate) (map[string]externalSubtitleCandidate, []externalSubtitleCandidateView, error) {
+	stored := make(map[string]externalSubtitleCandidate, len(candidates))
+	views := make([]externalSubtitleCandidateView, 0, len(candidates))
+	for _, candidate := range candidates {
+		opaque, err := randomToken(18)
+		if err != nil {
+			return nil, nil, err
+		}
+		stored[opaque] = candidate
+		views = append(views, candidateView(opaque, candidate))
+	}
+	sortExternalSubtitleViews(views)
+	return stored, views, nil
+}
+
+func (a *API) storePlaybackSubtitleCandidates(p *playback, id, userID string, stored map[string]externalSubtitleCandidate, languageKey string) bool {
+	a.private.mu.Lock()
+	defer a.private.mu.Unlock()
+	if a.private.playbacks[id] != p || p.UserID != userID || p.Closing || time.Now().After(p.ExpiresAt) {
+		return false
+	}
+	p.SubtitleCandidates = stored
+	p.SubtitleLanguages = languageKey
+	p.SubtitleCandidatesAt = time.Now()
+	return true
 }
 
 func (s *openSubtitlesService) download(ctx context.Context, apiKey string, fileID int64) ([]byte, string, error) {
@@ -905,12 +938,13 @@ type openSubtitlesStatusResponse struct {
 }
 
 type externalSubtitleAutoResponse struct {
-	Status   string `json:"status"`
-	ID       string `json:"id,omitempty"`
-	Label    string `json:"label,omitempty"`
-	Language string `json:"language,omitempty"`
-	CueCount int    `json:"cueCount,omitempty"`
-	VTT      string `json:"vtt,omitempty"`
+	Status   string                          `json:"status"`
+	ID       string                          `json:"id,omitempty"`
+	Label    string                          `json:"label,omitempty"`
+	Language string                          `json:"language,omitempty"`
+	CueCount int                             `json:"cueCount,omitempty"`
+	VTT      string                          `json:"vtt,omitempty"`
+	Results  []externalSubtitleCandidateView `json:"results,omitempty"`
 }
 
 func (a *API) openSubtitlesStatusForUser(ctx context.Context, userID string) (openSubtitlesStatusResponse, error) {
@@ -1099,27 +1133,15 @@ func (a *API) searchExternalSubtitles(w http.ResponseWriter, r *http.Request) {
 		writeExternalSubtitleError(w, err)
 		return
 	}
-	stored := make(map[string]externalSubtitleCandidate, len(candidates))
-	views := make([]externalSubtitleCandidateView, 0, len(candidates))
-	for _, candidate := range candidates {
-		opaque, err := randomToken(18)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "INTERNAL", "No se pudo preparar la búsqueda de subtítulos")
-			return
-		}
-		stored[opaque] = candidate
-		views = append(views, candidateView(opaque, candidate))
+	stored, views, err := externalSubtitleCandidateMaps(candidates)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "INTERNAL", "No se pudo preparar la búsqueda de subtítulos")
+		return
 	}
-	a.private.mu.Lock()
-	if a.private.playbacks[id] != p || p.UserID != sess.User.ID || p.Closing || time.Now().After(p.ExpiresAt) {
-		a.private.mu.Unlock()
+	if !a.storePlaybackSubtitleCandidates(p, id, sess.User.ID, stored, languageKey) {
 		writeError(w, http.StatusNotFound, "NOT_FOUND", "Reproducción no encontrada")
 		return
 	}
-	p.SubtitleCandidates = stored
-	p.SubtitleLanguages = languageKey
-	p.SubtitleCandidatesAt = time.Now()
-	a.private.mu.Unlock()
 	status := "ready"
 	if len(views) == 0 {
 		status = "empty"
@@ -1165,6 +1187,11 @@ func (a *API) downloadExternalSubtitle(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusGone, "SUBTITLE_CANDIDATE_EXPIRED", "La búsqueda de subtítulos ha caducado; vuelve a buscar")
 		return
 	}
+	knownCandidates := make([]externalSubtitleCandidate, 0, len(p.SubtitleCandidates))
+	for _, known := range p.SubtitleCandidates {
+		knownCandidates = append(knownCandidates, known)
+	}
+	sortExternalSubtitleCandidates(knownCandidates)
 	identity := subtitleIdentityForPlayback(p)
 	a.private.mu.Unlock()
 	data, _, err := a.downloadOpenSubtitlesAsUser(r.Context(), sess.User.ID, candidate.FileID)
@@ -1189,7 +1216,7 @@ func (a *API) downloadExternalSubtitle(w http.ResponseWriter, r *http.Request) {
 		CueCount: len(cues),
 		VTT:      vtt,
 	}
-	a.subtitles.cachePut(openSubtitlesCacheKey(sess.User.ID, identity, candidate.Language), response)
+	a.subtitles.cachePut(openSubtitlesCacheKey(sess.User.ID, identity, candidate.Language), response, knownCandidates)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, response)
 }
@@ -1224,6 +1251,21 @@ func chooseOpenSubtitlesCandidate(candidates []externalSubtitleCandidate, langua
 		}
 	}
 	return &matches[0]
+}
+
+func chooseOpenSubtitlesCandidateForLanguages(candidates []externalSubtitleCandidate, languages []string, preferred string, preferForced bool) *externalSubtitleCandidate {
+	checked := map[string]bool{}
+	for _, raw := range append([]string{preferred}, languages...) {
+		language := normalizeSubtitleLanguageCode(raw)
+		if language == "" || checked[language] {
+			continue
+		}
+		checked[language] = true
+		if chosen := chooseOpenSubtitlesCandidate(candidates, language, preferForced); chosen != nil {
+			return chosen
+		}
+	}
+	return nil
 }
 
 func (a *API) autoExternalSubtitle(w http.ResponseWriter, r *http.Request) {
@@ -1265,12 +1307,49 @@ func (a *API) autoExternalSubtitle(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, externalSubtitleAutoResponse{Status: "disabled"})
 		return
 	}
-	cacheKey := openSubtitlesCacheKey(sess.User.ID, identity, language)
-	if cached, ok := a.subtitles.cacheGet(cacheKey); ok {
-		writeJSON(w, http.StatusOK, externalSubtitleAutoResponse{Status: "ready", ID: cached.ID, Label: cached.Label, Language: cached.Language, CueCount: cached.CueCount, VTT: cached.VTT})
+	var input struct {
+		Languages []string `json:"languages"`
+	}
+	if decodeJSON(w, r, &input) != nil {
+		writeError(w, http.StatusBadRequest, "INVALID_INPUT", "La solicitud de subtítulos no es válida")
 		return
 	}
-	candidates, err := a.searchOpenSubtitlesAsUser(r.Context(), sess.User.ID, identity, []string{language})
+	languages := []string{language}
+	if len(input.Languages) > 0 {
+		normalized, ok := normalizeExternalSubtitleLanguages(input.Languages)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "INVALID_INPUT", "Los idiomas de subtítulos no son válidos")
+			return
+		}
+		languages = normalized
+		includesPreferred := false
+		for _, item := range languages {
+			if item == language {
+				includesPreferred = true
+				break
+			}
+		}
+		if !includesPreferred {
+			languages = append(languages, language)
+			sort.Strings(languages)
+		}
+	}
+	languageKey := strings.Join(languages, ",")
+	cacheKey := openSubtitlesCacheKey(sess.User.ID, identity, language)
+	if cached, cachedCandidates, ok := a.subtitles.cacheGet(cacheKey); ok {
+		stored, views, mapErr := externalSubtitleCandidateMaps(cachedCandidates)
+		if mapErr != nil {
+			writeError(w, http.StatusInternalServerError, "INTERNAL", "No se pudo preparar la búsqueda de subtítulos")
+			return
+		}
+		if len(views) > 0 && !a.storePlaybackSubtitleCandidates(p, id, sess.User.ID, stored, languageKey) {
+			writeError(w, http.StatusNotFound, "NOT_FOUND", "Reproducción no encontrada")
+			return
+		}
+		writeJSON(w, http.StatusOK, externalSubtitleAutoResponse{Status: "ready", ID: cached.ID, Label: cached.Label, Language: cached.Language, CueCount: cached.CueCount, VTT: cached.VTT, Results: views})
+		return
+	}
+	candidates, err := a.searchOpenSubtitlesAsUser(r.Context(), sess.User.ID, identity, languages)
 	if err != nil {
 		if errors.Is(err, errOpenSubtitlesKeyRequired) || errors.Is(err, errOpenSubtitlesNotConnected) {
 			writeJSON(w, http.StatusOK, externalSubtitleAutoResponse{Status: "disabled"})
@@ -1279,9 +1358,18 @@ func (a *API) autoExternalSubtitle(w http.ResponseWriter, r *http.Request) {
 		writeExternalSubtitleError(w, err)
 		return
 	}
-	chosen := chooseOpenSubtitlesCandidate(candidates, language, prefs.ForcedSubtitles)
+	stored, views, err := externalSubtitleCandidateMaps(candidates)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "INTERNAL", "No se pudo preparar la búsqueda de subtítulos")
+		return
+	}
+	chosen := chooseOpenSubtitlesCandidateForLanguages(candidates, languages, language, prefs.ForcedSubtitles)
 	if chosen == nil {
-		writeJSON(w, http.StatusOK, externalSubtitleAutoResponse{Status: "empty"})
+		if len(views) > 0 && !a.storePlaybackSubtitleCandidates(p, id, sess.User.ID, stored, languageKey) {
+			writeError(w, http.StatusNotFound, "NOT_FOUND", "Reproducción no encontrada")
+			return
+		}
+		writeJSON(w, http.StatusOK, externalSubtitleAutoResponse{Status: "empty", Results: views})
 		return
 	}
 	data, _, err := a.downloadOpenSubtitlesAsUser(r.Context(), sess.User.ID, chosen.FileID)
@@ -1311,8 +1399,13 @@ func (a *API) autoExternalSubtitle(w http.ResponseWriter, r *http.Request) {
 		CueCount: len(cues),
 		VTT:      vtt,
 	}
-	a.subtitles.cachePut(cacheKey, response)
-	writeJSON(w, http.StatusOK, externalSubtitleAutoResponse{Status: "ready", ID: response.ID, Label: response.Label, Language: response.Language, CueCount: response.CueCount, VTT: response.VTT})
+	a.subtitles.cachePut(cacheKey, response, candidates)
+	if !a.storePlaybackSubtitleCandidates(p, id, sess.User.ID, stored, languageKey) {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", "Reproducción no encontrada")
+		return
+	}
+	writeJSON(w, http.StatusOK, externalSubtitleAutoResponse{Status: "ready", ID: response.ID, Label: response.Label, Language: response.Language, CueCount: response.CueCount, VTT: response.VTT, Results: views})
+
 }
 
 func writeExternalSubtitleError(w http.ResponseWriter, err error) {

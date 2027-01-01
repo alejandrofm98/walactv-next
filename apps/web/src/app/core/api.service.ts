@@ -162,8 +162,8 @@ export class ApiService {
   downloadExternalSubtitle(id: string, candidateId: string): Observable<ExternalSubtitleDownload> {
     return this.http.post<ExternalSubtitleDownload>(`${BASE}/playbacks/${encodeURIComponent(id)}/subtitles/download`, { candidateId }, { headers: this.writeHeaders });
   }
-  autoExternalSubtitles(id: string): Observable<ExternalSubtitleAuto> {
-    return this.http.post<ExternalSubtitleAuto>(`${BASE}/playbacks/${encodeURIComponent(id)}/subtitles/auto`, {}, { headers: this.writeHeaders });
+  autoExternalSubtitles(id: string, languages?: string[]): Observable<ExternalSubtitleAuto> {
+    return this.http.post<ExternalSubtitleAuto>(`${BASE}/playbacks/${encodeURIComponent(id)}/subtitles/auto`, languages?.length ? { languages } : {}, { headers: this.writeHeaders });
   }
   opensubtitlesStatus(): Observable<OpenSubtitlesStatus> { return this.http.get<OpenSubtitlesStatus>(`${BASE}/integrations/opensubtitles`); }
   connectOpenSubtitles(apiKey: string): Observable<OpenSubtitlesStatus> {

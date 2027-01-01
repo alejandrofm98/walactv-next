@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -393,6 +394,86 @@ func TestExternalSubtitleAutoReusesEpisodeSubtitleAcrossPlaybacks(t *testing.T) 
 	}
 	if searches.Load() != 1 || downloads.Load() != 1 {
 		t.Fatalf("expected one search/download, got searches=%d downloads=%d", searches.Load(), downloads.Load())
+	}
+}
+
+func TestExternalSubtitleAutoDetectsMultipleLanguagesAndKeepsAlternatives(t *testing.T) {
+	var searches, downloads atomic.Int32
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/api/v1/subtitles":
+			searches.Add(1)
+			if r.URL.Query().Get("languages") != "en,es" || r.URL.Query().Get("per_page") != "100" {
+				t.Fatalf("unexpected auto multi-language query: %s", r.URL.RawQuery)
+			}
+			return jsonResponse(http.StatusOK, `{"data":[
+				{"attributes":{"language":"spa","download_count":30,"release":"Peli ES Full","files":[{"file_id":101,"file_name":"es-full.srt"}]}},
+				{"attributes":{"language":"spa","download_count":10,"foreign_parts_only":true,"release":"Peli ES Forced","files":[{"file_id":102,"file_name":"es-forced.srt"}]}},
+				{"attributes":{"language":"eng","download_count":500,"release":"Movie EN","files":[{"file_id":201,"file_name":"en.srt"}]}}
+			]}`), nil
+		case "/api/v1/download":
+			downloads.Add(1)
+			var body struct {
+				FileID int64 `json:"file_id"`
+			}
+			raw, _ := io.ReadAll(r.Body)
+			if err := json.Unmarshal(raw, &body); err != nil {
+				t.Fatal(err)
+			}
+			fileName := fmt.Sprintf("file-%d.srt", body.FileID)
+			return jsonResponse(http.StatusOK, fmt.Sprintf(`{"link":"https://open.subtitles.test/%s","file_name":"%s"}`, fileName, fileName)), nil
+		case "/file-102.srt":
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("1\n00:00:01,000 --> 00:00:02,000\nForzado\n")), Request: r}, nil
+		case "/file-201.srt":
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("1\n00:00:01,000 --> 00:00:02,000\nEnglish\n")), Request: r}, nil
+		}
+		return nil, nil
+	})}
+	a := testAPI(client)
+	accounts := newMemoryOpenSubtitlesAccounts()
+	a.openSubtitlesAccounts = accounts
+	configureSubtitles(a, "https://open.subtitles.test")
+	seedOpenSubtitlesAccount(t, a, accounts, "owner", "test-api-key")
+	p := subtitleTestPlayback("playback-auto-multi", "owner")
+	addSubtitleTestPlayback(a, p)
+	req := sessionRequest(http.MethodPost, "/api/v1/playbacks/"+p.ID+"/subtitles/auto", "owner", strings.NewReader(`{"languages":["es","en"]}`))
+	req.SetPathValue("id", p.ID)
+	rec := httptest.NewRecorder()
+	a.autoExternalSubtitle(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("auto multi returned %d: %s", rec.Code, rec.Body.String())
+	}
+	var body externalSubtitleAutoResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Status != "ready" || body.Language != "es" || body.Label != "Peli ES Forced" || len(body.Results) != 3 {
+		t.Fatalf("unexpected automatic multi-language result: %#v", body)
+	}
+	counts := map[string]int{}
+	englishID := ""
+	for _, candidate := range body.Results {
+		counts[candidate.Language]++
+		if candidate.Language == "en" && candidate.ID != "" {
+			englishID = candidate.ID
+		}
+	}
+	if counts["es"] != 2 || counts["en"] != 1 || englishID == "" {
+		t.Fatalf("automatic detection did not expose all languages: %#v", body.Results)
+	}
+	if searches.Load() != 1 || downloads.Load() != 1 {
+		t.Fatalf("unexpected upstream calls searches=%d downloads=%d", searches.Load(), downloads.Load())
+	}
+	// Alternatives discovered automatically must be downloadable without a new search.
+	download := sessionRequest(http.MethodPost, "/api/v1/playbacks/"+p.ID+"/subtitles/download", "owner", strings.NewReader(`{"candidateId":"`+englishID+`"}`))
+	download.SetPathValue("id", p.ID)
+	downloadRec := httptest.NewRecorder()
+	a.downloadExternalSubtitle(downloadRec, download)
+	if downloadRec.Code != http.StatusOK || !strings.Contains(downloadRec.Body.String(), "English") {
+		t.Fatalf("automatic alternative download failed: %d %s", downloadRec.Code, downloadRec.Body.String())
+	}
+	if searches.Load() != 1 || downloads.Load() != 2 {
+		t.Fatalf("downloading an automatic alternative searched again: searches=%d downloads=%d", searches.Load(), downloads.Load())
 	}
 }
 

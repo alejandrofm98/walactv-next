@@ -28,19 +28,23 @@
                   </div>
                   @if (host.visibleAudioChoices().length > 1) { <label><span>Audio</span><select aria-label="Pista de audio" [value]="host.selectedAudio()" (change)="host.chooseAudio($event)">@for (track of host.visibleAudioChoices(); track track.key) { <option [value]="track.key" [disabled]="track.disabled">{{ track.label }}</option> }</select></label> }
                   @if (host.hasSubtitleOptions()) { <label><span>Subtítulos</span><select aria-label="Pista de subtítulos" [value]="host.selectedSubtitle()" (change)="host.chooseSubtitle($event)"><option value="off">Desactivados</option>@if (host.externalSubtitle(); as external) { <option [value]="host.externalSubtitleKey()">{{ host.externalSubtitleOptionLabel() }}</option> }@for (track of host.visibleSubtitleChoices(); track track.key) { <option [value]="track.key" [disabled]="track.disabled">{{ track.label }}</option> }</select></label> }
-                  <div class="subtitle-sync" role="group" aria-label="Sincronización de subtítulos">
+                  <div class="subtitle-sync" [class.is-adjusted]="host.subtitleOffset() !== 0" role="group" aria-label="Sincronización de subtítulos">
                     <div class="subtitle-sync-head">
                       <span>Sincronización</span>
                       <output aria-live="polite">{{ host.subtitleOffsetLabel() }}</output>
                     </div>
+                    <div class="sync-range" [style.--sync-start]="host.subtitleOffsetFillStart()" [style.--sync-end]="host.subtitleOffsetFillEnd()">
+                      <div class="sync-range-track" aria-hidden="true"></div>
+                      <div class="sync-range-ticks" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+                      <input type="range" aria-label="Desfase de subtítulos" [min]="-host.subtitleOffsetLimit" [max]="host.subtitleOffsetLimit" step="0.1" [value]="host.subtitleOffset()" [attr.aria-valuetext]="host.subtitleOffsetLabel()" (input)="host.setSubtitleOffset($event)">
+                    </div>
+                    <div class="sync-scale" aria-hidden="true"><span>Adelantar</span><span>0</span><span>Retrasar</span></div>
                     <div class="subtitle-sync-actions">
                       <button type="button" (click)="host.adjustSubtitleOffset(host.subtitleOffsetStep * -1)" [disabled]="host.subtitleOffset() <= -host.subtitleOffsetLimit" aria-label="Adelantar subtítulos medio segundo" title="Adelantar medio segundo">−0,5 s</button>
                       <button type="button" class="subtitle-sync-reset" (click)="host.resetSubtitleOffset()" [disabled]="host.subtitleOffset() === 0">Restablecer</button>
                       <button type="button" (click)="host.adjustSubtitleOffset(host.subtitleOffsetStep)" [disabled]="host.subtitleOffset() >= host.subtitleOffsetLimit" aria-label="Retrasar subtítulos medio segundo" title="Retrasar medio segundo">+0,5 s</button>
                     </div>
                   </div>
-                  @if (host.isFilePlayback() && !host.transcoding()) { <button type="button" class="track-scan" (click)="host.inspectTracks()" [disabled]="host.tracksBusy()"><svg class="player-icon" aria-hidden="true"><use href="/icons.svg#scan"/></svg>{{ host.tracksBusy() ? 'Buscando pistas…' : host.hasTrackChoices() ? 'Volver a buscar pistas' : 'Buscar pistas del archivo' }}</button> }
-                  @if (host.tracksMessage()) { <small role="status">{{ host.tracksMessage() }}</small> }
                   <div class="external-subtitle-section">
                     <fieldset class="subtitle-language-group">
                       <legend>Idiomas de búsqueda</legend>
@@ -50,7 +54,8 @@
                         }
                       </div>
                     </fieldset>
-                    <button type="button" class="track-scan" (click)="host.searchExternalSubtitles()" [disabled]="host.externalSearchBusy() || host.externalDownloadBusy()"><svg class="player-icon" aria-hidden="true"><use href="/icons.svg#subtitles"/></svg>{{ host.externalSearchBusy() ? 'Buscando en OpenSubtitles…' : 'Buscar subtítulos en OpenSubtitles' }}</button>
+                    <button type="button" class="track-scan track-refresh" [class.is-busy]="host.trackSourcesBusy()" (click)="host.refreshSubtitleSources()" [disabled]="host.trackSourcesBusy()"><svg class="player-icon" aria-hidden="true"><use href="/icons.svg#refresh"/></svg>{{ host.trackRefreshLabel() }}</button>
+                    @if (host.tracksMessage()) { <small role="status">{{ host.tracksMessage() }}</small> }
                     @if (host.externalSearchMessage()) { <small role="status">{{ host.externalSearchMessage() }}</small> }
                     @if (host.externalSubtitleResults().length) {
                       <ul class="subtitle-results" aria-label="Resultados de OpenSubtitles">
@@ -149,14 +154,26 @@
                     }
                   </div>
                 } @else if (panel() === 'sync') {
-                  <div class="more-sync" role="group" aria-label="Sincronización de subtítulos">
-                    <p class="more-sync-status" role="status" aria-live="polite"><strong>{{ host.subtitleOffsetLabel() }}</strong><span>{{ host.subtitleOffsetValueLabel() }}</span></p>
-                    <p class="more-sync-hint">Ajusta si los subtítulos se adelantan o retrasan respecto al audio.</p>
-                    <div class="more-speed-grid more-sync-grid">
-                      <button type="button" (click)="host.adjustSubtitleOffset(-1)" [disabled]="host.subtitleOffset() <= -host.subtitleOffsetLimit">Adelantar 1 s</button>
-                      <button type="button" (click)="host.adjustSubtitleOffset(host.subtitleOffsetStep * -1)" [disabled]="host.subtitleOffset() <= -host.subtitleOffsetLimit">Adelantar 0,5 s</button>
-                      <button type="button" (click)="host.adjustSubtitleOffset(host.subtitleOffsetStep)" [disabled]="host.subtitleOffset() >= host.subtitleOffsetLimit">Retrasar 0,5 s</button>
-                      <button type="button" (click)="host.adjustSubtitleOffset(1)" [disabled]="host.subtitleOffset() >= host.subtitleOffsetLimit">Retrasar 1 s</button>
+                  <div class="more-sync" [class.is-adjusted]="host.subtitleOffset() !== 0" role="group" aria-label="Sincronización de subtítulos">
+                    <div class="more-sync-head">
+                      <div class="more-sync-direction">
+                        <strong>{{ host.subtitleOffsetDirection() }}</strong>
+                        <span>{{ host.subtitleOffsetEffectHint() }}</span>
+                      </div>
+                      <output class="more-sync-value" aria-live="polite">{{ host.subtitleOffsetValueLabel() }}</output>
+                    </div>
+                    <div class="sync-range" [style.--sync-start]="host.subtitleOffsetFillStart()" [style.--sync-end]="host.subtitleOffsetFillEnd()">
+                      <div class="sync-range-track" aria-hidden="true"></div>
+                      <div class="sync-range-ticks" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+                      <input type="range" aria-label="Desfase de subtítulos" [min]="-host.subtitleOffsetLimit" [max]="host.subtitleOffsetLimit" step="0.1" [value]="host.subtitleOffset()" [attr.aria-valuetext]="host.subtitleOffsetLabel()" (input)="host.setSubtitleOffset($event)">
+                    </div>
+                    <div class="sync-scale" aria-hidden="true"><span>Adelantar</span><span>0</span><span>Retrasar</span></div>
+                    <p class="more-sync-hint">Mueve la barra hasta que el texto coincida con la voz.</p>
+                    <div class="more-sync-actions">
+                      <button type="button" (click)="host.adjustSubtitleOffset(-1)" [disabled]="host.subtitleOffset() <= -host.subtitleOffsetLimit" aria-label="Adelantar subtítulos un segundo">−1 s</button>
+                      <button type="button" (click)="host.adjustSubtitleOffset(host.subtitleOffsetStep * -1)" [disabled]="host.subtitleOffset() <= -host.subtitleOffsetLimit" aria-label="Adelantar subtítulos medio segundo">−0,5 s</button>
+                      <button type="button" (click)="host.adjustSubtitleOffset(host.subtitleOffsetStep)" [disabled]="host.subtitleOffset() >= host.subtitleOffsetLimit" aria-label="Retrasar subtítulos medio segundo">+0,5 s</button>
+                      <button type="button" (click)="host.adjustSubtitleOffset(1)" [disabled]="host.subtitleOffset() >= host.subtitleOffsetLimit" aria-label="Retrasar subtítulos un segundo">+1 s</button>
                     </div>
                     <button type="button" class="more-sync-reset" (click)="host.resetSubtitleOffset()" [disabled]="host.subtitleOffset() === 0">Restablecer sincronización</button>
                   </div>

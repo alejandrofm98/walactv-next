@@ -31,7 +31,7 @@ type SubtitleCue = { start: number; end: number; text: string };
 type ExternalSubtitleState = { id: string; label: string; language: string };
 const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const;
 const SUBTITLE_OFFSET_STEP = 0.5;
-const SUBTITLE_OFFSET_LIMIT = 30;
+const SUBTITLE_OFFSET_LIMIT = 60;
 const EXTERNAL_SUBTITLE_LANGUAGE_OPTIONS = [
   { code: 'es', label: 'Español' },
   { code: 'en', label: 'Inglés' },
@@ -1493,6 +1493,23 @@ export class PlayerComponent implements OnInit, OnDestroy {
   hasTrackChoices(): boolean { return this.visibleAudioChoices().length > 0 || this.visibleSubtitleChoices().length > 0; }
   hasTrackControls(): boolean { return this.playbackState.kind() !== 'live'; }
   hasSubtitleOptions(): boolean { return this.visibleSubtitleChoices().length > 0 || !!this.externalSubtitle(); }
+  trackSourcesBusy(): boolean { return this.tracksBusy() || this.externalSearchBusy() || this.externalDownloadBusy(); }
+  trackRefreshLabel(): string {
+    if (this.tracksBusy() && this.externalSearchBusy()) return 'Buscando pistas y subtítulos…';
+    if (this.tracksBusy()) return 'Buscando pistas…';
+    if (this.externalSearchBusy()) return 'Buscando subtítulos…';
+    return this.isFilePlayback() && !this.transcoding() ? 'Recargar pistas y subtítulos' : 'Recargar subtítulos';
+  }
+  async refreshSubtitleSources(): Promise<void> {
+    if (this.trackSourcesBusy() || this.closing) return;
+    // An explicit refresh supersedes any scheduled automatic subtitle lookup.
+    this.autoExternalSubtitleAttempted = true;
+    this.autoExternalSubtitleScheduled = false;
+    this.timers.clearTimeout('externalSubtitles');
+    const tasks: Promise<unknown>[] = [this.searchExternalSubtitles()];
+    if (this.isFilePlayback() && !this.transcoding()) tasks.push(this.inspectTracks());
+    await Promise.allSettled(tasks);
+  }
   externalSubtitleKey(): string { const external = this.externalSubtitle(); return external ? `external:${external.id}` : ''; }
   externalSubtitleOptionLabel(): string {
     const external = this.externalSubtitle();
@@ -3834,6 +3851,10 @@ export class PlayerComponent implements OnInit, OnDestroy {
     this.externalDownloadBusy.set(false);
   }
 
+  private validExternalSubtitleResults(results: ExternalSubtitleCandidate[] | undefined): ExternalSubtitleCandidate[] {
+    return (results || []).filter(candidate => typeof candidate.id === 'string' && /^[A-Za-z0-9_-]{20,40}$/.test(candidate.id) && typeof candidate.label === 'string' && candidate.label.trim());
+  }
+
   async searchExternalSubtitles(): Promise<void> {
     const playback = this.playback();
     if (!playback || this.playbackState.kind() === 'live' || this.externalSearchBusy() || this.closing) return;
@@ -3846,7 +3867,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
     try {
       const result = await firstValueFrom(this.api.searchExternalSubtitles(playback.id, languages));
       if (generation !== this.externalSearchGeneration || this.closing || this.playback()?.id !== playback.id) return;
-      const results = (result?.results || []).filter(candidate => typeof candidate.id === 'string' && /^[A-Za-z0-9_-]{20,40}$/.test(candidate.id) && typeof candidate.label === 'string' && candidate.label.trim());
+      const results = this.validExternalSubtitleResults(result?.results);
       this.externalSubtitleResults.set(results);
       this.externalSearchMessage.set(result?.status === 'empty' || !results.length
         ? 'No se encontraron subtítulos en OpenSubtitles para este título.'
@@ -3967,6 +3988,8 @@ export class PlayerComponent implements OnInit, OnDestroy {
     this.serverSubtitleCues = [];
     this.stopSubtitlePolling();
     this.stopNativeCueMirror();
+    this.timers.clearTimeout('subtitleOffsetApply');
+    this.timers.clearTimeout('subtitleOffsetFetch');
   }
 
   private async fetchSubtitleCues(force = false): Promise<void> {
@@ -4030,18 +4053,54 @@ export class PlayerComponent implements OnInit, OnDestroy {
     return `${value > 0 ? '+' : '−'}${Math.abs(value).toFixed(1).replace('.', ',')} s`;
   }
 
-  subtitleOffsetLabel(): string {
+  subtitleOffsetDirection(): string {
     const value = this.subtitleOffset();
     if (Math.abs(value) < 0.05) return 'Sincronizados';
+    return value > 0 ? 'Retrasados' : 'Adelantados';
+  }
+
+  subtitleOffsetLabel(): string {
+    const direction = this.subtitleOffsetDirection();
+    if (direction === 'Sincronizados') return direction;
+    return `${direction} ${Math.abs(this.subtitleOffset()).toFixed(1).replace('.', ',')} s`;
+  }
+
+  subtitleOffsetEffectHint(): string {
+    const value = this.subtitleOffset();
+    if (Math.abs(value) < 0.05) return 'Alineados con la pista original.';
     return value > 0
-      ? `Retrasados ${Math.abs(value).toFixed(1).replace('.', ',')} s`
-      : `Adelantados ${Math.abs(value).toFixed(1).replace('.', ',')} s`;
+      ? 'Los subtítulos aparecen más tarde que la voz.'
+      : 'Los subtítulos aparecen antes que la voz.';
+  }
+
+  subtitleOffsetFillStart(): string {
+    const position = ((this.subtitleOffset() + SUBTITLE_OFFSET_LIMIT) / (SUBTITLE_OFFSET_LIMIT * 2)) * 100;
+    return `${Math.min(Math.max(position, 0), 50).toFixed(2)}%`;
+  }
+
+  subtitleOffsetFillEnd(): string {
+    const position = ((this.subtitleOffset() + SUBTITLE_OFFSET_LIMIT) / (SUBTITLE_OFFSET_LIMIT * 2)) * 100;
+    return `${Math.max(Math.min(position, 100), 50).toFixed(2)}%`;
+  }
+
+  setSubtitleOffset(event: Event): void {
+    const input = event.target as HTMLInputElement | null;
+    const raw = Number(input?.value);
+    if (!Number.isFinite(raw)) return;
+    const next = Math.round(Math.min(SUBTITLE_OFFSET_LIMIT, Math.max(-SUBTITLE_OFFSET_LIMIT, raw)) * 10) / 10;
+    if (next === this.subtitleOffset()) return;
+    this.subtitleOffset.set(next);
+    // Coalesce rapid drag events so cue rebuilds do not run on every pointer move.
+    this.timers.setTimeout('subtitleOffsetApply', () => {
+      if (!this.closing) this.applySubtitleOffsetChange();
+    }, 16);
   }
 
   adjustSubtitleOffset(delta: number): void {
     if (!Number.isFinite(delta) || delta === 0) return;
     const next = Math.round(Math.min(SUBTITLE_OFFSET_LIMIT, Math.max(-SUBTITLE_OFFSET_LIMIT, this.subtitleOffset() + delta)) * 10) / 10;
     if (next === this.subtitleOffset()) return;
+    this.timers.clearTimeout('subtitleOffsetApply');
     this.subtitleOffset.set(next);
     this.applySubtitleOffsetChange();
     this.revealControls();
@@ -4049,6 +4108,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
 
   resetSubtitleOffset(): void {
     if (this.subtitleOffset() === 0) return;
+    this.timers.clearTimeout('subtitleOffsetApply');
     this.subtitleOffset.set(0);
     this.applySubtitleOffsetChange();
     this.revealControls();
@@ -4065,7 +4125,12 @@ export class PlayerComponent implements OnInit, OnDestroy {
       this.stopNativeCueMirror();
       if (this.serverSubtitleCues.length) this.applySubtitleCues(this.serverSubtitleCues, true);
       else this.clearCueTrack();
-      if (this.transcoding() && this.transcodeGeneration) void this.fetchSubtitleCues(true);
+      if (this.transcoding() && this.transcodeGeneration) {
+        this.timers.clearTimeout('subtitleOffsetFetch');
+        this.timers.setTimeout('subtitleOffsetFetch', () => {
+          if (!this.closing && this.selectedSubtitle().startsWith('server:')) void this.fetchSubtitleCues(true);
+        }, 180);
+      }
       return;
     }
     if (key.startsWith('native-subtitle:') || key.startsWith('hls-subtitle:')) {
@@ -4243,10 +4308,20 @@ export class PlayerComponent implements OnInit, OnDestroy {
     if (this.subtitleSelectionTouched || this.selectedSubtitle() !== 'off' || this.externalSubtitle()) return;
     if (this.activePrefs().subtitleLanguage === 'off') return;
     this.autoExternalSubtitleAttempted = true;
+    const generation = this.externalSearchGeneration;
     try {
-      const result = await firstValueFrom(this.api.autoExternalSubtitles(playback.id));
-      if (!result || result.status !== 'ready' || typeof result.vtt !== 'string' || !result.vtt.startsWith('WEBVTT')) return;
-      if (this.closing || this.playback()?.id !== playback.id || this.subtitleSelectionTouched || this.selectedSubtitle() !== 'off' || this.externalSubtitle()) return;
+      const result = await firstValueFrom(this.api.autoExternalSubtitles(playback.id, this.externalSubtitleLanguages()));
+      if (this.closing || this.playback()?.id !== playback.id || generation !== this.externalSearchGeneration) return;
+      if (this.subtitleSelectionTouched || this.selectedSubtitle() !== 'off' || this.externalSubtitle()) return;
+      const results = this.validExternalSubtitleResults(result?.results);
+      if (!result || result.status !== 'ready' || typeof result.vtt !== 'string' || !result.vtt.startsWith('WEBVTT')) {
+        if (result?.status === 'empty' && results.length) {
+          this.externalSubtitleResults.set(results);
+          this.externalSearchMessage.set(`${results.length} subtítulos detectados. Elige uno para mostrarlo.`);
+        }
+        return;
+      }
+      if (results.length) this.externalSubtitleResults.set(results);
       const cues = this.parseSubtitleCues(result.vtt);
       if (!cues.length) return;
       const id = (result.id || '').trim();
@@ -4261,7 +4336,9 @@ export class PlayerComponent implements OnInit, OnDestroy {
       this.selectedSubtitle.set(`external:${external.id}`);
       this.applyNativeSubtitleRendering('', false);
       this.applySelectedExternalSubtitle();
-      this.externalSearchMessage.set(`Subtítulos automáticos: ${this.languageDisplayName(external.language)} · ${external.label}`);
+      this.externalSearchMessage.set(results.length > 1
+        ? `${results.length} subtítulos detectados. Activo: ${this.languageDisplayName(external.language)} · ${external.label}`
+        : `Subtítulos automáticos: ${this.languageDisplayName(external.language)} · ${external.label}`);
       this.syncTrackSelectValues();
       this.syncTrackSelectValuesSoon();
     } catch {
