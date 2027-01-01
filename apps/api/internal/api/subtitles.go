@@ -24,22 +24,25 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/text/encoding/charmap"
+	"golang.org/x/text/encoding/unicode"
 )
 
 const (
 	openSubtitlesDefaultBaseURL  = "https://api.opensubtitles.com"
 	openSubtitlesUserAgent       = "WalacTV v1.0"
 	openSubtitlesRequestTimeout  = 10 * time.Second
-	openSubtitlesMaxSearchBody   = 1 << 20
+	openSubtitlesMaxSearchBody   = 2 << 20
 	openSubtitlesMaxLinkBody     = 64 << 10
 	openSubtitlesMaxFileBytes    = 2 << 20
 	openSubtitlesMaxVTTBytes     = 2 << 20
-	openSubtitlesMaxCandidates   = 20
+	openSubtitlesSearchPerPage   = 100
+	openSubtitlesMaxCandidates   = 100
 	openSubtitlesMaxCues         = 8192
 	openSubtitlesMaxCueBytes     = 16 << 10
 	openSubtitlesTokenLifetime   = 20 * time.Hour
 	externalSubtitleSearchTTL    = 2 * time.Minute
-	externalSubtitleMaxLanguages = 5
+	externalSubtitleMaxLanguages = 12
 	openSubtitlesCacheTTL        = 6 * time.Hour
 	openSubtitlesCacheMaxEntries = 64
 	openSubtitlesCacheMaxBytes   = 16 << 20
@@ -468,38 +471,79 @@ func (s *openSubtitlesService) search(ctx context.Context, apiKey string, identi
 			break
 		}
 		attrs := item.Attributes
-		if len(attrs.Files) == 0 || attrs.Files[0].FileID <= 0 || seen[attrs.Files[0].FileID] {
+		if len(attrs.Files) == 0 {
 			continue
 		}
-		fileName := sanitizeSubtitleLabel(attrs.Files[0].FileName)
-		release := sanitizeSubtitleLabel(attrs.Release)
-		label := release
-		if label == "" {
-			label = strings.TrimSuffix(fileName, filepath.Ext(fileName))
-		}
-		if label == "" {
-			label = sanitizeSubtitleLabel(attrs.FeatureDetails.Title)
-		}
-		if label == "" {
-			label = "Subtítulo"
-		}
-		label = truncateSubtitleRunes(label, 128)
 		language := normalizeSubtitleLanguageCode(attrs.Language)
 		if language == "" {
 			continue
 		}
-		forced := attrs.ForeignParts || strings.Contains(strings.ToLower(release+" "+fileName), "forced") || strings.Contains(strings.ToLower(release+" "+fileName), "forzad")
-		seen[attrs.Files[0].FileID] = true
-		candidates = append(candidates, externalSubtitleCandidate{
-			FileID:          attrs.Files[0].FileID,
-			Label:           label,
-			Language:        language,
-			DownloadCount:   attrs.DownloadCount,
-			Forced:          forced,
-			HearingImpaired: attrs.HearingImpaired,
-		})
+		release := sanitizeSubtitleLabel(attrs.Release)
+		featureTitle := sanitizeSubtitleLabel(attrs.FeatureDetails.Title)
+		for _, file := range attrs.Files {
+			if len(candidates) >= openSubtitlesMaxCandidates {
+				break
+			}
+			if file.FileID <= 0 || seen[file.FileID] {
+				continue
+			}
+			fileName := sanitizeSubtitleLabel(file.FileName)
+			label := release
+			if label == "" {
+				label = strings.TrimSuffix(fileName, filepath.Ext(fileName))
+			}
+			if label == "" {
+				label = featureTitle
+			}
+			if label == "" {
+				label = "Subtítulo"
+			}
+			label = truncateSubtitleRunes(label, 128)
+			searchable := strings.ToLower(release + " " + fileName)
+			forced := attrs.ForeignParts || strings.Contains(searchable, "forced") || strings.Contains(searchable, "forzad")
+			seen[file.FileID] = true
+			candidates = append(candidates, externalSubtitleCandidate{
+				FileID:          file.FileID,
+				Label:           label,
+				Language:        language,
+				DownloadCount:   attrs.DownloadCount,
+				Forced:          forced,
+				HearingImpaired: attrs.HearingImpaired,
+			})
+		}
 	}
+	sortExternalSubtitleCandidates(candidates)
 	return candidates, nil
+}
+
+func sortExternalSubtitleCandidates(candidates []externalSubtitleCandidate) {
+	sort.SliceStable(candidates, func(i, j int) bool {
+		if candidates[i].DownloadCount != candidates[j].DownloadCount {
+			return candidates[i].DownloadCount > candidates[j].DownloadCount
+		}
+		if candidates[i].Language != candidates[j].Language {
+			return candidates[i].Language < candidates[j].Language
+		}
+		if candidates[i].Label != candidates[j].Label {
+			return candidates[i].Label < candidates[j].Label
+		}
+		return candidates[i].FileID < candidates[j].FileID
+	})
+}
+
+func sortExternalSubtitleViews(results []externalSubtitleCandidateView) {
+	sort.SliceStable(results, func(i, j int) bool {
+		if results[i].DownloadCount != results[j].DownloadCount {
+			return results[i].DownloadCount > results[j].DownloadCount
+		}
+		if results[i].Language != results[j].Language {
+			return results[i].Language < results[j].Language
+		}
+		if results[i].Label != results[j].Label {
+			return results[i].Label < results[j].Label
+		}
+		return results[i].ID < results[j].ID
+	})
 }
 
 func (s *openSubtitlesService) download(ctx context.Context, apiKey string, fileID int64) ([]byte, string, error) {
@@ -583,8 +627,14 @@ func (s *openSubtitlesService) requestDownloadLink(ctx context.Context, apiKey s
 func buildOpenSubtitlesSearchQuery(identity openSubtitlesIdentity, languages []string) url.Values {
 	query := url.Values{}
 	if len(languages) > 0 {
-		query.Set("languages", strings.Join(languages, ","))
+		ordered := append([]string(nil), languages...)
+		sort.Strings(ordered)
+		query.Set("languages", strings.Join(ordered, ","))
 	}
+	query.Set("page", "1")
+	query.Set("per_page", strconv.Itoa(openSubtitlesSearchPerPage))
+	query.Set("order_by", "download_count")
+	query.Set("order_direction", "desc")
 	kind := identity.Kind
 	if kind != "episode" {
 		kind = "movie"
@@ -638,26 +688,149 @@ func buildOpenSubtitlesSearchQuery(identity openSubtitlesIdentity, languages []s
 	return query
 }
 
+var subtitleLanguageSupported = map[string]bool{
+	"ab": true, "af": true, "sq": true, "am": true, "ar": true, "an": true, "hy": true, "as": true,
+	"at": true, "az-az": true, "az-zb": true, "eu": true, "be": true, "bn": true, "bs": true, "br": true,
+	"bg": true, "my": true, "ca": true, "ze": true, "zh-ca": true, "zh-cn": true, "zh-tw": true, "hr": true,
+	"cs": true, "da": true, "pr": true, "nl": true, "en": true, "eo": true, "et": true, "ex": true,
+	"fi": true, "fr": true, "gd": true, "gl": true, "ka": true, "de": true, "el": true, "he": true,
+	"hi": true, "hu": true, "is": true, "ig": true, "id": true, "ia": true, "ga": true, "it": true,
+	"ja": true, "kn": true, "kk": true, "km": true, "ko": true, "ku": true, "lv": true, "lt": true,
+	"lb": true, "mk": true, "ms": true, "ml": true, "ma": true, "mr": true, "mn": true, "me": true,
+	"nv": true, "ne": true, "se": true, "no": true, "oc": true, "or": true, "fa": true, "pl": true,
+	"pt-pt": true, "pt-br": true, "pm": true, "ps": true, "ro": true, "ru": true, "sx": true, "sr": true,
+	"sd": true, "si": true, "sk": true, "sl": true, "so": true, "es": true, "sw": true, "sv": true,
+	"sy": true, "tl": true, "ta": true, "tt": true, "te": true, "tm-td": true, "th": true, "tp": true,
+	"tr": true, "tk": true, "uk": true, "ur": true, "uz": true, "vi": true, "cy": true,
+}
+
+var subtitleLanguageAliases = map[string]string{
+	// Español
+	"es": "es", "spa": "es", "sp": "es", "ea": "es", "spanish": "es", "español": "es", "espanol": "es", "castellano": "es",
+	// Inglés
+	"en": "en", "eng": "en", "english": "en", "inglés": "en", "ingles": "en",
+	// Francés
+	"fr": "fr", "fra": "fr", "fre": "fr", "french": "fr", "francés": "fr", "frances": "fr",
+	// Alemán
+	"de": "de", "deu": "de", "ger": "de", "german": "de", "alemán": "de", "aleman": "de",
+	// Italiano
+	"it": "it", "ita": "it", "italian": "it", "italiano": "it",
+	// Portugués
+	"pt": "pt-br", "por": "pt-br", "pob": "pt-br", "pb": "pt-br", "pt-br": "pt-br",
+	"pt-pt": "pt-pt", "pm": "pm", "portuguese": "pt-br", "portugués": "pt-br", "portugues": "pt-br",
+	// Ruso
+	"ru": "ru", "rus": "ru", "russian": "ru", "ruso": "ru",
+	// Japonés
+	"ja": "ja", "jpn": "ja", "japanese": "ja", "japonés": "ja", "japones": "ja",
+	// Coreano
+	"ko": "ko", "kor": "ko", "korean": "ko", "coreano": "ko",
+	// Chino
+	"zh": "zh-cn", "chi": "zh-cn", "zho": "zh-cn", "chinese": "zh-cn", "chino": "zh-cn",
+	"zh-cn": "zh-cn", "zh-hans": "zh-cn", "zh-sg": "zh-cn",
+	"zh-tw": "zh-tw", "zh-hant": "zh-tw", "zh-hk": "zh-tw", "zh-ca": "zh-ca", "ze": "ze",
+	// Árabe
+	"ar": "ar", "ara": "ar", "arabic": "ar", "árabe": "ar", "arabe": "ar",
+	// Hindi
+	"hi": "hi", "hin": "hi", "hindi": "hi",
+	// Turco
+	"tr": "tr", "tur": "tr", "turkish": "tr", "turco": "tr",
+	// Polaco
+	"pl": "pl", "pol": "pl", "polish": "pl", "polaco": "pl",
+	// Neerlandés
+	"nl": "nl", "nld": "nl", "dut": "nl", "dutch": "nl", "neerlandés": "nl", "neerlandes": "nl",
+	// Nórdicos
+	"sv": "sv", "swe": "sv", "swedish": "sv", "sueco": "sv",
+	"no": "no", "nor": "no", "nb": "no", "nn": "no", "norwegian": "no", "noruego": "no",
+	"da": "da", "dan": "da", "danish": "da", "danés": "da", "danes": "da",
+	"fi": "fi", "fin": "fi", "finnish": "fi", "finés": "fi", "fines": "fi",
+	"is": "is", "isl": "is", "ice": "is", "icelandic": "is", "islandés": "is", "islandes": "is",
+	// Centroeuropa y Este
+	"cs": "cs", "ces": "cs", "cze": "cs", "czech": "cs", "checo": "cs",
+	"sk": "sk", "slk": "sk", "slo": "sk", "slovak": "sk", "eslovaco": "sk",
+	"sl": "sl", "slv": "sl", "slovenian": "sl", "esloveno": "sl",
+	"hu": "hu", "hun": "hu", "hungarian": "hu", "húngaro": "hu", "hungaro": "hu",
+	"ro": "ro", "ron": "ro", "rum": "ro", "romanian": "ro", "rumano": "ro",
+	"bg": "bg", "bul": "bg", "bulgarian": "bg", "búlgaro": "bg", "bularo": "bg",
+	"uk": "uk", "ukr": "uk", "ukrainian": "uk", "ucraniano": "uk",
+	"be": "be", "bel": "be", "belarusian": "be", "bielorruso": "be",
+	"hr": "hr", "hrv": "hr", "croatian": "hr", "croata": "hr",
+	"sr": "sr", "srp": "sr", "serbian": "sr", "serbio": "sr",
+	"bs": "bs", "bos": "bs", "bosnian": "bs", "bosnio": "bs",
+	"mk": "mk", "mkd": "mk", "mac": "mk", "macedonian": "mk", "macedonio": "mk",
+	"sq": "sq", "sqi": "sq", "alb": "sq", "albanian": "sq", "albanés": "sq", "albanes": "sq",
+	"lt": "lt", "lit": "lt", "lithuanian": "lt", "lituano": "lt",
+	"lv": "lv", "lav": "lv", "latvian": "lv", "letón": "lv", "leton": "lv",
+	"et": "et", "est": "et", "estonian": "et", "estonio": "et",
+	// Grecia y Mediterráneo
+	"el": "el", "ell": "el", "gre": "el", "greek": "el", "griego": "el",
+	"he": "he", "heb": "he", "iw": "he", "hebrew": "he", "hebreo": "he",
+	// Cáucaso y Asia central
+	"hy": "hy", "hye": "hy", "arm": "hy", "armenian": "hy", "armenio": "hy",
+	"ka": "ka", "kat": "ka", "geo": "ka", "georgian": "ka", "georgiano": "ka",
+	"az": "az-az", "aze": "az-az", "az-az": "az-az", "az-zb": "az-zb",
+	"kk": "kk", "kaz": "kk", "kazakh": "kk", "kazajo": "kk",
+	"uz": "uz", "uzb": "uz", "uzbek": "uz", "uzbeko": "uz",
+	"tk": "tk", "tuk": "tk", "turkmen": "tk",
+	"fa": "fa", "fas": "fa", "per": "fa", "persian": "fa", "persa": "fa",
+	"pr": "pr", "ps": "ps", "pus": "ps",
+	// Asia del Sur y Sudeste
+	"bn": "bn", "ben": "bn", "bengali": "bn", "bengalí": "bn",
+	"ta": "ta", "tam": "ta", "tamil": "ta",
+	"te": "te", "tel": "te", "telugu": "te",
+	"ml": "ml", "mal": "ml", "malayalam": "ml",
+	"kn": "kn", "kan": "kn", "kannada": "kn",
+	"mr": "mr", "mar": "mr", "marathi": "mr",
+	"gu": "gu", "guj": "gu", "gujarati": "gu",
+	"pa": "pa", "pan": "pa", "punjabi": "pa",
+	"ne": "ne", "nep": "ne", "nepali": "ne",
+	"si": "si", "sin": "si", "sinhala": "si", "sinhalese": "si",
+	"ur": "ur", "urd": "ur", "urdu": "ur",
+	"km": "km", "khm": "km", "khmer": "km",
+	"lo": "lo", "lao": "lo",
+	"my": "my", "mya": "my", "bur": "my", "burmese": "my",
+	"th": "th", "tha": "th", "thai": "th", "tailandés": "th", "tailandes": "th",
+	"vi": "vi", "vie": "vi", "vietnamese": "vi", "vietnamita": "vi",
+	"id": "id", "ind": "id", "indonesian": "id", "indonesio": "id",
+	"ms": "ms", "msa": "ms", "may": "ms", "malay": "ms", "malayo": "ms",
+	"tl": "tl", "tgl": "tl", "fil": "tl", "tagalog": "tl",
+	// Europa occidental y otros
+	"ca": "ca", "cat": "ca", "catalan": "ca", "catalán": "ca", "catala": "ca",
+	"gl": "gl", "glg": "gl", "galician": "gl", "gallego": "gl",
+	"eu": "eu", "eus": "eu", "baq": "eu", "basque": "eu", "vasco": "eu",
+	"ga": "ga", "gle": "ga", "irish": "ga", "irlandés": "ga",
+	"gd": "gd", "gla": "gd", "gaelic": "gd",
+	"cy": "cy", "cym": "cy", "welsh": "cy", "galés": "cy",
+	"af": "af", "afr": "af", "afrikaans": "af",
+	"sw": "sw", "swa": "sw", "swahili": "sw",
+	"eo": "eo", "epo": "eo", "esperanto": "eo",
+	"la": "la", "lat": "la", "latin": "la", "latín": "la",
+	"lb": "lb", "ltz": "lb", "luxembourgish": "lb",
+	"ku": "ku", "kur": "ku", "kurdish": "ku",
+	"ig": "ig", "ibo": "ig", "igbo": "ig",
+}
+
 func normalizeSubtitleLanguageCode(value string) string {
 	code := strings.ToLower(strings.TrimSpace(value))
 	code = strings.ReplaceAll(code, "_", "-")
+	if code == "" || len(code) > 32 {
+		return ""
+	}
+	if canonical, ok := subtitleLanguageAliases[code]; ok && subtitleLanguageSupported[canonical] {
+		return canonical
+	}
+	if subtitleLanguageSupported[code] {
+		return code
+	}
 	if cut := strings.IndexByte(code, '-'); cut > 0 {
-		code = code[:cut]
+		base := code[:cut]
+		if canonical, ok := subtitleLanguageAliases[base]; ok && subtitleLanguageSupported[canonical] {
+			return canonical
+		}
+		if subtitleLanguageSupported[base] {
+			return base
+		}
 	}
-	aliases := map[string]string{
-		"spa": "es", "es": "es", "eng": "en", "en": "en", "fre": "fr", "fra": "fr", "fr": "fr",
-		"ger": "de", "deu": "de", "de": "de", "ita": "it", "it": "it", "por": "pt", "pt": "pt",
-		"rus": "ru", "ru": "ru", "jpn": "ja", "ja": "ja", "kor": "ko", "ko": "ko",
-		"chi": "zh", "zho": "zh", "zh": "zh", "ara": "ar", "ar": "ar", "hin": "hi", "hi": "hi",
-		"tur": "tr", "tr": "tr", "pol": "pl", "pl": "pl", "nld": "nl", "dut": "nl", "nl": "nl",
-		"swe": "sv", "sv": "sv", "nor": "no", "no": "no", "dan": "da", "da": "da", "fin": "fi", "fi": "fi",
-		"ces": "cs", "cze": "cs", "cs": "cs", "ell": "el", "gre": "el", "el": "el",
-		"heb": "he", "he": "he", "hun": "hu", "hu": "hu", "ron": "ro", "rum": "ro", "ro": "ro",
-		"ukr": "uk", "uk": "uk", "cat": "ca", "ca": "ca", "glg": "gl", "gl": "gl",
-		"eus": "eu", "baq": "eu", "eu": "eu", "tha": "th", "th": "th", "vie": "vi", "vi": "vi",
-		"ind": "id", "id": "id",
-	}
-	return aliases[code]
+	return ""
 }
 
 func normalizeExternalSubtitleLanguages(input []string) ([]string, bool) {
@@ -909,9 +1082,7 @@ func (a *API) searchExternalSubtitles(w http.ResponseWriter, r *http.Request) {
 		for key, candidate := range p.SubtitleCandidates {
 			results = append(results, candidateView(key, candidate))
 		}
-		sort.Slice(results, func(i, j int) bool {
-			return results[i].DownloadCount > results[j].DownloadCount
-		})
+		sortExternalSubtitleViews(results)
 		a.private.mu.Unlock()
 		w.Header().Set("Cache-Control", "no-store")
 		status := "ready"
@@ -1194,11 +1365,11 @@ func parseExternalSubtitle(data []byte) ([]vodCue, error) {
 	if len(data) == 0 || len(data) > openSubtitlesMaxFileBytes {
 		return nil, errExternalSubtitleInvalid
 	}
-	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
-	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
+	decoded, ok := decodeExternalSubtitleBytes(data)
+	if !ok {
 		return nil, errExternalSubtitleInvalid
 	}
-	text := strings.ReplaceAll(string(data), "\r\n", "\n")
+	text := strings.ReplaceAll(decoded, "\r\n", "\n")
 	text = strings.ReplaceAll(text, "\r", "\n")
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -1269,6 +1440,65 @@ func parseExternalSubtitle(data []byte) ([]vodCue, error) {
 		return nil, errExternalSubtitleInvalid
 	}
 	return cues, nil
+}
+
+// decodeExternalSubtitleBytes normalizes the common subtitle encodings found in
+// the wild (UTF-8 with or without BOM, UTF-16 LE/BE and Windows-1252) into UTF-8
+// text. Binary payloads and NUL characters are rejected.
+func decodeExternalSubtitleBytes(data []byte) (string, bool) {
+	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
+	var decoded []byte
+	switch {
+	case bytes.HasPrefix(data, []byte{0xFF, 0xFE}):
+		value, err := unicode.UTF16(unicode.LittleEndian, unicode.IgnoreBOM).NewDecoder().Bytes(data[2:])
+		if err != nil {
+			return "", false
+		}
+		decoded = value
+	case bytes.HasPrefix(data, []byte{0xFE, 0xFF}):
+		value, err := unicode.UTF16(unicode.BigEndian, unicode.IgnoreBOM).NewDecoder().Bytes(data[2:])
+		if err != nil {
+			return "", false
+		}
+		decoded = value
+	case utf8.Valid(data) && bytes.IndexByte(data, 0) < 0:
+		decoded = data
+	case bytes.IndexByte(data, 0) >= 0:
+		evenZeros, oddZeros := 0, 0
+		for i, b := range data {
+			if b != 0 {
+				continue
+			}
+			if i%2 == 0 {
+				evenZeros++
+			} else {
+				oddZeros++
+			}
+		}
+		length := len(data) &^ 1
+		if length < 4 || evenZeros == 0 && oddZeros == 0 {
+			return "", false
+		}
+		endian := unicode.LittleEndian
+		if evenZeros > oddZeros {
+			endian = unicode.BigEndian
+		}
+		value, err := unicode.UTF16(endian, unicode.IgnoreBOM).NewDecoder().Bytes(data[:length])
+		if err != nil {
+			return "", false
+		}
+		decoded = value
+	default:
+		value, err := charmap.Windows1252.NewDecoder().Bytes(data)
+		if err != nil {
+			return "", false
+		}
+		decoded = value
+	}
+	if len(decoded) == 0 || !utf8.Valid(decoded) || bytes.IndexByte(decoded, 0) >= 0 {
+		return "", false
+	}
+	return string(decoded), true
 }
 
 func parseSubtitleTimestamp(value string) (float64, bool) {

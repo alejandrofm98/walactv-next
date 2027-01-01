@@ -4,6 +4,8 @@ import { firstValueFrom } from 'rxjs';
 import type Hls from 'hls.js';
 import { ApiService } from '../../core/api.service';
 import type { CatalogItem, Playback, Source } from '../../models';
+import { LiveRecoveryBudget } from '../player/live-recovery';
+import { liveHlsConfig } from '../player/live-hls-config';
 
 @Component({
   selector: 'wtv-multiview-tile',
@@ -39,6 +41,9 @@ export class MultiviewTileComponent {
   private heartbeatTimer?: ReturnType<typeof setInterval>;
   private heartbeatInFlight = false;
   private destroyed = false;
+  private readonly recoveryBudget = new LiveRecoveryBudget();
+  private recoveryTimer?: ReturnType<typeof setTimeout>;
+  private retryKey = '';
 
   constructor() {
     effect(() => {
@@ -73,7 +78,13 @@ export class MultiviewTileComponent {
 
   retry(): void {
     const source = this.source(), channel = this.channel();
-    this.start(source, channel);
+    this.start(source, channel, false);
+  }
+
+  onTimeUpdate(): void {
+    const video = this.videoElement()?.nativeElement;
+    if (!video || video.paused || this.state() !== 'playing') return;
+    this.recoveryBudget.observeProgress(video.currentTime, Date.now());
   }
 
   enableSound(event: Event): void {
@@ -93,13 +104,31 @@ export class MultiviewTileComponent {
     else void frame.requestFullscreen?.().catch(() => undefined);
   }
 
-  private start(source: Source, channel: CatalogItem): void {
+  private start(source: Source, channel: CatalogItem, preserveBudget = false): void {
+    const key = `${source.id}:${channel.id}`;
+    if (!preserveBudget || key !== this.retryKey) this.recoveryBudget.reset();
+    this.retryKey = key;
+    if (this.recoveryTimer) { clearTimeout(this.recoveryTimer); this.recoveryTimer = undefined; }
     const generation = ++this.generation;
     this.destroyMedia();
     this.state.set('loading');
     this.error.set('');
     this.needsSound.set(false);
     this.lifecycle = this.lifecycle.catch(() => undefined).then(() => this.runStart(source, channel, generation));
+  }
+
+  private scheduleRecovery(message: string): void {
+    if (this.destroyed) return;
+    const attempt = this.recoveryBudget.consumeAttempt();
+    if (attempt === null) { this.fail(message); return; }
+    const delay = this.recoveryBudget.retryDelayMs(attempt);
+    this.destroyMedia();
+    this.state.set('loading');
+    this.error.set('');
+    this.recoveryTimer = setTimeout(() => {
+      this.recoveryTimer = undefined;
+      if (!this.destroyed) this.start(this.source(), this.channel(), true);
+    }, delay);
   }
 
   private async runStart(source: Source, channel: CatalogItem, generation: number): Promise<void> {
@@ -133,13 +162,13 @@ export class MultiviewTileComponent {
       const { default: Hls } = await import('hls.js');
       if (generation !== this.generation || this.destroyed) return;
       if (Hls.isSupported()) {
-        const hls = new Hls({ enableWorker: true, lowLatencyMode: true });
+        const hls = new Hls({ enableWorker: true, lowLatencyMode: true, ...liveHlsConfig() });
         this.hls = hls;
         hls.on(Hls.Events.ERROR, (_event, data) => {
           if (!data.fatal) return;
           hls.destroy();
           if (this.hls === hls) this.hls = undefined;
-          if (generation === this.generation && !this.destroyed) this.fail('No se pudo reproducir este canal.');
+          if (generation === this.generation && !this.destroyed) this.scheduleRecovery('No se pudo reproducir este canal.');
         });
         hls.on(Hls.Events.MANIFEST_PARSED, () => { if (generation === this.generation) void this.beginPlayback(); });
         hls.loadSource(playback.url);
@@ -219,11 +248,13 @@ export class MultiviewTileComponent {
 
   private stop(): void {
     this.generation++;
+    if (this.recoveryTimer) { clearTimeout(this.recoveryTimer); this.recoveryTimer = undefined; }
     this.destroyMedia();
     this.releasePlayback();
   }
 
   private fail(message: string): void {
+    if (this.recoveryTimer) { clearTimeout(this.recoveryTimer); this.recoveryTimer = undefined; }
     this.destroyMedia();
     this.error.set(message);
     this.state.set('error');

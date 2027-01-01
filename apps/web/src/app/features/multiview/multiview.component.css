@@ -197,6 +197,23 @@
 .mv-picker-search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: transparent; color: var(--color-text); font-size: 0.875rem; outline: none; }
 .mv-picker-search input::placeholder { color: var(--color-text-muted); }
 .mv-picker-search input::-webkit-search-cancel-button { display: none; }
+.mv-picker-problematic {
+  align-self: flex-start;
+  min-height: 40px;
+  margin: 0 18px 10px;
+  padding: 0 14px;
+  border: 1px solid oklch(100% 0 0 / 0.08);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.mv-picker-problematic:hover { border-color: var(--color-accent); color: var(--color-text); }
+.mv-picker-problematic[aria-pressed="true"] { border-color: color-mix(in oklab, var(--color-accent) 36%, var(--color-line)); background: color-mix(in oklab, var(--color-accent) 11%, transparent); color: var(--color-accent); }
+.mv-picker-copy small.mv-picker-degraded { color: var(--color-danger); font-weight: 650; }
+@media (max-width: 720px) { .mv-picker-problematic { margin: 0 14px 10px; } }
 
 .mv-picker-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 18px 18px; }
 .mv-picker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; }

@@ -645,7 +645,7 @@ func (a *API) startVODProcess(p *playback, job *vodJob) error {
 
 func (p *playback) RootExtension() string {
 	if p == nil {
-		return "mp4"
+		return ""
 	}
 	raw := p.Assets[p.RootAsset]
 	ext := ""
@@ -655,12 +655,13 @@ func (p *playback) RootExtension() string {
 	if ext == "" {
 		ext = strings.ToLower(path.Ext(raw))
 	}
-	for _, candidate := range []string{".mkv", ".mp4", ".avi", ".ts"} {
-		if ext == candidate {
-			return strings.TrimPrefix(candidate, ".")
-		}
+	ext = strings.TrimPrefix(ext, ".")
+	switch ext {
+	case "mkv", "mp4", "m4v", "mov", "avi", "ts", "m2ts", "mts", "webm", "flv", "wmv", "asf", "mpg", "mpeg", "ogv", "ogg", "3gp":
+		return ext
+	default:
+		return ""
 	}
-	return "mp4"
 }
 
 func buildVODFFmpegArgs(inputURL, outputDir, ext string, offset float64) []string {
@@ -668,10 +669,6 @@ func buildVODFFmpegArgs(inputURL, outputDir, ext string, offset float64) []strin
 }
 
 func buildVODFFmpegArgsWithTracks(inputURL, outputDir, ext string, offset float64, audioStream, subtitleStream int) []string {
-	demuxer := map[string]string{"mkv": "matroska", "mp4": "mov", "avi": "avi", "ts": "mpegts"}[ext]
-	if demuxer == "" {
-		demuxer = "mov"
-	}
 	args := []string{"-nostdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "http,tcp", "-threads", "2", "-filter_threads", "1"}
 	if strings.Contains(inputURL, "\x00") || !strings.HasPrefix(inputURL, "http://127.0.0.1:") {
 		return nil
@@ -683,7 +680,10 @@ func buildVODFFmpegArgsWithTracks(inputURL, outputDir, ext string, offset float6
 	if offset > 0 {
 		args = append(args, "-ss", strconv.FormatFloat(offset, 'f', 3, 64))
 	}
-	args = append(args, "-f", demuxer, "-seekable", "1", "-i", inputURL, "-map", "0:v:0?")
+	if demuxer := probeDemuxer(ext); demuxer != "" {
+		args = append(args, "-f", demuxer)
+	}
+	args = append(args, "-seekable", "1", "-i", inputURL, "-map", "0:v:0?")
 	if audioStream >= 0 {
 		args = append(args, "-map", fmt.Sprintf("0:%d?", audioStream))
 	} else {

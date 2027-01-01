@@ -566,10 +566,10 @@ func TestDialRejectsPrivateAddressBeforeConnecting(t *testing.T) {
 	}
 }
 
-func TestDialSelectedIPRejectsEmptyAndMixedDNSAndPinsPublicAnswer(t *testing.T) {
-	dialed := ""
+func TestDialSelectedIPRejectsEmptyAndMixedDNSAndTriesValidatedAnswers(t *testing.T) {
+	dialed := []string{}
 	dial := func(_ context.Context, network, address string) (net.Conn, error) {
-		dialed = network + " " + address
+		dialed = append(dialed, network+" "+address)
 		return nil, errors.New("fixture stopped before network")
 	}
 	for _, ips := range [][]netip.Addr{
@@ -577,15 +577,28 @@ func TestDialSelectedIPRejectsEmptyAndMixedDNSAndPinsPublicAnswer(t *testing.T) 
 		{netip.MustParseAddr("203.0.113.8")}, // documentation range
 		{netip.MustParseAddr("1.1.1.1"), netip.MustParseAddr("127.0.0.1")},
 	} {
-		dialed = ""
-		if _, err := dialSelectedIP(context.Background(), "tcp", "provider.example", "443", ips, publicIP, dial); err == nil || dialed != "" {
-			t.Errorf("invalid DNS answer reached dial (ips=%v, err=%v, dialed=%q)", ips, err, dialed)
+		dialed = nil
+		if _, err := dialSelectedIP(context.Background(), "tcp", "provider.example", "443", ips, publicIP, dial); err == nil || len(dialed) != 0 {
+			t.Errorf("invalid DNS answer reached dial (ips=%v, err=%v, dialed=%v)", ips, err, dialed)
 		}
 	}
-	dialed = ""
+	dialed = nil
 	_, err := dialSelectedIP(context.Background(), "tcp", "provider.example", "443", []netip.Addr{netip.MustParseAddr("1.1.1.1"), netip.MustParseAddr("1.0.0.1")}, publicIP, dial)
-	if err == nil || dialed != "tcp 1.1.1.1:443" {
-		t.Fatalf("dial did not use the first validated DNS answer: err=%v dialed=%q", err, dialed)
+	if err == nil || strings.Join(dialed, ",") != "tcp 1.1.1.1:443,tcp 1.0.0.1:443" {
+		t.Fatalf("dial did not try validated DNS answers in order: err=%v dialed=%v", err, dialed)
+	}
+	firstFailed := false
+	var succeeded string
+	fallbackDial := func(_ context.Context, network, address string) (net.Conn, error) {
+		if !firstFailed {
+			firstFailed = true
+			return nil, errors.New("first IP unavailable")
+		}
+		succeeded = address
+		return nil, nil
+	}
+	if _, err := dialSelectedIP(context.Background(), "tcp", "provider.example", "443", []netip.Addr{netip.MustParseAddr("1.1.1.1"), netip.MustParseAddr("1.0.0.1")}, publicIP, fallbackDial); err != nil || succeeded != "1.0.0.1:443" {
+		t.Fatalf("dial did not fall back to the second public IP: err=%v succeeded=%q", err, succeeded)
 	}
 }
 
@@ -631,8 +644,8 @@ func TestControlDialValidatesResolvedAddressesBeforeConnecting(t *testing.T) {
 	if _, err := dialPublicHostWith(context.Background(), "tcp", "provider.example", "443", lookup, dial); err == nil {
 		t.Fatal("fixture dial unexpectedly succeeded")
 	}
-	if dialCalls != 1 {
-		t.Fatalf("valid DNS answer did not dial exactly once: %d", dialCalls)
+	if dialCalls != 2 {
+		t.Fatalf("validated DNS answers were not tried in order: %d", dialCalls)
 	}
 }
 

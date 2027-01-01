@@ -1,0 +1,25 @@
+# Design
+
+## Contexto
+
+El directo pasa por `POST /api/v1/playbacks`, corazón cada 5 s, proxy `/api/v1/media/{playback}/{asset}` y reproductor hls.js. El lease vence a los 30 s y el heartbeat en pestañas suspendidas puede retrasarse. La recuperación actual permite 3 intentos/120 s y se reinicia tras 60 s estables; HLS usa 30 s de buffer, 3 segmentos de latencia y sin límite de latencia máxima. No hay salud por canal: solo diagnóstico RAM por playback.
+
+## Decisiones
+
+- **Lease deslizante:** constante `playbackLeaseDuration = 90s` aplicada en creación, heartbeat y cada petición de medios autorizada, siempre con tope en `sess.Absolute` y `src.AbsoluteExpiresAt`. El heartbeat sigue cada 5 s; una pestaña oculta que siga pidiendo segmentos conserva el lease sin depender solo del temporizador. `API_REPLICAS=1` permanece.
+- **404 de medios = lease perdido:** hls.js informa `response.code` 404/410; el reproductor invoca `reopenLivePlaybackAfterLeaseLoss()` sin gastar presupuesto. Para fallos de red/medios se aplica backoff `min(6s, 800ms * 2^(intento-1))` con jitter, y un intento permanece «en vuelo» hasta observar avance real o un timeout de 15 s, evitando solapamientos del watchdog.
+- **Presupuesto:** 4 intentos por 180 s, renovado tras 30 s de avance estable. Al agotarse, si hay variantes de evento no probadas y el límite de saltos no se superó, se cambia de señal automáticamente; si no, se muestra el error accionable existente.
+- **HLS estable:** helper compartido `liveHlsConfig()` con `maxBufferLength: 60`, `maxMaxBufferLength: 120`, `backBufferLength: 30`, `liveSyncDurationCount: 4`, `liveMaxLatencyDurationCount: 12`, `maxLiveSyncPlaybackRate: 1.25`, `capLevelToPlayerSize: true`, `startFragPrefetch: true` y reintentos reducidos (manifiesto/nivel 2, fragmento 3). Multivista usa el mismo helper y añade presupuesto/reintento por recuadro.
+- **Proxy acotado:** un reintento de transporte o 5xx (`mediaUpstreamRetries = 1`), timeout de inactividad de lectura de cuerpo de 15 s que cancela la petición upstream, y diálogo con todas las IPs públicas resueltas hasta que una conecte (todas validadas antes de marcar). `ResponseHeaderTimeout` baja a 15 s en medios; el cliente Nginx mantiene 60 s de inactividad.
+- **Salud pasiva:** `liveHealthTracker` en memoria por `source_id + channel_id`. Un fallo confirmado del proveedor en manifiesto/lista/segmento suma tras una ventana de coalescencia de 15 s; 2 fallos consecutivos sin éxito ocultan 6 h. Un segmento/archivo 200/206/416 o un 416 de archivo reinicia fallos y limpia cuarentena; un manifiesto correcto no cuenta como éxito si no llega a reproducirse un segmento. Los errores de escritura al cliente no cuentan. Si en 2 min fallan 8 canales distintos de la misma fuente se considera caída global y no se oculta ninguno.
+- **Persistencia:** migración aditiva `040_live_channel_health.sql` con `source_live_channel_health` y FK `ON DELETE CASCADE`. Las transiciones se guardan de forma diferida (janitor, cada 2 s) para no bloquear el proxy; el catálogo consulta IDs en cuarentena y tolera que la tabla no exista en fixtures parciales. Al crear un playback live se hidrata el estado de la fuente para poder limpiar una cuarentena persistida tras reiniciar.
+- **Filtro:** `GET /items` acepta `includeHidden=1` solo con `type=live`; por defecto excluye canales en cuarentena en consultas SQL y en memoria. `Item.health="degraded"` marca los mostrados con el conmutador. Los vecinos de zapping excluyen ocultos salvo el canal actual; las variantes agrupadas excluyen ocultas o, si se incluyen, ordenan primero las sanas. Favoritos conservan su acceso explícito.
+- **UI:** señal `liveIncludeHidden` en `LibraryComponent`, integrada en `catalogFilterSignature` y en la petición de páginas; botón chip «Mostrar con problemas» solo si `live-channel-health` está anunciada. Tarjetas y filas de guía muestran «Con problemas» cuando `item.health === 'degraded'`. El selector de Multivista también permite mostrar problemas.
+- **Navegación por clave:** `queryLiveChannelNavigation` divide la consulta en canal actual, total visible cacheado 30 s por fuente/generación/hash de ocultos, conteo anterior y vecinos con comparación `(title_search,id)` sobre el índice aditivo `041_live_channel_navigation_index.sql`; los extremos envuelven con LIMIT 1. Se elimina el `ROW_NUMBER` global por cada zapping.
+- **Caché de guía agrupada:** `queryCatalogLiveGuideGroups` guarda hasta 64 páginas durante 15 s con clave de fuente, generación, filtros, hash de ocultos e `includeHidden`; devuelve copias y se invalida al olvidar la fuente. Los cambios de salud cambian el hash y no sirven páginas obsoletas.
+
+## Riesgos y límites
+
+- El umbral de 2 fallos con coalescencia puede ocultar temporalmente un canal con incidencia breve; se recupera en 6 h o al reproducirlo desde favoritos/eventos. No se borra catálogo ni fuente.
+- La salud es por fuente y canal del propietario; no se comparte entre cuentas. La tabla se limpia de registros antiguos.
+- La migración y el comportamiento nuevo no se aplican a producción sin autorización; las pruebas usan proveedores simulados y PostgreSQL local aislado.

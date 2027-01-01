@@ -197,6 +197,44 @@ func TestRootExtensionUsesURIPathNotQuery(t *testing.T) {
 	if got := p.RootExtension(); got != "avi" {
 		t.Fatalf("RootExtension() = %q, want avi", got)
 	}
+	p.Assets["root"] = "https://provider.example/vod/movie.webm?token=secret"
+	if got := p.RootExtension(); got != "webm" {
+		t.Fatalf("RootExtension() = %q, want webm", got)
+	}
+	p.Assets["root"] = "https://provider.example/vod/stream?token=secret"
+	if got := p.RootExtension(); got != "" {
+		t.Fatalf("RootExtension() = %q, want empty for unknown extension", got)
+	}
+	p.Assets["root"] = "https://provider.example/vod/movie.unknown"
+	if got := p.RootExtension(); got != "" {
+		t.Fatalf("RootExtension() = %q, want empty for unsupported extension", got)
+	}
+}
+
+func TestVODFFmpegArgumentsProbeUnknownAndWebMContainers(t *testing.T) {
+	unknown := buildVODFFmpegArgsWithTracks("http://127.0.0.1:1234/input", "/tmp/job", "", 0, -1, -1)
+	inputIndex := -1
+	for i, arg := range unknown {
+		if arg == "-i" {
+			inputIndex = i
+			break
+		}
+	}
+	if inputIndex < 0 {
+		t.Fatalf("missing input argument: %v", unknown)
+	}
+	for _, arg := range unknown[:inputIndex] {
+		if arg == "-f" {
+			t.Fatalf("forced an input demuxer without a known extension: %v", unknown)
+		}
+	}
+	webm := buildVODFFmpegArgsWithTracks("http://127.0.0.1:1234/input", "/tmp/job", "webm", 0, -1, -1)
+	if !strings.Contains(strings.Join(webm, " "), "-f matroska") {
+		t.Fatalf("webm did not map to the matroska demuxer: %v", webm)
+	}
+	if probeDemuxer("unknown") != "" {
+		t.Fatalf("probeDemuxer(unknown) = %q", probeDemuxer("unknown"))
+	}
 }
 
 func TestCancelVODTranscodeWithoutJobKeepsDirectMediaActive(t *testing.T) {

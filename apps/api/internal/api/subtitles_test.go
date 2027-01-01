@@ -533,11 +533,99 @@ func TestExternalSubtitleDisabledAndParserValidation(t *testing.T) {
 	identity := openSubtitlesIdentity{Kind: "movie", IMDbID: "tt0137523", Title: "Fight Club", Year: 1999}
 	query := buildOpenSubtitlesSearchQuery(identity, []string{"en", "es"})
 	values, _ := url.ParseQuery(query.Encode())
-	if values.Get("imdb_id") != "137523" || values.Get("type") != "movie" || values.Get("languages") != "en,es" {
+	if values.Get("imdb_id") != "137523" || values.Get("type") != "movie" || values.Get("languages") != "en,es" || values.Get("page") != "1" || values.Get("per_page") != "100" || values.Get("order_by") != "download_count" || values.Get("order_direction") != "desc" {
 		t.Fatalf("unexpected movie query: %v", values)
 	}
 	fallback := buildOpenSubtitlesSearchQuery(openSubtitlesIdentity{Kind: "movie", Title: "  Mi Película  ", Year: 2020}, []string{"es"})
-	if fallback.Get("query") != "mi película" || fallback.Get("year") != "2020" || fallback.Get("imdb_id") != "" {
+	if fallback.Get("query") != "mi película" || fallback.Get("year") != "2020" || fallback.Get("imdb_id") != "" || fallback.Get("per_page") != "100" {
 		t.Fatalf("unexpected fallback query: %v", fallback)
+	}
+	if languages, ok := normalizeExternalSubtitleLanguages([]string{"es", "en", "fr", "de", "ja", "zh-CN", "pt-BR", "it", "ru", "ko", "ar", "sv"}); !ok || len(languages) != 12 {
+		t.Fatalf("expected twelve normalized languages: %v %v", languages, ok)
+	}
+	if _, ok := normalizeExternalSubtitleLanguages([]string{"es", "en", "fr", "de", "ja", "pt", "it", "ru", "ko", "ar", "sv", "tr", "nl"}); ok {
+		t.Fatal("accepted more than the external subtitle language limit")
+	}
+	if normalized := normalizeSubtitleLanguageCode("pt-BR"); normalized != "pt-br" {
+		t.Fatalf("normalizeSubtitleLanguageCode(pt-BR) = %q", normalized)
+	}
+}
+
+func TestExternalSubtitleParserDecodesLegacyEncodings(t *testing.T) {
+	cp1252 := []byte("1\r\n00:00:01,000 --> 00:00:02,000\r\nCanci\xf3n\r\n")
+	cues, err := parseExternalSubtitle(cp1252)
+	if err != nil || len(cues) != 1 || cues[0].Text != "Canción" {
+		t.Fatalf("windows-1252 subtitle was not decoded: %#v (%v)", cues, err)
+	}
+	utf16le := []byte{0xFF, 0xFE}
+	for _, r := range "1\n00:00:01,000 --> 00:00:02,000\nHola\n" {
+		utf16le = append(utf16le, byte(r), byte(r>>8))
+	}
+	cues, err = parseExternalSubtitle(utf16le)
+	if err != nil || len(cues) != 1 || cues[0].Text != "Hola" {
+		t.Fatalf("utf-16le subtitle was not decoded: %#v (%v)", cues, err)
+	}
+	utf16be := []byte{0xFE, 0xFF}
+	for _, r := range "1\n00:00:01,000 --> 00:00:02,000\nAdiós\n" {
+		utf16be = append(utf16be, byte(r>>8), byte(r))
+	}
+	cues, err = parseExternalSubtitle(utf16be)
+	if err != nil || len(cues) != 1 || cues[0].Text != "Adiós" {
+		t.Fatalf("utf-16be subtitle was not decoded: %#v (%v)", cues, err)
+	}
+	if _, err := parseExternalSubtitle([]byte{0x00, 0x01, 0x02, 0x00, 0x03}); err == nil {
+		t.Fatal("accepted a binary subtitle payload")
+	}
+}
+
+func TestOpenSubtitlesSearchReturnsAllFilesAndLanguages(t *testing.T) {
+	var querySeen url.Values
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host != "open.subtitles.test" || r.URL.Path != "/api/v1/subtitles" {
+			t.Fatalf("unexpected OpenSubtitles request: %s", r.URL.String())
+		}
+		querySeen = r.URL.Query()
+		return jsonResponse(http.StatusOK, `{"data":[
+			{"attributes":{"language":"spa","download_count":80,"release":"Peli ES","files":[{"file_id":101,"file_name":"es1.srt"},{"file_id":102,"file_name":"es2.srt"}]}},
+			{"attributes":{"language":"eng","download_count":90,"release":"Movie EN","files":[{"file_id":201,"file_name":"en1.srt"}]}},
+			{"attributes":{"language":"fre","download_count":70,"release":"Film FR","files":[{"file_id":301,"file_name":"fr1.srt"}]}},
+			{"attributes":{"language":"eng","download_count":60,"release":"Duplicate","files":[{"file_id":201,"file_name":"en1-dup.srt"}]}},
+			{"attributes":{"language":"xx","download_count":999,"release":"Invalid","files":[{"file_id":401,"file_name":"xx.srt"}]}},
+			{"attributes":{"language":"eng","download_count":50,"release":"No files","files":[]}}
+		]}`), nil
+	})}
+	a := testAPI(client)
+	accounts := newMemoryOpenSubtitlesAccounts()
+	a.openSubtitlesAccounts = accounts
+	configureSubtitles(a, "https://open.subtitles.test")
+	seedOpenSubtitlesAccount(t, a, accounts, "owner", "test-key")
+	p := subtitleTestPlayback("playback-multi", "owner")
+	addSubtitleTestPlayback(a, p)
+	req := sessionRequest(http.MethodPost, "/api/v1/playbacks/"+p.ID+"/subtitles/search", "owner", strings.NewReader(`{"languages":["es","en","fr","xx-invalid"]}`))
+	req.SetPathValue("id", p.ID)
+	rec := httptest.NewRecorder()
+	a.searchExternalSubtitles(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("multi search returned %d: %s", rec.Code, rec.Body.String())
+	}
+	var body externalSubtitleSearchResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Status != "ready" || len(body.Results) != 4 {
+		t.Fatalf("expected four candidates across languages: %#v", body)
+	}
+	counts := map[string]int{}
+	for _, candidate := range body.Results {
+		counts[candidate.Language]++
+	}
+	if counts["es"] != 2 || counts["en"] != 1 || counts["fr"] != 1 {
+		t.Fatalf("unexpected language distribution: %v", counts)
+	}
+	if body.Results[0].Language != "en" || body.Results[0].DownloadCount != 90 || body.Results[3].Language != "fr" {
+		t.Fatalf("candidates were not ordered by downloads: %#v", body.Results)
+	}
+	if querySeen.Get("per_page") != "100" || querySeen.Get("page") != "1" || querySeen.Get("order_by") != "download_count" || querySeen.Get("order_direction") != "desc" || querySeen.Get("languages") != "en,es,fr" {
+		t.Fatalf("unexpected upstream query: %v", querySeen)
 	}
 }

@@ -96,6 +96,10 @@
   background: color-mix(in oklab, var(--color-accent) 11%, transparent);
   color: var(--color-accent);
 }
+.problematic-mode { min-height: 44px; padding: 0 14px; border: 1px solid oklch(100% 0 0 / 0.07); border-radius: var(--radius-control); background: transparent; color: var(--color-text-muted); font-size: 0.8125rem; font-weight: 600; white-space: nowrap; }
+.problematic-mode:hover { border-color: color-mix(in oklab, var(--color-accent) 60%, var(--color-line)); color: var(--color-accent); }
+.problematic-mode[aria-pressed="true"] { border-color: color-mix(in oklab, var(--color-accent) 36%, var(--color-line)); background: color-mix(in oklab, var(--color-accent) 11%, transparent); color: var(--color-accent); }
+.channel-health-flag { position: absolute; z-index: 3; top: 8px; left: 8px; max-width: calc(100% - 16px); padding: 3px 8px; overflow: hidden; border-radius: 999px; background: color-mix(in oklab, var(--color-danger) 20%, transparent); border: 1px solid color-mix(in oklab, var(--color-danger) 48%, transparent); color: var(--color-danger); font-size: 0.625rem; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
 
 .catalog-status {
   display: flex;

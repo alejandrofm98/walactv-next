@@ -3,7 +3,7 @@ import type { CatalogItem } from '../../models';
 import { PlayerVolumeComponent } from './player-volume.component';
 import type { PlayerComponent } from './player.component';
 
-type MorePanel = 'root' | 'versions' | 'speed' | 'volume';
+type MorePanel = 'root' | 'versions' | 'speed' | 'volume' | 'sync';
 
 @Component({
   selector: 'wtv-player-controls',
@@ -60,6 +60,7 @@ export class PlayerControlsComponent implements OnDestroy {
   panelTitle(): string {
     switch (this.panel()) {
       case 'versions': return 'Versiones';
+      case 'sync': return 'Sincronización';
       case 'speed': return 'Velocidad';
       case 'volume': return 'Volumen';
       default: return 'Más controles';

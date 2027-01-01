@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -12,7 +13,29 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const liveGuideGroupMaxVariants = 64
+const (
+	liveGuideGroupMaxVariants = 64
+	liveGuideGroupCacheTTL    = 15 * time.Second
+	liveGuideGroupCacheMax    = 64
+)
+
+type liveGuideGroupCacheEntry struct {
+	items     []CatalogItem
+	total     int
+	active    bool
+	expiresAt time.Time
+}
+
+func cloneLiveGuideGroupItems(items []CatalogItem) []CatalogItem {
+	out := make([]CatalogItem, len(items))
+	for i := range items {
+		out[i] = items[i]
+		if len(items[i].Variants) > 0 {
+			out[i].Variants = append([]CatalogItem(nil), items[i].Variants...)
+		}
+	}
+	return out
+}
 
 func liveGuideVariantRank(title string) int {
 	text := strings.ToLower(title)
@@ -47,7 +70,7 @@ func liveGuideVariantRank(title string) int {
 // (resolved through the external XMLTV guide) and attaches all matching channel
 // variants. Grouping happens before pagination so qualities that fall on
 // different raw catalog pages still collapse into the same guide row.
-func (a *API) queryCatalogLiveGuideGroups(ctx context.Context, sourceID, cat, lang, search string, year, page, pageSize int) ([]CatalogItem, int, bool, error) {
+func (a *API) queryCatalogLiveGuideGroups(ctx context.Context, sourceID, cat, lang, search string, year, page, pageSize int, hidden map[string]struct{}, includeHidden bool) ([]CatalogItem, int, bool, error) {
 	tx, err := a.cfg.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return nil, 0, false, errSourceStore
@@ -71,6 +94,38 @@ func (a *API) queryCatalogLiveGuideGroups(ctx context.Context, sourceID, cat, la
 		return nil, 0, false, nil
 	}
 	search = normalizeCatalogSearch(search)
+	hiddenIDs := sortedStringSet(hidden)
+	cacheKey := liveHiddenCacheKey(sourceID, generation, hiddenIDs) + "|" + cat + "|" + lang + "|" + search + "|" +
+		strconv.Itoa(year) + "|" + strconv.Itoa(page) + "|" + strconv.Itoa(pageSize) + "|" + strconv.FormatBool(includeHidden)
+	if a.private != nil {
+		a.private.liveGuideMu.Lock()
+		if cached, ok := a.private.liveGuidePages[cacheKey]; ok && time.Now().Before(cached.expiresAt) {
+			a.private.liveGuideMu.Unlock()
+			return cloneLiveGuideGroupItems(cached.items), cached.total, cached.active, nil
+		}
+		a.private.liveGuideMu.Unlock()
+	}
+	storeCache := func(items []CatalogItem, total int) ([]CatalogItem, int, bool, error) {
+		if a.private != nil {
+			a.private.liveGuideMu.Lock()
+			if len(a.private.liveGuidePages) >= liveGuideGroupCacheMax {
+				nowCache := time.Now()
+				for key, entry := range a.private.liveGuidePages {
+					if !nowCache.Before(entry.expiresAt) {
+						delete(a.private.liveGuidePages, key)
+					}
+				}
+				if len(a.private.liveGuidePages) >= liveGuideGroupCacheMax {
+					a.private.liveGuidePages = map[string]liveGuideGroupCacheEntry{}
+				}
+			}
+			a.private.liveGuidePages[cacheKey] = liveGuideGroupCacheEntry{
+				items: cloneLiveGuideGroupItems(items), total: total, active: true, expiresAt: time.Now().Add(liveGuideGroupCacheTTL),
+			}
+			a.private.liveGuideMu.Unlock()
+		}
+		return cloneLiveGuideGroupItems(items), total, true, nil
+	}
 	pattern := "%" + escapeLike(search) + "%"
 	prefixPattern := escapeLike(search) + "%"
 	rows, err := tx.Query(ctx, `SELECT e.id,e.title,e.category_id,e.language,e.extension,e.content_key,(e.image_ciphertext IS NOT NULL),COALESCE(m.epg_channel_id,'')
@@ -106,6 +161,12 @@ func (a *API) queryCatalogLiveGuideGroups(ctx context.Context, sourceID, cat, la
 			continue
 		}
 		item.Kind = "live"
+		if _, degraded := hidden[item.ID]; degraded {
+			if !includeHidden {
+				continue
+			}
+			item.Health = "degraded"
+		}
 		if hasImage {
 			item.ImageURL = "/api/v1/sources/" + url.PathEscape(sourceID) + "/images/live/" + url.PathEscape(item.ID)
 		}
@@ -116,7 +177,7 @@ func (a *API) queryCatalogLiveGuideGroups(ctx context.Context, sourceID, cat, la
 		return nil, 0, false, errSourceStore
 	}
 	if len(keySet) == 0 {
-		return []CatalogItem{}, 0, true, nil
+		return storeCache([]CatalogItem{}, 0)
 	}
 	readyKeys, err := a.externalEPGReadyChannelKeys(ctx, tx, feedKeys, sortedStringKeys(keySet), now)
 	if err != nil {
@@ -135,7 +196,7 @@ func (a *API) queryCatalogLiveGuideGroups(ctx context.Context, sourceID, cat, la
 	}
 	total := len(order)
 	if total == 0 {
-		return []CatalogItem{}, 0, true, nil
+		return storeCache([]CatalogItem{}, 0)
 	}
 	start := (page - 1) * pageSize
 	if start > total {
@@ -149,6 +210,11 @@ func (a *API) queryCatalogLiveGuideGroups(ctx context.Context, sourceID, cat, la
 	for _, key := range order[start:end] {
 		variants := byKey[key]
 		sort.SliceStable(variants, func(i, j int) bool {
+			leftDegraded := variants[i].Health == "degraded"
+			rightDegraded := variants[j].Health == "degraded"
+			if leftDegraded != rightDegraded {
+				return !leftDegraded
+			}
 			left, right := liveGuideVariantRank(variants[i].Title), liveGuideVariantRank(variants[j].Title)
 			if left != right {
 				return left > right
@@ -164,5 +230,5 @@ func (a *API) queryCatalogLiveGuideGroups(ctx context.Context, sourceID, cat, la
 		}
 		items = append(items, primary)
 	}
-	return items, total, true, nil
+	return storeCache(items, total)
 }

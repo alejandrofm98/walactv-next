@@ -80,7 +80,8 @@ export interface PlaybackPreferences {
 }
 export interface Source { id: string; label: string; kind: 'xtream' | 'm3u'; accountKey: string; maxConnections: number; expiresAt: string; saved?: boolean; }
 export interface Category { id: string; name: string; count?: number; }
-export interface CatalogItem { id: string; title: string; kind: CatalogKind; containerExtension?: string; contentKey?: string; categoryId: string; categoryName?: string; language: string; imageUrl?: string; fallbackImageUrl?: string; rating?: number; genres?: string[]; variantCount?: number; variants?: CatalogItem[]; }
+export interface CatalogItem { id: string; title: string; kind: CatalogKind; containerExtension?: string; contentKey?: string; categoryId: string; categoryName?: string; language: string; imageUrl?: string; fallbackImageUrl?: string; rating?: number; genres?: string[]; variantCount?: number; variants?: CatalogItem[]; health?: 'degraded'; }
+export interface CatalogCardStatus { state: 'watched' | 'inprogress' | 'next'; percent: number; label: string; description: string; }
 export interface LiveGuideProgram { title: string; startsAt: string; endsAt: string; description?: string; }
 export interface LiveGuide { status: 'ready' | 'empty' | 'unsupported' | 'unavailable'; current?: LiveGuideProgram; next?: LiveGuideProgram; programs?: LiveGuideProgram[]; }
 export interface LiveChannelNavigation { current: CatalogItem; previous?: CatalogItem; next?: CatalogItem; number: number; total: number; }
@@ -130,7 +131,7 @@ export interface SeriesContinuation { status: 'ready'|'finished'|'unavailable'|'
 export interface ProgressDestination { sourceId: string; itemId: string; seriesId?: string; season?: number; episode?: number; }
 export type LibrarySyncStatus = 'not_applicable' | 'pending' | 'synced' | 'failed';
 export type LibraryItemAction = 'watched' | 'unwatched' | 'hidden' | 'restart';
-export interface LibraryItemState { contentKey: string; kind: 'movie'|'episode'; action: LibraryItemAction | null; watched: boolean; hidden: boolean; sequence: number; updatedAt: string | null; syncStatus: LibrarySyncStatus; syncErrorCode?: string; }
+export interface LibraryItemState { contentKey: string; kind: 'movie'|'episode'|'series'; action: LibraryItemAction | null; watched: boolean; hidden: boolean; sequence: number; updatedAt: string | null; syncStatus: LibrarySyncStatus; syncErrorCode?: string; }
 export interface LibraryBulkStateResponse { action: 'watched'; contentKeys: string[]; updatedAt: string; states: LibraryItemState[]; }
 export interface Progress { progressId?: string; contentKey: string; title: string; catalogTitle?: string; kind: LibraryKind; positionSeconds: number; durationSeconds: number; progressPercent?: number; identityKeys?: string[]; posterUrl?: string; backdropUrl?: string; imageUrl?: string; updatedAt: string; syncStatus?: 'pending'|'sent'|'skipped'|'local'|'failed'|'stale'; resolutionStatus?: 'exact'|'ambiguous'|'unavailable'; destination?: ProgressDestination; watched?: boolean; hidden?: boolean; nextUp?: boolean; librarySyncStatus?: LibrarySyncStatus; librarySyncErrorCode?: string; libraryActionSequence?: number; libraryUpdatedAt?: string; }
 export type TraktIntegrationState = 'not_configured' | 'configuration_required' | 'disconnected' | 'authorization_in_progress' | 'connected' | 'sync_pending' | 'degraded' | 'reauthorization_required';

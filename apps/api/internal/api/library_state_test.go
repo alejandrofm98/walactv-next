@@ -55,6 +55,47 @@ func TestPutLibraryItemStatePersistsViewingActions(t *testing.T) {
 	}
 }
 
+func TestPutLibraryItemStatePersistsSeriesMarker(t *testing.T) {
+	f := newTraktPreferencesFixture(t)
+	ctx := context.Background()
+	contentKey := strings.Repeat("9", 64)
+	f.api.private.mu.Lock()
+	f.api.private.sources["series-source"] = &source{ID: "series-source", UserID: f.userID, ExpiresAt: time.Now().Add(time.Hour)}
+	f.api.private.authorized["series-source"] = map[string]CatalogItem{contentKey: {ID: "1", Title: "Serie", Kind: "series", ContentKey: contentKey}}
+	f.api.private.mu.Unlock()
+	r := sessionRequest(http.MethodPut, "/api/v1/library/items/"+contentKey+"/state", f.userID, strings.NewReader(`{"action":"watched"}`))
+	r.SetPathValue("contentKey", contentKey)
+	w := httptest.NewRecorder()
+	f.api.putLibraryItemState(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("series watched returned %d: %s", w.Code, w.Body.String())
+	}
+	var result struct {
+		Kind       string `json:"kind"`
+		Watched    bool   `json:"watched"`
+		SyncStatus string `json:"syncStatus"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || result.Kind != "series" || !result.Watched || result.SyncStatus != "not_applicable" {
+		t.Fatalf("series watched response: %s (%v)", w.Body.String(), err)
+	}
+	r = sessionRequest(http.MethodGet, "/api/v1/library/watched?kind=series", f.userID, nil)
+	w = httptest.NewRecorder()
+	f.api.getLibraryWatched(w, r)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), contentKey) {
+		t.Fatalf("series watched lookup returned %d: %s", w.Code, w.Body.String())
+	}
+	r = sessionRequest(http.MethodPut, "/api/v1/library/items/"+contentKey+"/state", f.userID, strings.NewReader(`{"action":"hidden"}`))
+	r.SetPathValue("contentKey", contentKey)
+	w = httptest.NewRecorder()
+	f.api.putLibraryItemState(w, r)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("series hidden action returned %d: %s", w.Code, w.Body.String())
+	}
+	if _, err := f.pool.Exec(ctx, `SELECT 1`); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPutLibraryItemsStateMarksWatchedAtomically(t *testing.T) {
 	f := newTraktPreferencesFixture(t)
 	ctx := context.Background()
@@ -159,8 +200,9 @@ func TestGetLibraryWatchedReturnsCompletedMoviesAndRespectsUnwatched(t *testing.
 	progressWatched := strings.Repeat("2", 64)
 	explicitUnwatched := strings.Repeat("3", 64)
 	episodeWatched := strings.Repeat("4", 64)
+	seriesWatched := strings.Repeat("5", 64)
 	if _, err := f.pool.Exec(ctx, `INSERT INTO library_item_state(user_id,content_key,kind,watched,updated_at)
-		VALUES($1,$2,'movie',true,now()),($1,$3,'episode',true,now())`, f.userID, stateWatched, episodeWatched); err != nil {
+		VALUES($1,$2,'movie',true,now()),($1,$3,'episode',true,now()),($1,$4,'series',true,now())`, f.userID, stateWatched, episodeWatched, seriesWatched); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.pool.Exec(ctx, `INSERT INTO progress(user_id,content_key,title,kind,position_seconds,duration_seconds,updated_at,trakt_sync_status)
@@ -193,6 +235,19 @@ func TestGetLibraryWatchedReturnsCompletedMoviesAndRespectsUnwatched(t *testing.
 		t.Fatalf("watched movie keys = %#v", result.ContentKeys)
 	}
 	r = sessionRequest(http.MethodGet, "/api/v1/library/watched?kind=series", f.userID, nil)
+	w = httptest.NewRecorder()
+	f.api.getLibraryWatched(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("series watched lookup returned %d: %s", w.Code, w.Body.String())
+	}
+	var seriesResult struct {
+		Kind        string   `json:"kind"`
+		ContentKeys []string `json:"contentKeys"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &seriesResult); err != nil || seriesResult.Kind != "series" || len(seriesResult.ContentKeys) != 1 || seriesResult.ContentKeys[0] != seriesWatched {
+		t.Fatalf("series watched response: %s (%v)", w.Body.String(), err)
+	}
+	r = sessionRequest(http.MethodGet, "/api/v1/library/watched?kind=live", f.userID, nil)
 	w = httptest.NewRecorder()
 	f.api.getLibraryWatched(w, r)
 	if w.Code != http.StatusBadRequest {

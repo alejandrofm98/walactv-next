@@ -272,28 +272,54 @@ func TestVODTranscodeProbesDurationWhenClientOmitsHint(t *testing.T) {
 	}
 }
 
-func TestRequestMediaWithRetryRecoversTransientTransportErrorAnd5xx(t *testing.T) {
-	attempts := 0
-	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		attempts++
-		switch attempts {
-		case 1:
-			return nil, errors.New("connection reset by peer")
-		case 2:
-			return &http.Response{StatusCode: http.StatusBadGateway, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("bad gateway")), Request: r}, nil
-		default:
-			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("ok")), Request: r}, nil
-		}
-	})}
-	req, _ := http.NewRequest(http.MethodGet, "https://provider.example/segment.ts", nil)
-	resp, err := requestMediaWithRetry(client, req)
-	if err != nil {
-		t.Fatalf("retry failed: %v", err)
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
-	if attempts != 3 || resp.StatusCode != http.StatusOK || string(body) != "ok" {
-		t.Fatalf("unexpected retry result: attempts=%d status=%d body=%q", attempts, resp.StatusCode, body)
+func TestRequestMediaWithRetryRecoversOneTransientTransportOr5xxFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		first  func(*http.Request) (*http.Response, error)
+		status int
+	}{
+		{
+			name: "transport reset",
+			first: func(*http.Request) (*http.Response, error) {
+				return nil, errors.New("connection reset by peer")
+			},
+			status: http.StatusOK,
+		},
+		{
+			name: "upstream 502",
+			first: func(r *http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: http.StatusBadGateway, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("bad gateway")), Request: r}, nil
+			},
+			status: http.StatusOK,
+		},
+		{
+			name: "persistent failure is bounded",
+			first: func(r *http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: http.StatusBadGateway, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("bad gateway")), Request: r}, nil
+			},
+			status: http.StatusBadGateway,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			attempts := 0
+			client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				attempts++
+				if attempts == 1 || tc.status != http.StatusOK && attempts == 2 {
+					return tc.first(r)
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("ok")), Request: r}, nil
+			})}
+			req, _ := http.NewRequest(http.MethodGet, "https://provider.example/segment.ts", nil)
+			resp, err := requestMediaWithRetry(client, req)
+			if err != nil {
+				t.Fatalf("retry failed: %v", err)
+			}
+			defer resp.Body.Close()
+			body, _ := io.ReadAll(resp.Body)
+			if attempts != 2 || resp.StatusCode != tc.status || tc.status == http.StatusOK && string(body) != "ok" {
+				t.Fatalf("unexpected retry result: attempts=%d status=%d body=%q", attempts, resp.StatusCode, body)
+			}
+		})
 	}
 }
 

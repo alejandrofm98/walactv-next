@@ -358,6 +358,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.tv-guide-channel-copy .tv-guide-health-flag { color: var(--color-danger); font-weight: 650; }
 
 .tv-guide-variant-trigger {
   display: inline-flex;

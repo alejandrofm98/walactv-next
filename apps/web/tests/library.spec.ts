@@ -117,8 +117,8 @@ async function mock(page: Page, eventsBase = new Date()) {
     if (path.endsWith('/guide')) return route.fulfill({ json: guide });
     return route.fulfill({ json: {
       user: { id: '1', username: 'Demo', role: 'user' }, csrfToken: crypto.randomUUID(), sources: [source], contractVersion: 1,
-      capabilities: ['sports-events', 'live-playback-diagnostics', 'admin-users', 'cinemeta-discovery', 'library-item-state', 'library-bulk-actions',
-        'live-channel-navigation', 'live-guide-batch', 'm3u-playlist-sources', 'per-user-xtream-provider', 'series-follows', 'unified-vod-catalog'],
+      capabilities: ['sports-events', 'live-playback-diagnostics', 'admin-users', 'cinemeta-discovery', 'library-item-state', 'library-bulk-actions', 'home-watched-filter',
+        'live-channel-health', 'live-channel-navigation', 'live-guide-batch', 'm3u-playlist-sources', 'per-user-xtream-provider', 'series-follows', 'unified-vod-catalog'],
       status: 'ready', counts: { movie: 3, series: 3, live: 3 }, categories: [{ id: '1', name: 'Drama' }],
       languages: [{ id: 'es', code: 'es-ES', name: 'Español', catalogLanguage: 'es' }], language: 'es-ES',
       items, total: items.length, page: 1, pageSize: 30, progress: hidden ? [] : [progress], progressSource: 'local',
@@ -357,6 +357,37 @@ test('guía, estados vacíos y secciones diferidas', async ({ page }) => {
       expect(violations.map(v => [v.id, v.nodes.map(n => n.target)]), path).toEqual([]);
     }
   }
+  expect(errors).toEqual([]);
+});
+
+test('Directo oculta canales con problemas y permite mostrarlos marcados', async ({ page }) => {
+  const { errors } = await mock(page);
+  let includeHiddenSeen = false;
+  await page.route('**/api/v1/sources/a/items**', route => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get('type') !== 'live') return route.fallback();
+    includeHiddenSeen = url.searchParams.get('includeHidden') === '1';
+    const base = { kind: 'live' as const, categoryId: '1', language: 'es' };
+    const items: CatalogItem[] = [
+      { ...base, id: '1', title: 'Canal Sano', contentKey: 'live:1' },
+      ...(includeHiddenSeen ? [{ ...base, id: '2', title: 'Canal Roto', contentKey: 'live:2', health: 'degraded' as const }] : []),
+    ];
+    return route.fulfill({ json: { items, total: items.length, page: 1, pageSize: 40, hasMore: false } });
+  });
+  await page.goto('/directo');
+  await expect(page.locator('.channel-card').filter({ hasText: 'Canal Sano' })).toBeVisible();
+  await expect(page.locator('.channel-card').filter({ hasText: 'Canal Roto' })).toHaveCount(0);
+  const show = page.getByRole('button', { name: 'Mostrar con problemas', exact: true });
+  await expect(show).toBeVisible();
+  await show.click();
+  await expect(page.locator('.channel-card').filter({ hasText: 'Canal Roto' })).toBeVisible();
+  await expect(page.locator('.channel-health-flag')).toHaveText('Con problemas');
+  expect(includeHiddenSeen).toBe(true);
+  const hide = page.getByRole('button', { name: 'Ocultar con problemas', exact: true });
+  await expect(hide).toBeVisible();
+  await hide.click();
+  await expect(page.locator('.channel-card').filter({ hasText: 'Canal Roto' })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(errors).toEqual([]);
 });
 
@@ -948,6 +979,7 @@ test('Películas: menú de acciones de tarjeta sin corazón', async ({ page }) =
   await more.click();
   await expect(menu.getByText('Visto', { exact: true })).toBeVisible();
   await expect(menu.getByRole('button', { name: 'Marcar como no vista' })).toBeVisible();
+  await expect(card.locator('.poster-status')).toHaveText('Visto');
 
   await menu.getByRole('button', { name: 'Ver más detalles' }).click();
   await expect(page.locator('.detail-page')).toBeVisible();
@@ -963,6 +995,14 @@ test('Series: menú de acciones de tarjeta para favoritos, vista y detalles', as
   };
   let follows: Array<Record<string, unknown>> = [];
   const bulkBodies: Array<{ action: string; contentKeys: string[] }> = [];
+  const seriesStateWrites: string[] = [];
+  await page.route('**/api/v1/library/watched*', route => {
+    const kind = new URL(route.request().url()).searchParams.get('kind');
+    return route.fulfill({ json: {
+      kind,
+      contentKeys: kind === 'series' && seriesStateWrites.includes('watched') ? ['series:1'] : [],
+    } });
+  });
   await page.route('**/api/v1/sources/a/items/series/1', route => route.fulfill({ json: seriesItem }));
   await page.route('**/api/v1/sources/a/items/series/1/versions*', route => route.fulfill({ json: {
     items: [seriesItem], nextCursor: '', hasMore: false, partial: false, status: 'ready',
@@ -986,6 +1026,15 @@ test('Series: menú de acciones de tarjeta para favoritos, vista y detalles', as
       return route.fulfill({ status: 201, json: follow });
     }
     return route.fulfill({ json: { follows } });
+  });
+  await page.route('**/api/v1/library/items/*/state', route => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    const body = route.request().postDataJSON();
+    seriesStateWrites.push(body.action);
+    return route.fulfill({ json: {
+      contentKey: 'series:1', kind: 'series', action: body.action, watched: body.action === 'watched',
+      hidden: false, sequence: 1, updatedAt: new Date().toISOString(), syncStatus: 'not_applicable',
+    } });
   });
   await page.route('**/api/v1/library/items/bulk-state', route => {
     const body = route.request().postDataJSON();
@@ -1018,10 +1067,143 @@ test('Series: menú de acciones de tarjeta para favoritos, vista y detalles', as
   await menu.getByRole('button', { name: 'Marcar como vista' }).click();
   await expect.poll(() => bulkBodies.length).toBe(1);
   expect(bulkBodies[0]).toEqual({ action: 'watched', contentKeys: ['episode:11', 'episode:12'] });
+  await expect.poll(() => seriesStateWrites).toEqual(['watched']);
   await expect(page.locator('.toast')).toContainText('Serie marcada como vista (2 episodios).');
+  await expect(card.locator('.poster-status')).toHaveText('Visto');
   await more.click();
   await menu.getByRole('button', { name: 'Ver más detalles' }).click();
   await expect(page.locator('.detail-page')).toBeVisible();
   await expect(page).toHaveURL(/\/series\/horizonte-1\?o=/);
+  expect(errors).toEqual([]);
+});
+
+test('Películas y Series muestran visto, progreso y siguiente episodio en las tarjetas', async ({ page }) => {
+  const { errors } = await mock(page);
+  const now = new Date().toISOString();
+  await page.route('**/api/v1/library/watched*', route => {
+    const kind = new URL(route.request().url()).searchParams.get('kind');
+    return route.fulfill({ json: {
+      kind,
+      contentKeys: kind === 'series' ? ['series:2'] : kind === 'movie' ? ['movie:2'] : [],
+    } });
+  });
+  await page.route('**/api/v1/progress', route => route.fulfill({ json: { progress: [
+    {
+      contentKey: 'movie:1', kind: 'movie', title: 'Horizonte', positionSeconds: 420, durationSeconds: 1000,
+      updatedAt: now, resolutionStatus: 'exact', destination: { sourceId: 'a', itemId: '1' },
+    },
+    {
+      contentKey: 'episode:1', kind: 'episode', title: 'Horizonte · T02E03 · Glorioso propósito', catalogTitle: 'Horizonte',
+      positionSeconds: 420, durationSeconds: 1000, updatedAt: now, resolutionStatus: 'exact',
+      destination: { sourceId: 'a', itemId: '101', seriesId: '1', season: 2, episode: 3 },
+    },
+    {
+      contentKey: 'episode:3', kind: 'episode', title: 'Alba · S01E02 · Siguiente', catalogTitle: 'Alba',
+      positionSeconds: 0, durationSeconds: 0, nextUp: true, updatedAt: now, resolutionStatus: 'exact',
+      destination: { sourceId: 'a', itemId: '301', seriesId: '3', season: 1, episode: 2 },
+    },
+  ], source: 'local' } }));
+
+  await page.goto('/peliculas');
+  const movieCards = page.locator('.media-card');
+  const movie1 = movieCards.filter({ hasText: 'Horizonte' });
+  await expect(movie1.locator('.poster-progress')).toContainText('Continuar · 42%');
+  await expect(movie1.locator('.poster-progress-meter i')).toHaveAttribute('style', /width: 42%/);
+  await expect(movie1.locator('.poster')).toHaveAttribute('aria-label', /En curso, 42%/);
+  const movie2 = movieCards.filter({ hasText: 'Azul' });
+  await expect(movie2.locator('.poster-status')).toHaveText('Visto');
+  await expect(movie2.locator('.poster')).toHaveAttribute('aria-label', /Visto/);
+  await expect(movieCards.filter({ hasText: 'Alba' }).locator('.poster-status, .poster-progress')).toHaveCount(0);
+
+  await page.goto('/series');
+  const seriesCards = page.locator('.media-card');
+  const series1 = seriesCards.filter({ hasText: 'Horizonte' });
+  await expect(series1.locator('.poster-progress')).toContainText('T02 E03 · 42%');
+  await expect(series1.locator('.poster-progress-meter i')).toHaveAttribute('style', /width: 42%/);
+  await expect(series1.locator('.poster')).toHaveAttribute('aria-label', /En curso, T02 E03, 42%/);
+  const series2 = seriesCards.filter({ hasText: 'Azul' });
+  await expect(series2.locator('.poster-status')).toHaveText('Visto');
+  const series3 = seriesCards.filter({ hasText: 'Alba' });
+  await expect(series3.locator('.poster-progress')).toContainText('Siguiente · T01 E02');
+  await expect(series3.locator('.poster-progress.is-next')).toBeVisible();
+  await expect(series3.locator('.poster')).toHaveAttribute('aria-label', /Siguiente episodio, T01 E02/);
+  expect(errors).toEqual([]);
+});
+
+test('reproductor: sincronización de subtítulos y búsqueda multilingüe en OpenSubtitles', async ({ page }) => {
+  test.skip(page.viewportSize()!.width < 900, 'controles de escritorio en el menú de pistas');
+  const { errors } = await mock(page);
+  const clip = execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=black:s=160x90:r=5',
+    '-t', '12', '-c:v', 'libvpx', '-threads', '1', '-f', 'webm', 'pipe:1']);
+  const searchBodies: unknown[] = [];
+  await page.route('**/api/v1/playbacks**', route => {
+    const request = route.request();
+    if (request.url().endsWith('/playbacks') && request.method() === 'POST') {
+      return route.fulfill({ json: { id: 'vod-sync', title: 'Horizonte', format: 'file', contentKey: 'movie:1',
+        url: '/api/v1/media/vod-sync/root', expiresAt: new Date(Date.now() + 60000).toISOString() } });
+    }
+    if (request.method() === 'DELETE') return route.fulfill({ json: {} });
+    if (request.url().endsWith('/heartbeat')) return route.fulfill({ json: {} });
+    if (request.url().endsWith('/tracks')) return route.fulfill({ json: { status: 'unavailable', tracks: [] } });
+    if (request.url().endsWith('/diagnostic')) return route.fulfill({ json: { cause: 'unknown' } });
+    if (request.url().endsWith('/subtitles/auto')) {
+      return route.fulfill({ json: { status: 'ready', id: 'auto-subtitle-1234567890', label: 'Español auto', language: 'es',
+        cueCount: 1, vtt: 'WEBVTT\n\n00:01.000 --> 00:03.000\nHola\n' } });
+    }
+    if (request.url().endsWith('/subtitles/search')) {
+      searchBodies.push(request.postDataJSON());
+      return route.fulfill({ json: { status: 'ready', results: [
+        { id: 'candidate-spanish-1234567890', label: 'Español 1', language: 'es', downloadCount: 50 },
+        { id: 'candidate-english-1234567890', label: 'English 1', language: 'en', downloadCount: 40 },
+        { id: 'candidate-french-1234567890', label: 'Français 1', language: 'fr', downloadCount: 30 },
+      ] } });
+    }
+    return route.fulfill({ json: { status: 'unavailable', tracks: [] } });
+  });
+  await page.route('**/api/v1/media/**', route => route.fulfill({ contentType: 'video/webm', body: clip }));
+
+  await page.goto('/peliculas');
+  await page.locator('a[href*="/peliculas/"]').first().click();
+  await expect(page.locator('.detail-page')).toBeVisible();
+  await page.locator('a[href*="/ver"]').first().click();
+  await page.waitForFunction(() => (document.querySelector('video')?.readyState ?? 0) >= 2, null, { timeout: 5000 });
+  await page.waitForFunction(() => {
+    const video = document.querySelector('video');
+    const track = Array.from(video?.textTracks ?? []).find(item => item.label === 'WalacTV · Subtítulos compatibles');
+    return !!track?.cues?.length;
+  }, null, { timeout: 5000 });
+
+  await page.locator('.track-picker summary').click();
+  const options = page.locator('.track-options');
+  await expect(options).toBeVisible();
+  await options.locator('.subtitle-language-chip', { hasText: 'Español' }).click();
+  await expect(options.locator('.subtitle-language-chip', { hasText: 'Español' })).toHaveAttribute('aria-pressed', 'false');
+  await options.locator('.subtitle-language-chip', { hasText: 'Español' }).click();
+  await options.locator('.subtitle-language-chip', { hasText: 'Francés' }).click();
+  await options.getByRole('button', { name: 'Buscar subtítulos en OpenSubtitles' }).click();
+  await expect(options.locator('.subtitle-result')).toHaveCount(3);
+  await expect(options.locator('.subtitle-results')).toContainText('Español');
+  await expect(options.locator('.subtitle-results')).toContainText('Inglés');
+  await expect(options.locator('.subtitle-results')).toContainText('Francés');
+  expect(Array.isArray(searchBodies[0])).toBe(false);
+  expect((searchBodies[0] as { languages?: string[] }).languages).toEqual(['en', 'es', 'fr']);
+
+  const cueTimes = () => page.evaluate(() => {
+    const video = document.querySelector('video');
+    const track = Array.from(video?.textTracks ?? []).find(item => item.label === 'WalacTV · Subtítulos compatibles');
+    const cue = track?.cues?.[0];
+    return cue ? { start: cue.startTime, end: cue.endTime } : null;
+  });
+  await expect.poll(cueTimes).toMatchObject({ start: 1, end: 3 });
+  await options.getByRole('button', { name: 'Retrasar subtítulos medio segundo' }).click();
+  await expect(options.locator('.subtitle-sync output')).toHaveText('Retrasados 0,5 s');
+  await expect.poll(cueTimes).toMatchObject({ start: 1.5, end: 3.5 });
+  await options.getByRole('button', { name: 'Adelantar subtítulos medio segundo' }).click();
+  await expect.poll(cueTimes).toMatchObject({ start: 1, end: 3 });
+  await options.getByRole('button', { name: 'Adelantar subtítulos medio segundo' }).click();
+  await expect.poll(cueTimes).toMatchObject({ start: 0.5, end: 2.5 });
+  await options.getByRole('button', { name: 'Restablecer' }).click();
+  await expect(options.locator('.subtitle-sync output')).toHaveText('Sincronizados');
+  await expect.poll(cueTimes).toMatchObject({ start: 1, end: 3 });
   expect(errors).toEqual([]);
 });

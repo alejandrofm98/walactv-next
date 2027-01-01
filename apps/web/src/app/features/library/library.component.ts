@@ -23,7 +23,7 @@ import { LibraryCategoriesComponent } from './library-categories.component';
 import { LibraryHomeLanguagesComponent } from './library-home-languages.component';
 import { LibraryNotificationsComponent } from './library-notifications.component';
 import { displayMediaTitle, inferMediaQuality } from '../../core/media-info';
-import { AccountLanguageOption, AccountSession, AdminUser, AppNotification, CatalogItem, CatalogKind, CatalogLanguage, CatalogPage, CatalogStatus, Category, ContentFeedback, DiscoveryPage, Episode, Favorite, HomeRowPreference, LibraryItemAction, LibraryItemState, LibrarySection, ListKind, LiveGuide, LiveGuideProgram, MetadataEpisode, MetadataResponse, OpenSubtitlesStatus, PlaybackKind, Progress, ProgressResponse, Reminder, RuntimeVersion, SeriesContinuation, SeriesFollow, Source, SpanishMetadata, TraktStatus, UserList, UserListItem } from '../../models';
+import { AccountLanguageOption, AccountSession, AdminUser, AppNotification, CatalogCardStatus, CatalogItem, CatalogKind, CatalogLanguage, CatalogPage, CatalogStatus, Category, ContentFeedback, DiscoveryPage, Episode, Favorite, HomeRowPreference, LibraryItemAction, LibraryItemState, LibrarySection, ListKind, LiveGuide, LiveGuideProgram, MetadataEpisode, MetadataResponse, OpenSubtitlesStatus, PlaybackKind, Progress, ProgressResponse, Reminder, RuntimeVersion, SeriesContinuation, SeriesFollow, Source, SpanishMetadata, TraktStatus, UserList, UserListItem } from '../../models';
 import { WATCHED_PROGRESS_PERCENT } from '../../core/progress';
 import { PendingTask } from '../../core/pending-task';
 import { GuideBatch } from './guide-batch';
@@ -222,6 +222,7 @@ export class LibraryComponent implements OnInit {
   readonly categoryId = this.viewState.categoryId;
   readonly languages = this.viewState.languages;
   readonly liveView = signal<'all' | 'favorites' | 'recent'>('all');
+  readonly liveIncludeHidden = signal(false);
   readonly liveSavedVisibleCount = this.viewState.liveSavedVisibleCount;
   readonly categoriesLoading = signal(false);
   readonly languageId = this.viewState.languageId;
@@ -383,6 +384,42 @@ export class LibraryComponent implements OnInit {
       && (entry.nextUp === true || this.progressPercent(entry) < WATCHED_PROGRESS_PERCENT));
     return this.oneContinueCardPerSeries(active);
   });
+  private readonly catalogMovieProgressEntries = computed<Record<string, Progress>>(() => {
+    const excluded = this.pendingHide()?.contentKey || this.savingHide();
+    const entries: Record<string, Progress> = {};
+    for (const entry of this.progress()) {
+      if (entry.kind !== 'movie' || entry.hidden || entry.nextUp || !entry.contentKey) continue;
+      if (excluded && entry.contentKey === excluded) continue;
+      const percent = this.progressPercent(entry);
+      if (!(percent > 0 && percent < WATCHED_PROGRESS_PERCENT)) continue;
+      const current = entries[entry.contentKey];
+      if (!current || this.compareCatalogProgress(entry, current) > 0) entries[entry.contentKey] = entry;
+    }
+    return entries;
+  });
+  private readonly catalogSeriesProgressEntries = computed<Record<string, Progress>>(() => {
+    const source = this.source();
+    const excluded = this.pendingHide()?.contentKey || this.savingHide();
+    const entries: Record<string, Progress> = {};
+    if (!source) return entries;
+    for (const entry of this.progress()) {
+      if (entry.kind !== 'episode' || entry.hidden) continue;
+      if (excluded && entry.contentKey === excluded) continue;
+      const destination = entry.destination;
+      if (!destination || destination.sourceId !== source.id || !destination.seriesId) continue;
+      const percent = this.progressPercent(entry);
+      if (!entry.nextUp && !(percent > 0 && percent < WATCHED_PROGRESS_PERCENT)) continue;
+      const current = entries[destination.seriesId];
+      if (!current || this.compareCatalogProgress(entry, current) > 0) entries[destination.seriesId] = entry;
+    }
+    return entries;
+  });
+  private compareCatalogProgress(left: Progress, right: Progress): number {
+    if (!!left.nextUp !== !!right.nextUp) return left.nextUp ? -1 : 1;
+    const leftAt = left.updatedAt || '', rightAt = right.updatedAt || '';
+    if (leftAt !== rightAt) return leftAt > rightAt ? 1 : -1;
+    return this.progressPercent(left) - this.progressPercent(right);
+  }
   private oneContinueCardPerSeries(entries: Progress[]): Progress[] {
     if (entries.length < 2) return entries;
     const parent = entries.map((_, index) => index);
@@ -498,6 +535,7 @@ export class LibraryComponent implements OnInit {
   readonly detailBulkError = signal('');
   readonly detailBulkNotice = signal('');
   readonly watchedMovieKeys = signal<Set<string>>(new Set());
+  readonly watchedSeriesKeys = signal<Set<string>>(new Set());
   readonly progressPreference = signal<'trakt'|'local'|null>(null);
   readonly progressPreferenceDraft = signal<'trakt'|'local'|null>(null);
   readonly progressSourceSaving = signal(false);
@@ -601,6 +639,7 @@ export class LibraryComponent implements OnInit {
   private homeCategoryRequest?: Subscription;
   private homeFeaturedRequest?: Subscription;
   private watchedMovieKeysRequest?: Subscription;
+  private watchedSeriesKeysRequest?: Subscription;
   private progressRequest?: Subscription;
   private readonly homeFeaturedMetadataCache = new Map<string, SpanishMetadata>();
   private runtimeVersionRequest?: Subscription;
@@ -1045,6 +1084,66 @@ export class LibraryComponent implements OnInit {
       next: result => this.watchedMovieKeys.set(new Set(Array.isArray(result.contentKeys) ? result.contentKeys : [])),
       error: () => undefined,
     });
+  }
+  private loadWatchedSeriesKeys(): void {
+    if (!this.runtimeSupports('home-watched-filter')) {
+      this.watchedSeriesKeys.set(new Set());
+      return;
+    }
+    this.watchedSeriesKeysRequest?.unsubscribe();
+    this.watchedSeriesKeysRequest = this.api.libraryWatched('series').pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: result => this.watchedSeriesKeys.set(new Set(Array.isArray(result.contentKeys) ? result.contentKeys : [])),
+      error: () => undefined,
+    });
+  }
+  private progressEpisodeShortCode(entry: Progress): string {
+    const season = entry.destination?.season, episode = entry.destination?.episode;
+    if (Number.isInteger(season) && Number.isInteger(episode)) {
+      return `T${String(season).padStart(2, '0')} E${String(episode).padStart(2, '0')}`;
+    }
+    const match = /^(T\d{2}\s+E\d{2})/.exec(this.progressEpisodeContext(entry));
+    return match ? match[1] : '';
+  }
+  private catalogStatusPercent(value: number): number {
+    return Math.min(99, Math.max(1, Math.round(value)));
+  }
+  catalogCardStatus(item: CatalogItem): CatalogCardStatus | null {
+    if (item.kind === 'movie') {
+      const watched = !!item.contentKey && (this.homeWatchedMovieKeys().has(item.contentKey) || this.libraryStateFor(item.contentKey)?.watched === true);
+      if (watched) return { state: 'watched', percent: 100, label: 'Visto', description: 'Visto' };
+      const entry = item.contentKey ? this.catalogMovieProgressEntries()[item.contentKey] : undefined;
+      if (entry) {
+        const percent = this.catalogStatusPercent(this.progressPercent(entry));
+        return { state: 'inprogress', percent, label: `Continuar · ${percent}%`, description: `En curso, ${percent}%` };
+      }
+      return null;
+    }
+    if (item.kind === 'series') {
+      const entry = this.catalogSeriesProgressEntries()[item.id];
+      if (entry) {
+        const code = this.progressEpisodeShortCode(entry);
+        if (entry.nextUp) {
+          return {
+            state: 'next',
+            percent: 0,
+            label: code ? `Siguiente · ${code}` : 'Siguiente capítulo',
+            description: code ? `Siguiente episodio, ${code}` : 'Siguiente episodio',
+          };
+        }
+        const percent = this.catalogStatusPercent(this.progressPercent(entry));
+        return {
+          state: 'inprogress',
+          percent,
+          label: code ? `${code} · ${percent}%` : `Continuar · ${percent}%`,
+          description: code ? `En curso, ${code}, ${percent}%` : `En curso, ${percent}%`,
+        };
+      }
+      if (item.contentKey && this.watchedSeriesKeys().has(item.contentKey)) {
+        return { state: 'watched', percent: 100, label: 'Visto', description: 'Visto' };
+      }
+      return null;
+    }
+    return null;
   }
   homeFeaturedActiveIndex(): number {
     const length = this.homeFeaturedPool().length;
@@ -2212,7 +2311,7 @@ export class LibraryComponent implements OnInit {
       : { sourceType: 'xtream' as const, serverUrl: this.providerServerUrl.trim(), username: this.providerUsername, password: this.providerPassword };
     this.busy.set(true); this.error.set('');
     this.api.connect(payload).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-      next: source => { this.cancelSavedLiveChannels(); this.providerSourceType = 'xtream'; this.providerServerUrl = ''; this.providerUsername = ''; this.providerPassword = ''; this.providerPlaylistUrl = ''; this.providerMaxConnections = 1; this.sourceMaxConnectionsError.set(''); this.sourceMaxConnectionsNotice.set(''); this.viewState.setSourceId(source.id); this.resetHomeForSource(); this.languages.set([]); this.catalogStatus.set(null); this.contentUrls.set({}); this.favorites.set([]); this.progress.set([]); this.libraryStates.set({}); this.watchedMovieKeys.set(new Set()); this.seriesFollows.set([]); this.seriesFollowsLoaded.set(false); this.seriesWatchBusyKeys.set({}); this.seriesWatchErrors.set({}); this.source.set(source); this.sources.set([source]); this.notice.set(source.label === 'Lista M3U' ? 'Lista M3U conectada.' : 'Cuenta conectada.'); const section = this.section(); if (section === 'home') { this.loadProgress(true); this.loadHome(); this.loadFavorites(); } else { if (section === 'live' || section === 'movie' || section === 'series') this.applyDefaultCatalogLanguage(); else this.catalogLanguageAuto = false; this.loadCatalog(); this.loadLibrary(true); } this.pollCatalogStatus(); },
+      next: source => { this.cancelSavedLiveChannels(); this.providerSourceType = 'xtream'; this.providerServerUrl = ''; this.providerUsername = ''; this.providerPassword = ''; this.providerPlaylistUrl = ''; this.providerMaxConnections = 1; this.sourceMaxConnectionsError.set(''); this.sourceMaxConnectionsNotice.set(''); this.viewState.setSourceId(source.id); this.resetHomeForSource(); this.languages.set([]); this.catalogStatus.set(null); this.contentUrls.set({}); this.favorites.set([]); this.progress.set([]); this.libraryStates.set({}); this.watchedMovieKeys.set(new Set()); this.watchedSeriesKeys.set(new Set()); this.seriesFollows.set([]); this.seriesFollowsLoaded.set(false); this.seriesWatchBusyKeys.set({}); this.seriesWatchErrors.set({}); this.source.set(source); this.sources.set([source]); this.notice.set(source.label === 'Lista M3U' ? 'Lista M3U conectada.' : 'Cuenta conectada.'); const section = this.section(); if (section === 'home') { this.loadProgress(true); this.loadHome(); this.loadFavorites(); } else { if (section === 'live' || section === 'movie' || section === 'series') this.applyDefaultCatalogLanguage(); else this.catalogLanguageAuto = false; this.loadCatalog(); this.loadLibrary(true); } this.pollCatalogStatus(); },
       error: err => { this.providerPassword = ''; this.error.set(this.safeMessage(err, payload.sourceType === 'm3u' ? 'No se pudo conectar. Revisa la URL de la lista.' : 'No se pudo conectar. Revisa el servidor y las credenciales.')); this.busy.set(false); },
       complete: () => this.busy.set(false),
     });
@@ -2252,7 +2351,7 @@ export class LibraryComponent implements OnInit {
         this.seriesFollows.update(follows => follows.filter(follow => follow.sourceId !== source.id));
         this.seriesContinuations.update(values => { const next = { ...values }; for (const id of removedFollowIDs) delete next[id]; return next; });
         this.cancelSavedLiveChannels(); this.source.set(null); this.sources.set([]); this.viewState.setSourceId(null); this.resetHomeForSource(); this.languages.set([]); this.catalogStatus.set(null); this.sourceMaxConnectionsError.set(''); this.sourceMaxConnectionsNotice.set('');
-        this.favorites.set([]); this.progress.set([]); this.libraryStates.set({}); this.watchedMovieKeys.set(new Set()); this.libraryActionErrors.set({}); this.libraryStateErrors.set({}); this.seriesFollows.set([]); this.seriesFollowsLoaded.set(false); this.seriesWatchBusyKeys.set({}); this.seriesWatchErrors.set({}); this.contentUrls.set({});
+        this.favorites.set([]); this.progress.set([]); this.libraryStates.set({}); this.watchedMovieKeys.set(new Set()); this.watchedSeriesKeys.set(new Set()); this.libraryActionErrors.set({}); this.libraryStateErrors.set({}); this.seriesFollows.set([]); this.seriesFollowsLoaded.set(false); this.seriesWatchBusyKeys.set({}); this.seriesWatchErrors.set({}); this.contentUrls.set({});
         this.notice.set('Fuente guardada eliminada.');
       },
       error: err => { this.error.set(this.safeMessage(err, 'No se pudo eliminar la fuente.')); this.busy.set(false); },
@@ -2626,6 +2725,7 @@ export class LibraryComponent implements OnInit {
       this.otherContent() ? '1' : '0', this.viewState.discoveryMode() ? '1' : '0',
       this.viewState.discoveryGenre(), this.viewState.discoverySearch(),
       this.liveView(), this.liveView() === 'all' ? '' : String(this.liveSavedVisibleCount()),
+      this.section() === 'live' && this.liveIncludeHidden() ? 'problematic' : '',
       this.section() === 'live' && this.liveLayout() === 'guide' ? 'guide' : '',
     ].join('\u0001');
   }
@@ -2699,9 +2799,10 @@ export class LibraryComponent implements OnInit {
     const guideGrouped = guideOnly && this.runtimeSupports('live-guide-groups');
     this.busy.set(true); this.error.set('');
     this.liveGuideGrouped.set(false);
+    const includeHidden = section === 'live' && this.liveIncludeHidden();
     const requestPage = (page: number): Observable<CatalogPage> => this.api.items(
       sourceId, section, this.categoryId(), this.languageId(), page, this.search(), vod,
-      vod ? this.viewState.discoveryGenre() : '', vod && this.otherContent(), 0, guideOnly, guideGrouped,
+      vod ? this.viewState.discoveryGenre() : '', vod && this.otherContent(), 0, guideOnly, guideGrouped, includeHidden,
     );
     this.itemsRequest = requestPage(1).pipe(
       expand((result, index) => {
@@ -2752,9 +2853,10 @@ export class LibraryComponent implements OnInit {
     this.loadingMore.set(true);
     this.loadMoreError.set('');
     this.itemsRequest?.unsubscribe();
+    const includeHidden = expectedSection === 'live' && this.liveIncludeHidden();
     this.itemsRequest = this.api.items(
       expectedSource, expectedSection, this.categoryId(), this.languageId(), nextPage, this.search(), vod,
-      vod ? this.viewState.discoveryGenre() : '', vod && this.otherContent(), 0, guideOnly, guideGrouped,
+      vod ? this.viewState.discoveryGenre() : '', vod && this.otherContent(), 0, guideOnly, guideGrouped, includeHidden,
     ).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: result => {
         if (this.source()?.id !== expectedSource || this.section() !== expectedSection || this.catalogFilterSignature() !== expectedFilter || this.page() !== expectedPage) return;
@@ -2885,6 +2987,16 @@ export class LibraryComponent implements OnInit {
     this.liveSavedVisibleCount.set(20);
     this.page.set(1);
     this.items.set([]);
+    void this.navigateCatalogRoute(false, true);
+  }
+
+  toggleLiveIncludeHidden(): void {
+    if (this.section() !== 'live' || !this.runtimeSupports('live-channel-health')) return;
+    this.liveIncludeHidden.update(value => !value);
+    this.page.set(1);
+    this.items.set([]);
+    this.total.set(0);
+    this.resetLoadMoreState();
     void this.navigateCatalogRoute(false, true);
   }
 
@@ -4244,6 +4356,7 @@ export class LibraryComponent implements OnInit {
   }
   private loadProgress(force = false): void {
     this.loadWatchedMovieKeys();
+    this.loadWatchedSeriesKeys();
     if (!force && this.progressLoading() && this.progressRequest && !this.progressRequest.closed) return;
     this.progressRequest?.unsubscribe();
     if (this.progressArtworkRetryTimer) clearTimeout(this.progressArtworkRetryTimer);
@@ -4408,10 +4521,6 @@ export class LibraryComponent implements OnInit {
         return;
       }
       const pending = episodes.map(episode => episode.contentKey!).filter(contentKey => !payload.states?.[contentKey]?.watched);
-      if (!pending.length) {
-        this.notice.set('La serie ya está marcada como vista.');
-        return;
-      }
       const updated: LibraryItemState[] = [];
       for (let index = 0; index < pending.length; index += 400) {
         const result = await firstValueFrom(this.api.setLibraryItemsState(pending.slice(index, index + 400), 'watched'));
@@ -4424,7 +4533,19 @@ export class LibraryComponent implements OnInit {
           return next;
         });
       }
+      if (item.contentKey) {
+        const seriesState = await firstValueFrom(this.api.setLibraryItemState(item.contentKey, 'watched'));
+        if (this.source()?.id !== sourceId) return;
+        this.watchedSeriesKeys.update(keys => { const next = new Set(keys); next.add(item.contentKey!); return next; });
+        if (seriesState?.contentKey) {
+          this.libraryStates.update(values => ({ ...values, [item.contentKey!]: seriesState }));
+        }
+      }
       this.loadProgress(true);
+      if (!pending.length) {
+        this.notice.set('La serie ya está marcada como vista.');
+        return;
+      }
       const count = updated.length || pending.length;
       const failed = updated.filter(state => state.syncStatus === 'failed').length;
       const syncPending = updated.filter(state => state.syncStatus === 'pending').length;
@@ -4797,6 +4918,20 @@ export class LibraryComponent implements OnInit {
     this.savingHide.set(entry.contentKey);
     this.performLibraryAction(entry.contentKey, this.progressHeading(entry), 'hidden', false);
   }
+  private clearSeriesWatchedMarkerForEpisode(contentKey: string): void {
+    const detail = this.detailFor();
+    const entry = this.progress().find(item => item.contentKey === contentKey);
+    const destination = entry?.destination;
+    const catalogSeries = destination?.sourceId && destination.seriesId
+      ? [...this.items(), ...this.homeRecommendations().flatMap(row => row.items)]
+        .find(item => item.kind === 'series' && item.id === destination.seriesId)
+      : undefined;
+    const seriesKey = detail?.kind === 'series' ? detail.contentKey
+      : this.episodesFor()?.contentKey || catalogSeries?.contentKey;
+    if (!seriesKey || !this.watchedSeriesKeys().has(seriesKey)) return;
+    this.watchedSeriesKeys.update(keys => { const next = new Set(keys); next.delete(seriesKey); return next; });
+    this.api.setLibraryItemState(seriesKey, 'unwatched', true).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({ error: () => undefined });
+  }
   private performLibraryAction(contentKey: string, title: string, action: LibraryItemAction, confirmHistoryRemoval: boolean): void {
     this.libraryActionBusyKeys.update(values => ({ ...values, [contentKey]: true }));
     this.libraryActionErrors.update(values => ({ ...values, [contentKey]: '' }));
@@ -4809,7 +4944,11 @@ export class LibraryComponent implements OnInit {
         this.libraryStates.update(values => ({ ...values, [contentKey]: state }));
         this.libraryStateErrors.update(values => ({ ...values, [contentKey]: '' }));
         if (action === 'watched') this.notice.set('Marcado como visto.');
-        else if (action === 'unwatched') this.notice.set('Marcado como no visto.');
+        else if (action === 'unwatched') {
+          this.notice.set('Marcado como no visto.');
+          if (state.kind === 'series') this.watchedSeriesKeys.update(keys => { const next = new Set(keys); next.delete(contentKey); return next; });
+          else if (state.kind === 'episode') this.clearSeriesWatchedMarkerForEpisode(contentKey);
+        }
         this.loadProgress(true);
       },
       error: err => {

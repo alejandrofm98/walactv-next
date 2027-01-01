@@ -96,7 +96,7 @@ export class ApiService {
   languages(sourceId: string, type: CatalogKind): Observable<{ languages: CatalogLanguage[] }> {
     return this.http.get<{ languages: CatalogLanguage[] }>(`${BASE}/sources/${encodeURIComponent(sourceId)}/languages`, { params: { type } });
   }
-  items(sourceId: string, type: CatalogKind, categoryId: string, language: string, page: number, search: string, unified = false, genre = '', unidentified = false, year = 0, guideOnly = false, guideGrouped = false): Observable<CatalogPage> {
+  items(sourceId: string, type: CatalogKind, categoryId: string, language: string, page: number, search: string, unified = false, genre = '', unidentified = false, year = 0, guideOnly = false, guideGrouped = false, includeHidden = false): Observable<CatalogPage> {
     let params = new HttpParams().set('type', type).set('page', page).set('pageSize', 40);
     if (categoryId) params = params.set('categoryId', categoryId);
     if (language) params = params.set('language', language);
@@ -107,6 +107,7 @@ export class ApiService {
     if (year > 0) params = params.set('year', String(year));
     if (guideOnly) params = params.set('guide', '1');
     if (guideGrouped) params = params.set('grouped', '1');
+    if (includeHidden) params = params.set('includeHidden', '1');
     return this.http.get<CatalogPage>(`${BASE}/sources/${encodeURIComponent(sourceId)}/items`, { params });
   }
   discovery(sourceId: string, type: 'movie'|'series', genre: string, categoryId: string, language: string, search: string, cursor = ''): Observable<DiscoveryPage> {
@@ -210,8 +211,8 @@ export class ApiService {
   libraryItemState(contentKey: string): Observable<LibraryItemState> {
     return this.http.get<LibraryItemState>(`${BASE}/library/items/${encodeURIComponent(contentKey)}/state`);
   }
-  libraryWatched(kind: 'movie' | 'episode' = 'movie'): Observable<{ kind: 'movie' | 'episode'; contentKeys: string[] }> {
-    return this.http.get<{ kind: 'movie' | 'episode'; contentKeys: string[] }>(`${BASE}/library/watched`, { params: { kind } });
+  libraryWatched(kind: 'movie' | 'episode' | 'series' = 'movie'): Observable<{ kind: 'movie' | 'episode' | 'series'; contentKeys: string[] }> {
+    return this.http.get<{ kind: 'movie' | 'episode' | 'series'; contentKeys: string[] }>(`${BASE}/library/watched`, { params: { kind } });
   }
   saveNextUp(previousContentKey: string, episode: Episode): Observable<{ contentKey: string }> {
     if (!episode.contentKey) return new Observable(subscriber => { subscriber.error(new Error('NEXT_UP_CONTENT_KEY_REQUIRED')); });

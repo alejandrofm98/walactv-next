@@ -1,5 +1,5 @@
 <div #frame class="mv-tile" [class.is-active]="active()" [class.is-loading]="state() === 'loading'" [class.is-error]="state() === 'error'" (click)="activate.emit()">
-  <video #video class="mv-video" playsinline autoplay></video>
+  <video #video class="mv-video" playsinline autoplay (timeupdate)="onTimeUpdate()"></video>
 
   <header class="mv-top">
     <span class="mv-live"><i aria-hidden="true"></i>En directo</span>

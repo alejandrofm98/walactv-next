@@ -63,6 +63,7 @@ type CatalogItem struct {
 	ContentKey         string        `json:"contentKey,omitempty"`
 	VariantCount       int           `json:"variantCount,omitempty"`
 	Variants           []CatalogItem `json:"variants,omitempty"`
+	Health             string        `json:"health,omitempty"`
 }
 
 type Episode struct {
@@ -92,6 +93,7 @@ type playback struct {
 	StartedAt            time.Time
 	Title                string
 	Kind                 string
+	ItemID               string
 	ContentKey           string
 	TraktIdentity        *traktMediaIdentity
 	MediaIdentity        *traktMediaIdentity
@@ -140,36 +142,43 @@ type PlaybackMediaFailure struct {
 }
 
 type privateState struct {
-	mu              sync.Mutex
-	shuttingDown    bool
-	storeMu         sync.Mutex
-	cfg             Config
-	generation      map[string]uint64
-	sources         map[string]*source
-	catalogs        map[string]catalogData
-	flights         map[string]*catalogFlight
-	playbacks       map[string]*playback
-	leases          map[string]map[string]struct{}
-	control         *http.Client
-	providerCatalog *http.Client
-	media           *http.Client
-	images          *http.Client
-	catalogSync     map[string]*catalogSyncJob
-	sourceWork      map[string]sourceWorkLease
-	catalogAccounts map[string]chan struct{}
-	catalogSlots    chan struct{}
-	imageMu         sync.Mutex
-	imageCache      map[string]*cachedImage
-	imageCacheLRU   *list.List
-	imageCacheBytes int
-	imageFlights    map[string]*imageFlight
-	imageEpoch      map[string]uint64
-	imageFetchSlots chan struct{}
-	vodSlots        chan struct{}
-	authorized      map[string]map[string]CatalogItem
-	guide           *programGuideService
-	janitorCancel   context.CancelFunc
-	janitorDone     chan struct{}
+	mu                  sync.Mutex
+	shuttingDown        bool
+	storeMu             sync.Mutex
+	cfg                 Config
+	generation          map[string]uint64
+	sources             map[string]*source
+	catalogs            map[string]catalogData
+	flights             map[string]*catalogFlight
+	playbacks           map[string]*playback
+	leases              map[string]map[string]struct{}
+	control             *http.Client
+	providerCatalog     *http.Client
+	media               *http.Client
+	images              *http.Client
+	catalogSync         map[string]*catalogSyncJob
+	sourceWork          map[string]sourceWorkLease
+	catalogAccounts     map[string]chan struct{}
+	catalogSlots        chan struct{}
+	imageMu             sync.Mutex
+	imageCache          map[string]*cachedImage
+	imageCacheLRU       *list.List
+	imageCacheBytes     int
+	imageFlights        map[string]*imageFlight
+	imageEpoch          map[string]uint64
+	imageFetchSlots     chan struct{}
+	vodSlots            chan struct{}
+	authorized          map[string]map[string]CatalogItem
+	guide               *programGuideService
+	liveHealth          *liveHealthTracker
+	liveHealthHydrateMu sync.Mutex
+	liveHealthHydrated  map[string]time.Time
+	navTotalMu          sync.Mutex
+	navTotals           map[string]liveNavTotalCache
+	liveGuideMu         sync.Mutex
+	liveGuidePages      map[string]liveGuideGroupCacheEntry
+	janitorCancel       context.CancelFunc
+	janitorDone         chan struct{}
 }
 
 type catalogData struct {
@@ -185,7 +194,7 @@ type catalogFlight struct {
 }
 
 func newPrivateState(cfg Config) *privateState {
-	s := &privateState{cfg: cfg, sources: map[string]*source{}, catalogs: map[string]catalogData{}, flights: map[string]*catalogFlight{}, playbacks: map[string]*playback{}, leases: map[string]map[string]struct{}{}, authorized: map[string]map[string]CatalogItem{}, generation: map[string]uint64{}, catalogSync: map[string]*catalogSyncJob{}, sourceWork: map[string]sourceWorkLease{}, catalogAccounts: map[string]chan struct{}{}, catalogSlots: make(chan struct{}, 2), imageCache: map[string]*cachedImage{}, imageCacheLRU: list.New(), imageFlights: map[string]*imageFlight{}, imageEpoch: map[string]uint64{}, imageFetchSlots: make(chan struct{}, 4), vodSlots: make(chan struct{}, 1), guide: newProgramGuideService()}
+	s := &privateState{cfg: cfg, sources: map[string]*source{}, catalogs: map[string]catalogData{}, flights: map[string]*catalogFlight{}, playbacks: map[string]*playback{}, leases: map[string]map[string]struct{}{}, authorized: map[string]map[string]CatalogItem{}, generation: map[string]uint64{}, catalogSync: map[string]*catalogSyncJob{}, sourceWork: map[string]sourceWorkLease{}, catalogAccounts: map[string]chan struct{}{}, catalogSlots: make(chan struct{}, 2), imageCache: map[string]*cachedImage{}, imageCacheLRU: list.New(), imageFlights: map[string]*imageFlight{}, imageEpoch: map[string]uint64{}, imageFetchSlots: make(chan struct{}, 4), vodSlots: make(chan struct{}, 1), guide: newProgramGuideService(), liveHealth: newLiveHealthTracker(), navTotals: map[string]liveNavTotalCache{}, liveGuidePages: map[string]liveGuideGroupCacheEntry{}}
 	if cfg.HTTPClient != nil {
 		s.control, s.providerCatalog, s.media, s.images = cfg.HTTPClient, cfg.HTTPClient, cfg.HTTPClient, cfg.HTTPClient
 	} else {
@@ -679,6 +688,18 @@ func (a *API) getItems(w http.ResponseWriter, r *http.Request) {
 				grouped = true
 			}
 		}
+		includeHidden := false
+		if rawIncludeHidden := r.URL.Query().Get("includeHidden"); rawIncludeHidden != "" {
+			if (rawIncludeHidden != "0" && rawIncludeHidden != "1") || kind != "live" {
+				writeError(w, 400, "INVALID_INPUT", "Filtro de catálogo no válido.")
+				return
+			}
+			includeHidden = rawIncludeHidden == "1"
+		}
+		var hiddenLive map[string]struct{}
+		if kind == "live" {
+			hiddenLive = a.hiddenLiveChannels(r.Context(), src.ID)
+		}
 		if r.URL.Query().Get("unified") == "1" && (kind == "movie" || kind == "series") {
 			genre, valid := unifiedGenreID(kind, r.URL.Query().Get("genre"))
 			other := r.URL.Query().Get("unidentified")
@@ -695,22 +716,29 @@ func (a *API) getItems(w http.ResponseWriter, r *http.Request) {
 			}
 		} else {
 			search := strings.TrimSpace(r.URL.Query().Get("search"))
+			excludedHidden := []string{}
+			if kind == "live" && !includeHidden {
+				excludedHidden = sortedStringSet(hiddenLive)
+			}
 			if grouped {
 				var groupedActive bool
-				items, total, groupedActive, err = a.queryCatalogLiveGuideGroups(r.Context(), src.ID, cat, lang, search, year, page, pageSize)
+				items, total, groupedActive, err = a.queryCatalogLiveGuideGroups(r.Context(), src.ID, cat, lang, search, year, page, pageSize, hiddenLive, includeHidden)
 				if err == nil && groupedActive {
 					hasMore = page*pageSize < total
 				} else if err == nil {
 					grouped = false
-					items, total, err = a.queryCatalogItems(r.Context(), src.ID, kind, cat, lang, search, year, page, pageSize, guideOnly)
+					items, total, err = a.queryCatalogItems(r.Context(), src.ID, kind, cat, lang, search, year, page, pageSize, guideOnly, excludedHidden)
 				}
 			} else {
-				items, total, err = a.queryCatalogItems(r.Context(), src.ID, kind, cat, lang, search, year, page, pageSize, guideOnly)
+				items, total, err = a.queryCatalogItems(r.Context(), src.ID, kind, cat, lang, search, year, page, pageSize, guideOnly, excludedHidden)
 			}
 		}
 		if err != nil {
 			writeError(w, 503, "SOURCE_STORE_UNAVAILABLE", "No se pudieron cargar los elementos del catálogo.")
 			return
+		}
+		if kind == "live" && includeHidden && len(hiddenLive) > 0 {
+			items = applyLiveItemHealth(items, hiddenLive, true)
 		}
 		a.applyCachedPosters(r.Context(), requestSession(r).User.ID, src.ID, kind, items)
 		a.private.mu.Lock()
@@ -763,11 +791,23 @@ func (a *API) getItems(w http.ResponseWriter, r *http.Request) {
 	}
 	all := data.items[typ+":"+cat]
 	search := strings.ToLower(strings.TrimSpace(q.Get("search")))
+	includeHidden := q.Get("includeHidden") == "1"
+	if rawIncludeHidden := q.Get("includeHidden"); rawIncludeHidden != "" && (rawIncludeHidden != "0" && rawIncludeHidden != "1" || typ != "live") {
+		writeError(w, 400, "INVALID_INPUT", "Filtro de catálogo no válido.")
+		return
+	}
+	var hiddenLive map[string]struct{}
+	if typ == "live" {
+		hiddenLive = a.hiddenLiveChannels(r.Context(), src.ID)
+	}
 	filtered := make([]CatalogItem, 0, len(all))
 	for _, item := range all {
 		if search == "" || strings.Contains(strings.ToLower(item.Title), search) {
 			filtered = append(filtered, item)
 		}
+	}
+	if typ == "live" && len(hiddenLive) > 0 {
+		filtered = applyLiveItemHealth(filtered, hiddenLive, includeHidden)
 	}
 	start := (page - 1) * pageSize
 	if start > len(filtered) {
@@ -812,6 +852,13 @@ func (a *API) getCatalogItem(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		items := []CatalogItem{item}
+		if kind == "live" {
+			if hidden := a.hiddenLiveChannels(r.Context(), src.ID); len(hidden) > 0 {
+				if _, hiddenItem := hidden[item.ID]; hiddenItem {
+					items[0].Health = "degraded"
+				}
+			}
+		}
 		a.applyCachedPosters(r.Context(), requestSession(r).User.ID, src.ID, kind, items)
 		writeJSON(w, http.StatusOK, items[0])
 		return
@@ -1031,6 +1078,19 @@ func (s *privateState) forgetSourceLocked(sourceID string) {
 		delete(s.sourceWork, sourceID)
 	}
 	s.guide.invalidateSource(sourceID)
+	if s.liveHealth != nil {
+		s.liveHealth.forgetSource(sourceID)
+	}
+	s.liveHealthHydrateMu.Lock()
+	delete(s.liveHealthHydrated, sourceID)
+	s.liveHealthHydrateMu.Unlock()
+	s.liveGuideMu.Lock()
+	for key := range s.liveGuidePages {
+		if strings.HasPrefix(key, sourceID+"\x00") {
+			delete(s.liveGuidePages, key)
+		}
+	}
+	s.liveGuideMu.Unlock()
 	for key := range s.catalogs {
 		if strings.HasPrefix(key, sourceID+":") {
 			delete(s.catalogs, key)
@@ -1427,19 +1487,28 @@ func dialSelectedPublicIP(ctx context.Context, network, host, port string, ips [
 }
 
 func dialSelectedIP(ctx context.Context, network, host, port string, ips []netip.Addr, isPublic func(netip.Addr) bool, dial func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
-	var chosen netip.Addr
+	validated := make([]netip.Addr, 0, len(ips))
 	for _, ip := range ips {
 		if !isPublic(ip) {
 			return nil, errors.New("host resolves to a non-public address")
 		}
-		if !chosen.IsValid() {
-			chosen = ip
-		}
+		validated = append(validated, ip)
 	}
-	if !chosen.IsValid() {
+	if len(validated) == 0 {
 		return nil, errors.New("host has no public address")
 	}
-	return dial(ctx, network, net.JoinHostPort(chosen.String(), port))
+	var lastErr error
+	for _, ip := range validated {
+		conn, err := dial(ctx, network, net.JoinHostPort(ip.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+		lastErr = err
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return nil, lastErr
 }
 
 func (s *privateState) allowedHost(host string) bool {
@@ -1734,6 +1803,10 @@ func (s *privateState) janitor(ctx context.Context) {
 	defer ticker.Stop()
 	sweep := time.NewTicker(30 * time.Second)
 	defer sweep.Stop()
+	healthFlush := time.NewTicker(liveHealthFlushInterval)
+	defer healthFlush.Stop()
+	healthCleanup := time.NewTicker(liveHealthCleanupInterval)
+	defer healthCleanup.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -1753,6 +1826,10 @@ func (s *privateState) janitor(ctx context.Context) {
 				}
 			}
 			s.mu.Unlock()
+		case <-healthFlush.C:
+			s.flushLiveHealth(ctx)
+		case <-healthCleanup.C:
+			s.cleanupLiveHealth(ctx)
 		case <-sweep.C:
 			s.sweepStaleCatalogGenerations(ctx)
 		}

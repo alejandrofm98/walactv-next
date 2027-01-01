@@ -62,6 +62,7 @@
           <svg aria-hidden="true"><use href="/icons.svg#search"/></svg>
           <input #pickerSearch type="search" [value]="pickerQuery()" (input)="onPickerInput($event)" placeholder="Buscar canal…" aria-label="Buscar canal" autocomplete="off" maxlength="100">
         </label>
+        <button type="button" class="mv-picker-problematic" [attr.aria-pressed]="pickerIncludeHidden()" (click)="togglePickerIncludeHidden()">{{ pickerIncludeHidden() ? 'Ocultar con problemas' : 'Mostrar con problemas' }}</button>
 
         <div class="mv-picker-body" aria-live="polite">
           @if (pickerLoading() && !pickerItems().length) {
@@ -83,7 +84,7 @@
                   </span>
                   <span class="mv-picker-copy">
                     <strong [title]="item.title">{{ item.title }}</strong>
-                    <small>{{ isPicked(item) ? 'Ya en pantalla' : (item.categoryName || 'Canal en directo') }}</small>
+                    <small [class.mv-picker-degraded]="item.health === 'degraded'">{{ item.health === 'degraded' ? 'Con problemas' : (isPicked(item) ? 'Ya en pantalla' : (item.categoryName || 'Canal en directo')) }}</small>
                   </span>
                   @if (isPicked(item)) { <svg class="mv-picker-check" aria-hidden="true"><use href="/icons.svg#check"/></svg> }
                 </button>

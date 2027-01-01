@@ -73,3 +73,55 @@ func TestVODFFmpegArgsResetHLSClockButKeepAbsoluteSubtitles(t *testing.T) {
 		t.Fatalf("subtitle output does not retain absolute timestamps: %s", joined)
 	}
 }
+
+func TestVODProbeDetectsEmbeddedSubtitlesWithoutExtensionOrWrongExtension(t *testing.T) {
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("FFmpeg is supplied by the API image")
+	}
+	root := t.TempDir()
+	srt := filepath.Join(root, "es.srt")
+	if err := os.WriteFile(srt, []byte("1\n00:00:01,000 --> 00:00:02,000\nHola\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fixture := filepath.Join(root, "fixture.mkv")
+	generate := exec.Command(ffmpeg, "-hide_banner", "-loglevel", "error",
+		"-f", "lavfi", "-i", "testsrc=size=160x90:rate=10",
+		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+		"-i", srt,
+		"-t", "2", "-threads", "1",
+		"-map", "0:v", "-map", "1:a", "-map", "2:s",
+		"-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+		"-c:a", "aac", "-b:a", "96k", "-c:s", "srt",
+		"-metadata:s:s:0", "language=spa",
+		"-f", "matroska", "-y", fixture)
+	if output, err := generate.CombinedOutput(); err != nil {
+		t.Fatalf("could not create probe fixture: %v (%s)", err, output)
+	}
+	data, err := os.ReadFile(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sourceURL := range []string{
+		"https://provider.example/vod/secret/stream?token=secret",
+		"https://provider.example/vod/secret/movie.mp4?token=secret",
+	} {
+		a := testAPI(&http.Client{Transport: &vodFixtureTransport{data: data}})
+		p := &playback{ID: "playback-probe-detected", UserID: "owner", SourceID: "source", Fingerprint: "account", Format: "file", RootAsset: "root", Assets: map[string]string{"root": sourceURL}, ExpiresAt: time.Now().Add(time.Hour), Ctx: context.Background(), Done: make(chan struct{})}
+		p.VOD = &vodJob{generation: "probe"}
+		a.private.playbacks[p.ID] = p
+		output, err := a.runVODProbe(context.Background(), p, p.VOD)
+		if err != nil {
+			t.Fatalf("probe failed for %s: %v", sourceURL, err)
+		}
+		found := false
+		for _, track := range output.tracks {
+			if track.Type == "subtitle" && track.Selectable && track.Language == "spa" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("probe did not detect the embedded subtitle for %s: %#v", sourceURL, output.tracks)
+		}
+	}
+}

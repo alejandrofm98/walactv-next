@@ -14,6 +14,9 @@
             <button type="button" [class.is-active]="host.liveLayout() === 'list'" [attr.aria-pressed]="host.liveLayout() === 'list'" aria-label="Vista de lista" title="Lista" (click)="host.toggleLiveLayout('list')"><svg aria-hidden="true"><use href="/icons.svg#list"/></svg></button>
             <button type="button" [class.is-active]="host.liveLayout() === 'guide'" [attr.aria-pressed]="host.liveLayout() === 'guide'" aria-label="Vista de guía de programación" title="Guía TV" (click)="host.toggleLiveLayout('guide')"><svg aria-hidden="true"><use href="/icons.svg#calendar"/></svg></button>
           </div>
+          @if (host.runtimeSupports('live-channel-health')) {
+            <button type="button" class="problematic-mode" [attr.aria-pressed]="host.liveIncludeHidden()" (click)="host.toggleLiveIncludeHidden()">{{ host.liveIncludeHidden() ? 'Ocultar con problemas' : 'Mostrar con problemas' }}</button>
+          }
         } @else {
           <div class="catalog-mode-switch" role="tablist" aria-label="Mi catálogo de {{ host.sectionLabel() }}">
             <button type="button" role="tab" [attr.aria-selected]="!host.viewState.discoveryMode()" [class.is-active]="!host.viewState.discoveryMode()" (click)="host.setCatalogMode('library')">Mi catálogo</button>
@@ -170,6 +173,7 @@
                 <span class="live-logo-fallback">{{ liveMonogram(item) }}</span>
               </span>
               <span class="channel-play" aria-hidden="true"><svg><use href="/icons.svg#play"/></svg></span>
+              @if (item.health === 'degraded') { <span class="channel-health-flag">Con problemas</span> }
               @if (host.liveGuideFor(item); as guide) {
                 @if (host.liveGuideCurrent(guide); as current) {
                   <span class="channel-live-progress" aria-hidden="true"><i [style.width.%]="host.liveGuideProgress(current)"></i></span>
@@ -224,13 +228,26 @@
     } @else {
       <div class="media-grid">
         @for (item of host.visibleCatalogItems(); track item.kind + ':' + item.id + ':' + item.categoryId; let i = $index) {
+          @let status = cardStatus(item);
           <article class="media-card" (contextmenu)="openCardContextMenu($event, item)">
-            <a class="poster" [routerLink]="host.itemUrl(item)" [state]="host.contentNavigationState(item.kind + ':' + item.id)" [attr.data-content-key]="item.kind + ':' + item.id" (click)="host.rememberCatalogContext($event, item.kind + ':' + item.id)" [attr.aria-label]="(item.kind === 'series' ? 'Ver episodios de ' : 'Abrir ficha de ') + host.displayTitle(item.title, item.kind)">
+            <a class="poster" [routerLink]="host.itemUrl(item)" [state]="host.contentNavigationState(item.kind + ':' + item.id)" [attr.data-content-key]="item.kind + ':' + item.id" (click)="host.rememberCatalogContext($event, item.kind + ':' + item.id)" [attr.aria-label]="(item.kind === 'series' ? 'Ver episodios de ' : 'Abrir ficha de ') + host.displayTitle(item.title, item.kind) + (status ? '. ' + status.description : '')">
               @if (item.variantCount && item.variantCount > 1) { <span class="poster-variants">{{ item.variantCount }} versiones</span> }
               @if (host.qualityLabel(item); as quality) { <span class="poster-quality">{{ quality }}</span> }
               <span class="poster-art-fallback" aria-hidden="true"><svg><use [attr.href]="item.kind === 'series' ? '/icons.svg#series' : '/icons.svg#movie'"></use></svg></span>
               @if (item.imageUrl) {
                 <img class="poster-art" [src]="item.imageUrl" [alt]="'Imagen de ' + host.displayTitle(item.title, item.kind)" loading="lazy" decoding="async" (error)="host.showPosterFallback($event, item.fallbackImageUrl)">
+              }
+              @if (status) {
+                @if (status.state === 'watched') {
+                  <span class="poster-status" aria-hidden="true"><svg><use href="/icons.svg#check"/></svg>Visto</span>
+                } @else {
+                  <span class="poster-progress" [class.is-next]="status.state === 'next'" aria-hidden="true">
+                    <span class="poster-progress-copy">{{ status.label }}</span>
+                    @if (status.state === 'inprogress') {
+                      <span class="poster-progress-meter"><i [style.width.%]="status.percent"></i></span>
+                    }
+                  </span>
+                }
               }
             </a>
             <button type="button" class="media-card-more" [class.is-active]="isMenuOpen(item)" [attr.aria-label]="'Acciones de ' + host.displayTitle(item.title, item.kind)" aria-haspopup="dialog" [attr.aria-expanded]="isMenuOpen(item)" (click)="openCardMenu($event, item)">

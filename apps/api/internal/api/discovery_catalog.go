@@ -1444,7 +1444,7 @@ func escapeLike(v string) string {
 	return strings.ReplaceAll(v, `_`, `\_`)
 }
 
-func (a *API) queryCatalogItems(ctx context.Context, sourceID, kind, cat, lang, search string, year, page, pageSize int, guideOnly bool) ([]CatalogItem, int, error) {
+func (a *API) queryCatalogItems(ctx context.Context, sourceID, kind, cat, lang, search string, year, page, pageSize int, guideOnly bool, excludedLiveIDs []string) ([]CatalogItem, int, error) {
 	tx, err := a.cfg.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return nil, 0, errSourceStore
@@ -1474,14 +1474,15 @@ func (a *API) queryCatalogItems(ctx context.Context, sourceID, kind, cat, lang, 
 	pattern := "%" + escapeLike(search) + "%"
 	// title_search stores the normalized value on write; avoid recomputing the
 	// SQL normalization expression for filters and ordering.
-	filters := `source_id=$1 AND generation=$2 AND kind=$3 AND ($4='' OR category_id=$4) AND ($5='' OR language=$5) AND ($6='' OR title_search LIKE $7 ESCAPE E'\\') AND ($8=0 OR release_year=$8) AND (NOT $9::boolean OR id = ANY($10::text[]))`
+	filters := `source_id=$1 AND generation=$2 AND kind=$3 AND ($4='' OR category_id=$4) AND ($5='' OR language=$5) AND ($6='' OR title_search LIKE $7 ESCAPE E'\\') AND ($8=0 OR release_year=$8) AND (NOT $9::boolean OR id = ANY($10::text[])) AND (cardinality($11::text[]) = 0 OR NOT (id = ANY($11::text[])))`
 	args := []any{sourceID, g, kind, cat, lang, search, pattern, year, guideOnly, guideIDs}
 	var total int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM source_catalog_entries WHERE `+filters, args...).Scan(&total); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM source_catalog_entries WHERE `+filters, append(append([]any{}, args...), excludedLiveIDs)...).Scan(&total); err != nil {
 		return nil, 0, errSourceStore
 	}
 	offset := (page - 1) * pageSize
-	rows, err := tx.Query(ctx, `SELECT id,title,category_id,language,extension,content_key,(image_ciphertext IS NOT NULL) FROM source_catalog_entries WHERE `+filters+` ORDER BY CASE WHEN $6='' THEN 0 WHEN title_search=$6 THEN 0 WHEN title_search LIKE $11 ESCAPE E'\\' THEN 1 WHEN title_search LIKE $7 ESCAPE E'\\' THEN 2 ELSE 3 END,title_search,id LIMIT $12 OFFSET $13`, append(args, escapeLike(search)+"%", pageSize, offset)...)
+	queryArgs := append(append([]any{}, args...), excludedLiveIDs, escapeLike(search)+"%", pageSize, offset)
+	rows, err := tx.Query(ctx, `SELECT id,title,category_id,language,extension,content_key,(image_ciphertext IS NOT NULL) FROM source_catalog_entries WHERE `+filters+` ORDER BY CASE WHEN $6='' THEN 0 WHEN title_search=$6 THEN 0 WHEN title_search LIKE $12 ESCAPE E'\\' THEN 1 WHEN title_search LIKE $7 ESCAPE E'\\' THEN 2 ELSE 3 END,title_search,id LIMIT $13 OFFSET $14`, queryArgs...)
 	if err != nil {
 		return nil, 0, errSourceStore
 	}

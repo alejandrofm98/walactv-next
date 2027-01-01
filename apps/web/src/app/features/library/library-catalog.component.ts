@@ -1,7 +1,7 @@
 import { Component, DestroyRef, ElementRef, HostListener, Injector, Input, afterNextRender, computed, effect, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import type { CatalogItem } from '../../models';
+import type { CatalogCardStatus, CatalogItem } from '../../models';
 import type { LibraryComponent } from './library.component';
 import { LibraryLiveGuideComponent } from './library-live-guide.component';
 
@@ -50,6 +50,14 @@ export class LibraryCatalogComponent {
     if (source.type === 'library') return this.host.libraryActionError(source.contentKey);
     if (source.type === 'series-follow') return this.host.seriesFollowActionError(source.item);
     return this.host.seriesWatchError(source.item);
+  });
+  readonly cardStatuses = computed(() => {
+    const statuses = new Map<string, CatalogCardStatus>();
+    for (const item of this.host.visibleCatalogItems()) {
+      const status = this.host.catalogCardStatus(item);
+      if (status) statuses.set(this.cardStatusKey(item), status);
+    }
+    return statuses;
   });
   private readonly sentinel = viewChild<ElementRef<HTMLElement>>('catalogSentinel');
   private readonly hostElement: ElementRef<HTMLElement> = inject(ElementRef);
@@ -124,6 +132,14 @@ export class LibraryCatalogComponent {
   isMenuOpen(item: CatalogItem): boolean {
     const current = this.menuItem();
     return !!current && current.kind === item.kind && current.id === item.id;
+  }
+
+  cardStatus(item: CatalogItem): CatalogCardStatus | null {
+    return this.cardStatuses().get(this.cardStatusKey(item)) || null;
+  }
+
+  private cardStatusKey(item: CatalogItem): string {
+    return `${item.kind}:${item.id}:${item.categoryId}`;
   }
 
   openCardMenu(event: MouseEvent, item: CatalogItem): void {

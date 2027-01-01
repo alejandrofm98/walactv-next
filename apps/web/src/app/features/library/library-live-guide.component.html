@@ -106,6 +106,7 @@
                   <span class="tv-guide-channel-copy">
                     <strong>{{ row.group.title }}</strong>
                     <small>{{ row.group.category }}</small>
+                    @if (row.item.health === 'degraded') { <small class="tv-guide-health-flag">Con problemas</small> }
                   </span>
                 </a>
                 @if (row.group.variants.length > 1) {

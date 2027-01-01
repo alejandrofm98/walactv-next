@@ -24,11 +24,28 @@ import { progressCompleted } from '../../core/progress';
 import { BingeSessionService } from '../../core/binge-session.service';
 import type { PlaybackPreferences } from '../../models';
 import { LiveRecoveryBudget } from './live-recovery';
+import { liveHlsConfig } from './live-hls-config';
 
 type TrackChoice = { key: string; label: string; disabled?: boolean; lang?: string; forced?: boolean };
 type SubtitleCue = { start: number; end: number; text: string };
 type ExternalSubtitleState = { id: string; label: string; language: string };
 const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const;
+const SUBTITLE_OFFSET_STEP = 0.5;
+const SUBTITLE_OFFSET_LIMIT = 30;
+const EXTERNAL_SUBTITLE_LANGUAGE_OPTIONS = [
+  { code: 'es', label: 'Español' },
+  { code: 'en', label: 'Inglés' },
+  { code: 'fr', label: 'Francés' },
+  { code: 'de', label: 'Alemán' },
+  { code: 'it', label: 'Italiano' },
+  { code: 'pt-br', label: 'Portugués (Brasil)' },
+  { code: 'pt-pt', label: 'Portugués (Portugal)' },
+  { code: 'ru', label: 'Ruso' },
+  { code: 'ja', label: 'Japonés' },
+  { code: 'zh-cn', label: 'Chino (simplificado)' },
+  { code: 'ar', label: 'Árabe' },
+  { code: 'ko', label: 'Coreano' },
+] as const;
 
 type NativeAudioTrack = { language: string; label: string; enabled: boolean };
 type NativeAudioTrackList = { length: number; [index: number]: NativeAudioTrack; addEventListener(type: string, listener: () => void): void; removeEventListener(type: string, listener: () => void): void };
@@ -240,6 +257,11 @@ export class PlayerComponent implements OnInit, OnDestroy {
   readonly externalSearchBusy = signal(false);
   readonly externalSearchMessage = signal('');
   readonly externalDownloadBusy = signal(false);
+  readonly externalSubtitleLanguages = signal<string[]>(['es', 'en']);
+  readonly externalLanguageOptions = EXTERNAL_SUBTITLE_LANGUAGE_OPTIONS;
+  readonly subtitleOffset = signal(0);
+  readonly subtitleOffsetStep = SUBTITLE_OFFSET_STEP;
+  readonly subtitleOffsetLimit = SUBTITLE_OFFSET_LIMIT;
   readonly playbackRate = signal(1);
   readonly stillWatchingOpen = signal(false);
   readonly visibleAudioChoices = computed(() => this.filterPreferredTrackChoices(this.audioChoices(), 'audio'));
@@ -289,6 +311,9 @@ export class PlayerComponent implements OnInit, OnDestroy {
   private readonly liveRecoveryBudget = new LiveRecoveryBudget();
   private liveRecoveryInFlight = false;
   private liveMediaRecoveryUsed = false;
+  private liveFallbackEventKey = '';
+  private liveFallbackHops = 0;
+  private readonly liveFallbackTried = new Set<string>();
   private lastLiveAdvanceAt = 0;
   private previousLivePosition = -1;
   private userPausedLive = false;
@@ -311,11 +336,14 @@ export class PlayerComponent implements OnInit, OnDestroy {
   private cueAbort?: AbortController;
   private cueTrack?: TextTrack;
   private externalSubtitleCues: SubtitleCue[] = [];
+  private serverSubtitleCues: SubtitleCue[] = [];
   private externalSearchGeneration = 0;
   private generationSubtitleTrackId = '';
   private autoTrackInspectionAttempted = false;
+  private autoTrackInspectionScheduled = false;
   private autoExternalSubtitleAttempted = false;
   private autoExternalSubtitleScheduled = false;
+  private nativeMirrorKey = '';
   private subtitleSelectionTouched = false;
   private trackRevision = '';
   private inspectedTracks: VodTrack[] = [];
@@ -495,19 +523,11 @@ export class PlayerComponent implements OnInit, OnDestroy {
       const index = key.startsWith('hls-subtitle:') ? Number(key.slice(13)) : -1;
       this.hls.subtitleTrack = Number.isInteger(index) ? index : -1;
       this.hls.subtitleDisplay = key !== 'off' && Number.isInteger(index) && index >= 0;
-    } else {
-      const texts = this.videoRef?.nativeElement.textTracks;
-      if (texts) {
-        for (let i = 0; i < texts.length; i++) {
-          if (texts[i].kind === 'subtitles' || texts[i].kind === 'captions') {
-            if (texts[i].label === VOD_CUE_TRACK_LABEL) continue;
-            texts[i].mode = key === `native-subtitle:${i}` ? 'showing' : 'disabled';
-          }
-        }
-      }
     }
     if (key === 'off') this.clearSubtitleCues();
-    this.selectedSubtitle.set(key);
+    this.selectedSubtitle.set(key || 'off');
+    if (key.startsWith('native-subtitle:') || key.startsWith('hls-subtitle:')) this.applyNativeSubtitleOffset();
+    else this.applyNativeSubtitleRendering('', false);
     if (!initial) this.syncTrackSelectValues();
   }
 
@@ -1036,6 +1056,16 @@ export class PlayerComponent implements OnInit, OnDestroy {
     this.lastLiveAdvanceAt = this.playbackState.kind() === 'live' ? Date.now() : 0;
     this.previousLivePosition = -1; this.userPausedLive = false; this.heartbeatReopenPending = false;
     this.timers.clearTimeout('stall');
+    this.timers.clearTimeout('liveResume');
+    this.timers.clearTimeout('liveRecoveryTimeout');
+    this.timers.clearTimeout('liveRecoveryAction');
+    const liveEvent = this.playbackState.kind() === 'live' ? this.liveEventContext() : null;
+    const liveEventKey = liveEvent ? `${liveEvent.userId}:${liveEvent.sourceId}:${liveEvent.eventId}` : '';
+    if (liveEventKey !== this.liveFallbackEventKey) {
+      this.liveFallbackEventKey = liveEventKey;
+      this.liveFallbackHops = 0;
+      this.liveFallbackTried.clear();
+    }
     this.liveStateLabel.set('Conectando');
     this.heartbeatWarning.set(false);
     this.traktSyncWarning.set('');
@@ -1045,7 +1075,8 @@ export class PlayerComponent implements OnInit, OnDestroy {
     this.transcoding.set(false); this.transcodeBusy.set(false); this.transcodeDuration.set(0); this.transcodeOffset.set(0); this.shownPosition.set(0); this.timelinePreview.set(null);
     this.audioChoices.set([]); this.subtitleChoices.set([]); this.selectedAudio.set(''); this.selectedSubtitle.set('off'); this.tracksMessage.set(''); this.tracksBusy.set(false); this.inspectedTracks = []; this.trackRevision = '';
     this.externalSearchGeneration++; this.externalSubtitle.set(null); this.externalSubtitleResults.set([]); this.externalSubtitleCues = []; this.externalSearchBusy.set(false); this.externalSearchMessage.set(''); this.externalDownloadBusy.set(false);
-    this.transcodeSelection = {}; this.transcodeGeneration = ''; this.generationSubtitleTrackId = ''; this.autoTrackInspectionAttempted = false; this.autoExternalSubtitleAttempted = false; this.autoExternalSubtitleScheduled = false; this.subtitleSelectionTouched = false; this.controlsVisible.set(true);
+    this.externalSubtitleLanguages.set(this.defaultExternalSubtitleLanguages()); this.subtitleOffset.set(0); this.serverSubtitleCues = []; this.stopNativeCueMirror(); this.nativeMirrorKey = '';
+    this.transcodeSelection = {}; this.transcodeGeneration = ''; this.generationSubtitleTrackId = ''; this.autoTrackInspectionAttempted = false; this.autoTrackInspectionScheduled = false; this.autoExternalSubtitleAttempted = false; this.autoExternalSubtitleScheduled = false; this.subtitleSelectionTouched = false; this.controlsVisible.set(true);
     this.resetMediaInfo();
     this.resetPlaybackVersions();
     this.resetLiveChannelNavigation();
@@ -1871,7 +1902,19 @@ export class PlayerComponent implements OnInit, OnDestroy {
   private maybeAutoInspectTracks(): void {
     if (this.autoTrackInspectionAttempted || !this.isFilePlayback() || this.transcoding() || this.tracksBusy() || this.inspectedTracks.length || this.subtitleChoices().length > 0) return;
     this.autoTrackInspectionAttempted = true;
+    this.autoTrackInspectionScheduled = false;
+    this.timers.clearTimeout('autoTracks');
     void this.inspectTracks();
+  }
+
+  private scheduleAutoTrackInspection(): void {
+    if (this.autoTrackInspectionAttempted || this.autoTrackInspectionScheduled || !this.isFilePlayback() || this.transcoding() || this.tracksBusy() || this.inspectedTracks.length || this.subtitleChoices().length > 0) return;
+    this.autoTrackInspectionScheduled = true;
+    this.timers.setTimeout('autoTracks', () => {
+      this.autoTrackInspectionScheduled = false;
+      if (this.closing || this.failed() || !this.playback() || this.transcoding() || !this.isFilePlayback()) return;
+      this.maybeAutoInspectTracks();
+    }, 1200);
   }
   onVersionMenuToggle(event: Event): void {
     const details = event.currentTarget as HTMLDetailsElement | null;
@@ -2095,6 +2138,9 @@ export class PlayerComponent implements OnInit, OnDestroy {
     const nativeDuration = video && Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
     this.nativeDurationValue.set(nativeDuration);
     if (this.selectedSubtitle().startsWith('external:')) this.applySelectedExternalSubtitle();
+    else if (this.selectedSubtitle().startsWith('server:') && this.serverSubtitleCues.length) this.applySubtitleCues(this.serverSubtitleCues, true);
+    else if (this.selectedSubtitle().startsWith('native-subtitle:') || this.selectedSubtitle().startsWith('hls-subtitle:')) this.applyNativeSubtitleOffset();
+    this.scheduleAutoTrackInspection();
     this.scheduleAutoExternalSubtitles();
     if (!video || nativeDuration <= 0) return;
     let resumeAt = this.playbackState.resumePosition();
@@ -2187,9 +2233,13 @@ export class PlayerComponent implements OnInit, OnDestroy {
       this.lastLiveAdvanceAt = Date.now();
       this.timers.clearTimeout('stall');
       this.timers.clearTimeout('liveLoading');
+      this.timers.clearTimeout('liveRecoveryTimeout');
+      this.timers.clearTimeout('liveRecoveryAction');
+      this.timers.clearTimeout('liveResume');
     }
     this.startSubtitlePolling();
     if (this.selectedSubtitle().startsWith('external:')) this.applySelectedExternalSubtitle();
+    if (this.nativeMirrorKey) this.syncNativeSubtitleCues();
     this.scheduleAutoExternalSubtitles();
     if (this.playbackState.kind() !== 'live' && this.traktScrobbleState !== 'playing') {
       this.traktScrobbleState = 'playing';
@@ -2425,7 +2475,14 @@ export class PlayerComponent implements OnInit, OnDestroy {
       if (this.previousLivePosition < 0 || video.currentTime > this.previousLivePosition + 0.03) {
         this.lastLiveAdvanceAt = now;
         this.timers.clearTimeout('stall');
-
+        if (this.liveRecoveryInFlight) {
+          this.liveRecoveryInFlight = false;
+          this.timers.clearTimeout('liveRecoveryTimeout');
+          this.timers.clearTimeout('liveRecoveryAction');
+        }
+        if (['Recuperando señal', 'Reconectando', 'Señal detenida', 'Esperando señal'].includes(this.liveStateLabel())) {
+          this.liveStateLabel.set('Reproduciendo');
+        }
       }
       this.liveRecoveryBudget.observeProgress(video.currentTime, now);
       this.previousLivePosition = video.currentTime;
@@ -2472,29 +2529,66 @@ export class PlayerComponent implements OnInit, OnDestroy {
     if (navigator.onLine === false || document.visibilityState === 'hidden' || this.playbackState.kind() !== 'live') return;
     const playback = this.playback();
     if (!playback) return;
+    const startPosition = this.videoRef?.nativeElement?.currentTime ?? -1;
+    this.lastLiveAdvanceAt = Date.now();
     this.liveStateLabel.set('Reconectando');
     this.sendHeartbeat(playback.id);
-    this.superviseLiveProgress(playback.id);
+    this.timers.clearTimeout('liveResume');
+    this.timers.setTimeout('liveResume', () => {
+      if (this.playback()?.id !== playback.id || this.closing || this.failed() || this.userPausedLive || this.playbackState.kind() !== 'live') return;
+      const video = this.videoRef?.nativeElement;
+      if (!video || video.paused) return;
+      if (Number.isFinite(startPosition) && startPosition >= 0 && video.currentTime > startPosition + 0.03) return;
+      this.recoverLiveStream('resume', '');
+    }, 3_000);
   };
 
   private superviseLiveProgress(playbackId: string): void {
     if (navigator.onLine === false || document.visibilityState === 'hidden' || this.playbackState.kind() !== 'live'
-      || this.playbackState.playback()?.id !== playbackId || this.closing || this.failed() || this.userPausedLive) return;
+      || this.playbackState.playback()?.id !== playbackId || this.closing || this.failed() || this.userPausedLive || this.liveRecoveryInFlight) return;
     const video = this.videoRef?.nativeElement;
     if (!video || video.paused || Date.now() - this.lastLiveAdvanceAt < 12_000) return;
     this.liveStateLabel.set('Señal detenida');
     this.recoverLiveStream('networkError');
   }
 
-  private recoverLiveStream(errorType: string, details = ''): void {
+  private tryLiveEventFallback(): boolean {
+    const event = this.liveEventContext();
+    if (!event || this.liveFallbackHops >= 2 || this.liveChannelSelectionPending()) return false;
+    const currentId = this.currentLiveItemId() || event.variantId;
+    this.liveFallbackTried.add(currentId);
+    const selectedChannel = event.channels.find(channel => channel.name === event.channelName);
+    const channels = selectedChannel ? [selectedChannel, ...event.channels.filter(channel => channel !== selectedChannel)] : event.channels;
+    for (const channel of channels) {
+      for (const variant of channel.variants) {
+        if (variant.id === currentId || this.liveFallbackTried.has(variant.id)) continue;
+        this.liveFallbackTried.add(variant.id);
+        this.liveFallbackHops++;
+        this.liveRecoveryInFlight = false;
+        this.liveStateLabel.set('Probando otra señal');
+        void this.switchLiveEventSignal(channel.name, variant).catch(() => undefined);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private recoverLiveStream(errorType: string, details = '', statusCode?: number): void {
+    if (statusCode === 404 || statusCode === 410) {
+      if (this.playbackState.kind() === 'live' && !this.closing && !this.failed()) void this.reopenLivePlaybackAfterLeaseLoss();
+      return;
+    }
     const playback = this.playback();
     if (navigator.onLine === false || this.playbackState.kind() !== 'live' || !playback || this.closing || this.failed() || this.liveRecoveryInFlight || this.userPausedLive) return;
     const attempt = this.mediaAttempt;
-    if (!this.liveRecoveryBudget.consume()) {
+    const recoveryAttempt = this.liveRecoveryBudget.consumeAttempt();
+    if (recoveryAttempt === null) {
+      if (this.tryLiveEventFallback()) return;
       this.liveStateLabel.set('Sin señal');
       this.failAttempt(attempt, 'Se perdió la señal', 'No se pudo recuperar el canal. Reintenta o vuelve al catálogo.', false, true);
       return;
     }
+    const delay = this.liveRecoveryBudget.retryDelayMs(recoveryAttempt);
     this.liveRecoveryInFlight = true;
     this.lastLiveAdvanceAt = Date.now();
     this.loading.set(true);
@@ -2502,28 +2596,33 @@ export class PlayerComponent implements OnInit, OnDestroy {
     this.heartbeatWarning.set(false);
     this.timers.clearTimeout('liveLoading');
     this.timers.clearTimeout('stall');
+    this.timers.clearTimeout('liveResume');
     const hls = this.hls;
     const reloadSource = () => {
       const format = this.sourcePlayback?.format || playback.format;
-      this.timers.setTimeout('liveReload', () => {
-        if (this.playback()?.id === playback.id && !this.closing) void this.loadMedia(playback.url, format, playback.id);
-      }, 500);
+      void this.loadMedia(playback.url, format, playback.id);
     };
-    try {
-      if (errorType === 'mediaError' && hls && !this.liveMediaRecoveryUsed) {
-        this.liveMediaRecoveryUsed = true;
-        hls.recoverMediaError();
-      } else if (errorType === 'networkError' && hls && !/^(manifest|level)/.test(details)) {
-        hls.startLoad(-1);
-      } else {
+    this.timers.setTimeout('liveRecoveryAction', () => {
+      if (this.playback()?.id !== playback.id || this.closing) return;
+      try {
+        if (errorType === 'mediaError' && hls && this.hls === hls && !this.liveMediaRecoveryUsed) {
+          this.liveMediaRecoveryUsed = true;
+          hls.recoverMediaError();
+        } else if (errorType === 'networkError' && hls && this.hls === hls && !/^(manifest|level)/.test(details)) {
+          hls.startLoad(-1);
+        } else {
+          reloadSource();
+        }
+      } catch {
         reloadSource();
       }
-    } catch {
-      reloadSource();
-    }
-    this.timers.setTimeout('liveRecovery', () => {
-      if (this.playback()?.id === playback.id) this.liveRecoveryInFlight = false;
-    }, 1_000);
+    }, delay);
+    this.timers.setTimeout('liveRecoveryTimeout', () => {
+      if (this.playback()?.id === playback.id && this.liveRecoveryInFlight) {
+        this.liveRecoveryInFlight = false;
+        this.lastLiveAdvanceAt = Date.now() - 10_000;
+      }
+    }, 15_000);
   }
   onEnded(): void {
     const playback = this.playback();
@@ -3194,19 +3293,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
         const { default: Hls } = await import('hls.js');
         if (attempt !== this.mediaAttempt || this.closing || this.playbackState.playback()?.id !== playbackId) return;
         if (Hls.isSupported()) {
-          const liveConfig = this.playbackState.kind() === 'live' ? {
-            backBufferLength: 30,
-            maxLiveSyncPlaybackRate: 1.5,
-            manifestLoadingMaxRetry: 4,
-            manifestLoadingRetryDelay: 400,
-            manifestLoadingMaxRetryTimeout: 4000,
-            levelLoadingMaxRetry: 4,
-            levelLoadingRetryDelay: 400,
-            levelLoadingMaxRetryTimeout: 4000,
-            fragLoadingMaxRetry: 5,
-            fragLoadingRetryDelay: 400,
-            fragLoadingMaxRetryTimeout: 5000,
-          } : {};
+          const liveConfig = this.playbackState.kind() === 'live' ? liveHlsConfig() : {};
           const hls = new Hls({ enableWorker: true, lowLatencyMode: true, ...liveConfig });
           this.hls = hls;
           const updateLevelMediaInfo = () => {
@@ -3223,10 +3310,10 @@ export class PlayerComponent implements OnInit, OnDestroy {
           hls.on(Hls.Events.MANIFEST_PARSED, updateLevelMediaInfo);
           hls.on(Hls.Events.LEVEL_SWITCHED, updateLevelMediaInfo);
           hls.on(Hls.Events.ERROR, (_event, raw) => {
-            const data = raw as { fatal?: boolean; type?: string; details?: string };
+            const data = raw as { fatal?: boolean; type?: string; details?: string; response?: { code?: number } };
             if (data?.fatal) {
               if (this.playbackState.kind() === 'live') {
-                this.recoverLiveStream(data.type || 'networkError', data.details || '');
+                this.recoverLiveStream(data.type || 'networkError', data.details || '', data.response?.code);
                 return;
               }
               const detail = data.type === 'mediaError'
@@ -3322,11 +3409,11 @@ export class PlayerComponent implements OnInit, OnDestroy {
       fra: 'Francés', fre: 'Francés', fr: 'Francés', french: 'Francés', francés: 'Francés',
       deu: 'Alemán', ger: 'Alemán', de: 'Alemán', german: 'Alemán', alemán: 'Alemán',
       ita: 'Italiano', it: 'Italiano', italian: 'Italiano', italiano: 'Italiano',
-      por: 'Portugués', pt: 'Portugués', portuguese: 'Portugués', portugués: 'Portugués',
+      por: 'Portugués', pt: 'Portugués', 'pt-br': 'Portugués (Brasil)', 'pt-pt': 'Portugués (Portugal)', portuguese: 'Portugués', portugués: 'Portugués',
       rus: 'Ruso', ru: 'Ruso', russian: 'Ruso', ruso: 'Ruso',
       jpn: 'Japonés', ja: 'Japonés', japanese: 'Japonés', japonés: 'Japonés',
       kor: 'Coreano', ko: 'Coreano', korean: 'Coreano', coreano: 'Coreano',
-      zho: 'Chino', chi: 'Chino', zh: 'Chino', chinese: 'Chino', chino: 'Chino',
+      zho: 'Chino', chi: 'Chino', zh: 'Chino', 'zh-cn': 'Chino (simplificado)', 'zh-tw': 'Chino (tradicional)', chinese: 'Chino', chino: 'Chino',
       ara: 'Árabe', ar: 'Árabe', arabic: 'Árabe', árabe: 'Árabe',
       hin: 'Hindi', hi: 'Hindi', tur: 'Turco', tr: 'Turco', pol: 'Polaco', pl: 'Polaco',
       nld: 'Neerlandés', dut: 'Neerlandés', nl: 'Neerlandés', swe: 'Sueco', sv: 'Sueco',
@@ -3443,7 +3530,14 @@ export class PlayerComponent implements OnInit, OnDestroy {
         forced: /forzad|forced/i.test(track.label || ''),
       });
     }
-    const selected = Array.from({length: texts.length}, (_, index) => index).find(index => texts[index].label !== VOD_CUE_TRACK_LABEL && (texts[index].kind === 'subtitles' || texts[index].kind === 'captions') && texts[index].mode === 'showing');
+    const selected = Array.from({length: texts.length}, (_, index) => index).find(index => {
+      const track = texts[index];
+      if (track.label === VOD_CUE_TRACK_LABEL || (track.kind !== 'subtitles' && track.kind !== 'captions')) return false;
+      if (track.mode === 'showing') return true;
+      // While a subtitle offset is active the native track is kept hidden so
+      // the mirrored cues on the synthetic track can be shifted safely.
+      return this.subtitleOffset() !== 0 && this.selectedSubtitle() === `native-subtitle:${index}` && track.mode === 'hidden';
+    });
     const serverAudios = this.serverAudioChoices();
     const serverSubtitles = this.serverSubtitleChoices();
     const externalSelected = this.selectedSubtitle().startsWith('external:');
@@ -3509,19 +3603,25 @@ export class PlayerComponent implements OnInit, OnDestroy {
       this.syncTrackSelectValues();
       const audioCount = this.inspectedTracks.filter(track => track.type === 'audio').length;
       const subtitleCount = this.inspectedTracks.filter(track => track.type === 'subtitle').length;
-      this.tracksMessage.set(response.status === 'complete'
-        ? (audioCount + subtitleCount
+      if (response.status === 'complete') {
+        this.tracksMessage.set(audioCount + subtitleCount
           ? `Audio: ${audioCount} · Subtítulos: ${subtitleCount}. Al elegir una pista se preparará una versión compatible de hasta 720p.`
-          : 'No se encontraron pistas de audio o subtítulos en el archivo.')
-        : 'La inspección fue parcial. Si faltan pistas, vuelve a intentarlo.');
+          : 'No se encontraron pistas de audio o subtítulos en el archivo.');
+      } else if (response.status === 'partial' && audioCount + subtitleCount > 0) {
+        this.tracksMessage.set(`Inspección parcial · Audio: ${audioCount} · Subtítulos: ${subtitleCount}. Vuelve a intentarlo si faltan pistas.`);
+      } else if (response.status === 'partial') {
+        this.tracksMessage.set('No se pudieron leer las pistas del archivo. Vuelve a intentarlo desde el menú de pistas.');
+      } else {
+        this.tracksMessage.set('La inspección de pistas no está disponible para este archivo.');
+      }
       this.syncTrackSelectValuesSoon();
     } catch (error) {
       this.tracksMessage.set(error instanceof HttpErrorResponse && error.status === 503 ? 'La inspección está desactivada en esta instalación.' : 'No se pudo inspeccionar el archivo. La reproducción sigue disponible.');
     } finally {
       if (this.closing || this.playback()?.id !== playback.id || this.sourcePlayback?.id !== playback.id) return;
       this.tracksBusy.set(false);
-      const directFormat = this.sourcePlayback.format;
-      if (directFormat === 'file') {
+      const directFormat = this.sourcePlayback?.format;
+      if (directFormat === 'file' && response?.status !== 'unavailable') {
         // The API drains the current upstream read before ffprobe. Reattach the
         // media URL so an interrupted range request cannot leave the player in
         // a network-error state, then let onMetadata restore the saved offset.
@@ -3598,6 +3698,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
       this.clearSubtitleCues();
       this.selectedSubtitle.set(key);
       this.rememberExternalSubtitleChoice(external);
+      this.applyNativeSubtitleRendering('', false);
       this.applySelectedExternalSubtitle();
       this.externalSearchMessage.set(`Subtítulos activos: ${this.languageDisplayName(external.language)} · ${external.label}`);
       this.syncTrackSelectValues();
@@ -3616,7 +3717,9 @@ export class PlayerComponent implements OnInit, OnDestroy {
         this.transcodeSelection = { trackRevision: this.trackRevision, subtitleTrackId: track.id, ...(currentAudio ? { audioTrackId: currentAudio } : {}) };
         this.clearSubtitleCues();
         this.selectedSubtitle.set(key);
+        this.applyNativeSubtitleRendering('', false);
         this.startSubtitlePolling();
+        void this.fetchSubtitleCues(true);
         this.rememberTrackChoice('subtitle', key);
         this.syncTrackSelectValues();
         return;
@@ -3627,6 +3730,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
         return;
       }
       const currentAudio = this.selectedAudio().startsWith('server:') ? this.selectedAudio().slice(7) : undefined;
+      this.applyNativeSubtitleRendering('', false);
       this.startTranscode(true, this.logicalPosition(), {trackRevision: this.trackRevision, subtitleTrackId: track.id, ...(currentAudio ? {audioTrackId: currentAudio} : {})});
       this.syncTrackSelectValues();
       return;
@@ -3637,6 +3741,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
       this.rememberTrackChoice('subtitle', 'off');
       this.selectedSubtitle.set('off');
       this.clearSubtitleCues();
+      this.applyNativeSubtitleRendering('', false);
       this.syncTrackSelectValues();
       return;
     }
@@ -3644,16 +3749,11 @@ export class PlayerComponent implements OnInit, OnDestroy {
     if (this.hls) {
       this.hls.subtitleTrack = key.startsWith('hls-subtitle:') ? Number(key.slice(13)) : -1;
       this.hls.subtitleDisplay = key !== 'off';
-      this.selectedSubtitle.set(key || 'off');
-      if (key === 'off') this.clearSubtitleCues();
-      this.syncTrackSelectValues();
-      return;
-    } else {
-      const texts = this.videoRef?.nativeElement.textTracks;
-      if (texts) for (let i = 0; i < texts.length; i++) if ((texts[i].kind === 'subtitles' || texts[i].kind === 'captions') && texts[i].label !== VOD_CUE_TRACK_LABEL) texts[i].mode = key === `native-subtitle:${i}` ? 'showing' : 'disabled';
     }
     if (key === 'off') this.clearSubtitleCues();
     this.selectedSubtitle.set(key || 'off');
+    if (key.startsWith('native-subtitle:') || key.startsWith('hls-subtitle:')) this.applyNativeSubtitleOffset();
+    else this.applyNativeSubtitleRendering('', false);
     this.syncTrackSelectValues();
   }
 
@@ -3703,23 +3803,48 @@ export class PlayerComponent implements OnInit, OnDestroy {
     this.syncTrackSelectValues();
   }
 
-  private externalSearchLanguages(): string[] {
+  private defaultExternalSubtitleLanguages(): string[] {
     const preferred = this.activePrefs().subtitleLanguage;
-    const languages: string[] = [];
-    if (preferred === 'es' || preferred === 'en') languages.push(preferred);
-    for (const language of ['es', 'en']) if (!languages.includes(language)) languages.push(language);
-    return languages.slice(0, 5);
+    const languages = ['es', 'en'];
+    if (preferred && preferred !== 'off' && preferred !== 'es' && preferred !== 'en' && EXTERNAL_SUBTITLE_LANGUAGE_OPTIONS.some(option => option.code === preferred)) {
+      languages.unshift(preferred);
+    }
+    return languages;
+  }
+
+  isExternalLanguageSelected(code: string): boolean {
+    return this.externalSubtitleLanguages().includes(code);
+  }
+
+  toggleExternalLanguage(code: string): void {
+    if (this.externalSearchBusy() || this.externalDownloadBusy()) return;
+    if (!EXTERNAL_SUBTITLE_LANGUAGE_OPTIONS.some(option => option.code === code)) return;
+    const current = this.externalSubtitleLanguages();
+    if (current.includes(code)) {
+      if (current.length <= 1) return;
+      this.externalSubtitleLanguages.set(current.filter(language => language !== code));
+    } else {
+      if (current.length >= 12) return;
+      this.externalSubtitleLanguages.set([...current, code]);
+    }
+    this.externalSearchGeneration++;
+    this.externalSubtitleResults.set([]);
+    this.externalSearchMessage.set('');
+    this.externalSearchBusy.set(false);
+    this.externalDownloadBusy.set(false);
   }
 
   async searchExternalSubtitles(): Promise<void> {
     const playback = this.playback();
     if (!playback || this.playbackState.kind() === 'live' || this.externalSearchBusy() || this.closing) return;
+    const languages = this.externalSubtitleLanguages();
+    if (!languages.length) return;
     const generation = ++this.externalSearchGeneration;
     this.externalSearchBusy.set(true);
     this.externalSearchMessage.set('Buscando subtítulos en OpenSubtitles…');
     this.externalSubtitleResults.set([]);
     try {
-      const result = await firstValueFrom(this.api.searchExternalSubtitles(playback.id, this.externalSearchLanguages()));
+      const result = await firstValueFrom(this.api.searchExternalSubtitles(playback.id, languages));
       if (generation !== this.externalSearchGeneration || this.closing || this.playback()?.id !== playback.id) return;
       const results = (result?.results || []).filter(candidate => typeof candidate.id === 'string' && /^[A-Za-z0-9_-]{20,40}$/.test(candidate.id) && typeof candidate.label === 'string' && candidate.label.trim());
       this.externalSubtitleResults.set(results);
@@ -3760,6 +3885,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
       this.transcodeSelection = { ...this.transcodeSelection, subtitleTrackId: undefined };
       this.clearSubtitleCues();
       this.selectedSubtitle.set(`external:${external.id}`);
+      this.applyNativeSubtitleRendering('', false);
       this.rememberExternalSubtitleChoice(external);
       this.applySelectedExternalSubtitle();
       this.externalSearchMessage.set(`Subtítulos activos: ${this.languageDisplayName(external.language)} · ${external.label}`);
@@ -3820,11 +3946,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
     return created;
   }
 
-  private clearSubtitleCues(): void {
-    this.cueAttempt++;
-    this.cueFetchToken++;
-    this.cueAbort?.abort();
-    this.cueAbort = undefined;
+  private clearCueTrack(): void {
     const video = this.videoRef?.nativeElement;
     const track = (video ? this.currentCueTrack(video) : undefined) ?? this.cueTrack;
     if (track) {
@@ -3834,26 +3956,41 @@ export class PlayerComponent implements OnInit, OnDestroy {
       try { track.mode = 'disabled'; } catch { /* ignore stale track */ }
     }
     this.cueTrack = undefined;
-    this.stopSubtitlePolling();
   }
 
-  private async fetchSubtitleCues(): Promise<void> {
+  private clearSubtitleCues(): void {
+    this.cueAttempt++;
+    this.cueFetchToken++;
+    this.cueAbort?.abort();
+    this.cueAbort = undefined;
+    this.clearCueTrack();
+    this.serverSubtitleCues = [];
+    this.stopSubtitlePolling();
+    this.stopNativeCueMirror();
+  }
+
+  private async fetchSubtitleCues(force = false): Promise<void> {
     const playback = this.playback();
     const generation = this.transcodeGeneration;
-    if (!playback || !generation || !this.selectedSubtitle().startsWith('server:') || !this.isPlaying()) return;
+    if (!playback || !generation || !this.selectedSubtitle().startsWith('server:')) return;
+    if (!this.isPlaying() && !force) return;
     const attempt = this.cueAttempt;
     const token = ++this.cueFetchToken;
     this.cueAbort?.abort();
     const controller = new AbortController();
     this.cueAbort = controller;
-    const position = this.logicalPosition();
+    // Server cues stay on the absolute movie timeline. Adjust the requested
+    // window by the user offset so delayed or advanced cues remain covered.
+    const position = Math.max(0, this.logicalPosition() - this.subtitleOffset());
     const endpoint = `/api/v1/playbacks/${encodeURIComponent(playback.id)}/transcode/${encodeURIComponent(generation)}/subtitles.vtt?at=${encodeURIComponent(String(position))}`;
     try {
       const response = await fetch(endpoint, {credentials: 'same-origin', cache: 'no-store', headers: {'Accept': 'text/vtt'}, signal: controller.signal});
       if (!response.ok) return;
       const vtt = await response.text();
-      if (attempt !== this.cueAttempt || token !== this.cueFetchToken || this.closing || this.playback()?.id !== playback.id || generation !== this.transcodeGeneration || !this.selectedSubtitle().startsWith('server:') || !this.isPlaying()) return;
-      this.applySubtitleCues(this.parseSubtitleCues(vtt), true);
+      if (attempt !== this.cueAttempt || token !== this.cueFetchToken || this.closing || this.playback()?.id !== playback.id || generation !== this.transcodeGeneration || !this.selectedSubtitle().startsWith('server:') || (!this.isPlaying() && !force)) return;
+      const cues = this.parseSubtitleCues(vtt);
+      this.serverSubtitleCues = cues;
+      this.applySubtitleCues(cues, true);
     } catch (error) {
       if ((error as { name?: string } | null)?.name === 'AbortError') return;
       /* a missed polling window is retried on the next tick */
@@ -3887,19 +4024,167 @@ export class PlayerComponent implements OnInit, OnDestroy {
     return cues;
   }
 
+  subtitleOffsetValueLabel(): string {
+    const value = this.subtitleOffset();
+    if (Math.abs(value) < 0.05) return '0,0 s';
+    return `${value > 0 ? '+' : '−'}${Math.abs(value).toFixed(1).replace('.', ',')} s`;
+  }
+
+  subtitleOffsetLabel(): string {
+    const value = this.subtitleOffset();
+    if (Math.abs(value) < 0.05) return 'Sincronizados';
+    return value > 0
+      ? `Retrasados ${Math.abs(value).toFixed(1).replace('.', ',')} s`
+      : `Adelantados ${Math.abs(value).toFixed(1).replace('.', ',')} s`;
+  }
+
+  adjustSubtitleOffset(delta: number): void {
+    if (!Number.isFinite(delta) || delta === 0) return;
+    const next = Math.round(Math.min(SUBTITLE_OFFSET_LIMIT, Math.max(-SUBTITLE_OFFSET_LIMIT, this.subtitleOffset() + delta)) * 10) / 10;
+    if (next === this.subtitleOffset()) return;
+    this.subtitleOffset.set(next);
+    this.applySubtitleOffsetChange();
+    this.revealControls();
+  }
+
+  resetSubtitleOffset(): void {
+    if (this.subtitleOffset() === 0) return;
+    this.subtitleOffset.set(0);
+    this.applySubtitleOffsetChange();
+    this.revealControls();
+  }
+
+  private applySubtitleOffsetChange(): void {
+    const key = this.selectedSubtitle();
+    if (key.startsWith('external:')) {
+      this.stopNativeCueMirror();
+      this.applySelectedExternalSubtitle();
+      return;
+    }
+    if (key.startsWith('server:')) {
+      this.stopNativeCueMirror();
+      if (this.serverSubtitleCues.length) this.applySubtitleCues(this.serverSubtitleCues, true);
+      else this.clearCueTrack();
+      if (this.transcoding() && this.transcodeGeneration) void this.fetchSubtitleCues(true);
+      return;
+    }
+    if (key.startsWith('native-subtitle:') || key.startsWith('hls-subtitle:')) {
+      this.applyNativeSubtitleOffset();
+    }
+  }
+
+  private applyNativeSubtitleOffset(): void {
+    const key = this.selectedSubtitle();
+    if (key.startsWith('native-subtitle:') || key.startsWith('hls-subtitle:')) {
+      if (Math.abs(this.subtitleOffset()) < 0.05) {
+        this.stopNativeCueMirror();
+        this.clearCueTrack();
+        this.applyNativeSubtitleRendering(key, false);
+      } else {
+        this.startNativeCueMirror(key);
+      }
+      return;
+    }
+    this.stopNativeCueMirror();
+    this.clearCueTrack();
+    this.applyNativeSubtitleRendering('', false);
+  }
+
+  private applyNativeSubtitleRendering(selectedKey: string, mirror: boolean): void {
+    const video = this.videoRef?.nativeElement;
+    if (selectedKey.startsWith('hls-subtitle:') && this.hls) {
+      const index = Number(selectedKey.slice(13));
+      if (Number.isInteger(index) && index >= 0) this.hls.subtitleTrack = index;
+      this.hls.subtitleDisplay = !mirror;
+    } else if (this.hls) {
+      this.hls.subtitleDisplay = false;
+    }
+    if (!video) return;
+    const texts = video.textTracks;
+    for (let i = 0; i < texts.length; i++) {
+      const track = texts[i];
+      if (track.label === VOD_CUE_TRACK_LABEL || (track.kind !== 'subtitles' && track.kind !== 'captions')) continue;
+      if (this.hls && !selectedKey.startsWith('native-subtitle:')) continue;
+      try {
+        const targetMode: TextTrackMode = selectedKey === `native-subtitle:${i}` ? (mirror ? 'hidden' : 'showing') : 'disabled';
+        if (track.mode !== targetMode) track.mode = targetMode;
+      } catch { /* ignore stale native track */ }
+    }
+  }
+
+  private startNativeCueMirror(key: string): void {
+    this.nativeMirrorKey = key;
+    this.applyNativeSubtitleRendering(key, true);
+    this.timers.setInterval('nativeCues', () => this.syncNativeSubtitleCues(), 500);
+    this.syncNativeSubtitleCues();
+  }
+
+  private stopNativeCueMirror(): void {
+    this.nativeMirrorKey = '';
+    this.timers.clearInterval('nativeCues');
+  }
+
+  private nativeSubtitleTrack(): TextTrack | undefined {
+    const video = this.videoRef?.nativeElement;
+    if (!video) return undefined;
+    const key = this.selectedSubtitle();
+    if (key.startsWith('native-subtitle:')) {
+      const index = Number(key.slice(16));
+      const track = Number.isInteger(index) ? video.textTracks[index] : undefined;
+      return track && track.label !== VOD_CUE_TRACK_LABEL && (track.kind === 'subtitles' || track.kind === 'captions') ? track : undefined;
+    }
+    if (key.startsWith('hls-subtitle:')) {
+      const index = Number(key.slice(13));
+      if (!Number.isInteger(index) || index < 0) return undefined;
+      const candidates = Array.from(video.textTracks).filter(track => track.label !== VOD_CUE_TRACK_LABEL && (track.kind === 'subtitles' || track.kind === 'captions'));
+      const meta = this.hls?.subtitleTracks?.[index] as { name?: string; lang?: string } | undefined;
+      const name = (meta?.name || '').trim();
+      const lang = (meta?.lang || '').trim();
+      return (name ? candidates.find(track => track.label === name) : undefined)
+        || (lang ? candidates.find(track => track.language === lang) : undefined)
+        || candidates[index];
+    }
+    return undefined;
+  }
+
+  private syncNativeSubtitleCues(): void {
+    const key = this.nativeMirrorKey;
+    if (!key || Math.abs(this.subtitleOffset()) < 0.05 || key !== this.selectedSubtitle()) {
+      if (key && key !== this.selectedSubtitle()) this.stopNativeCueMirror();
+      return;
+    }
+    const track = this.nativeSubtitleTrack();
+    if (!track) return;
+    if (track.mode === 'disabled') {
+      try { track.mode = 'hidden'; } catch { /* ignore */ }
+    }
+    const cues: SubtitleCue[] = [];
+    try {
+      for (const raw of Array.from(track.cues ?? [])) {
+        const cue = raw as VTTCue;
+        const start = Number(cue?.startTime);
+        const end = Number(cue?.endTime);
+        if (!cue?.text || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
+        cues.push({ start, end, text: cue.text });
+        if (cues.length >= 8192) break;
+      }
+    } catch { return; }
+    this.applySubtitleCues(cues, true, 0);
+  }
+
   private cueSignature(start: number, end: number, text: string): string {
     return `${Math.round(start * 1000)}|${Math.round(end * 1000)}|${text}`;
   }
 
-  private applySubtitleCues(cues: SubtitleCue[], active: boolean): void {
+  private applySubtitleCues(cues: SubtitleCue[], active: boolean, baseOffset = this.transcoding() ? this.transcodeOffset() : 0): void {
     const video = this.videoRef?.nativeElement;
     if (!video) return;
-    const offset = this.transcoding() ? this.transcodeOffset() : 0;
+    const userOffset = this.subtitleOffset();
     const desired: Array<{ start: number; end: number; text: string; signature: string }> = [];
     for (const cue of cues) {
-      const start = Math.max(0, cue.start - offset);
-      const end = cue.end - offset;
-      if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || !cue.text) continue;
+      const start = Math.max(0, cue.start - baseOffset + userOffset);
+      const end = cue.end - baseOffset + userOffset;
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || end <= 0 || !cue.text) continue;
       desired.push({ start, end, text: cue.text, signature: this.cueSignature(start, end, cue.text) });
     }
     const track = this.ensureCueTrack(video);
@@ -3930,6 +4215,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
   private applySelectedExternalSubtitle(): void {
     const external = this.externalSubtitle();
     if (!external || this.selectedSubtitle() !== `external:${external.id}` || !this.externalSubtitleCues.length) return;
+    this.stopNativeCueMirror();
     this.applySubtitleCues(this.externalSubtitleCues, true);
   }
 
@@ -3973,6 +4259,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
       this.externalSubtitleCues = cues;
       this.externalSubtitle.set(external);
       this.selectedSubtitle.set(`external:${external.id}`);
+      this.applyNativeSubtitleRendering('', false);
       this.applySelectedExternalSubtitle();
       this.externalSearchMessage.set(`Subtítulos automáticos: ${this.languageDisplayName(external.language)} · ${external.label}`);
       this.syncTrackSelectValues();
@@ -4063,8 +4350,11 @@ export class PlayerComponent implements OnInit, OnDestroy {
       this.transcoding.set(true);
       this.resetPromptsForSeek();
       await this.loadMedia(manifest.href, 'hls', playback.id, this.transcodeResumeAfterStart);
-      if (this.selectedSubtitle().startsWith('server:')) this.startSubtitlePolling();
-      else if (this.selectedSubtitle().startsWith('external:')) this.applySelectedExternalSubtitle();
+      if (this.selectedSubtitle().startsWith('server:')) {
+        this.startSubtitlePolling();
+        if (!this.isPlaying()) void this.fetchSubtitleCues(true);
+      } else if (this.selectedSubtitle().startsWith('external:')) this.applySelectedExternalSubtitle();
+      else if (this.selectedSubtitle().startsWith('native-subtitle:') || this.selectedSubtitle().startsWith('hls-subtitle:')) this.applyNativeSubtitleOffset();
       else this.scheduleAutoExternalSubtitles();
     } catch (error) {
       if (this.closing) return;

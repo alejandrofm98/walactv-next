@@ -32,6 +32,7 @@ export class MultiviewComponent implements OnInit {
   readonly pickerLoading = signal(false);
   readonly pickerError = signal('');
   readonly pickerHasMore = signal(false);
+  readonly pickerIncludeHidden = signal(false);
 
   private pickerPage = 1;
   private pickerRequest = 0;
@@ -106,6 +107,11 @@ export class MultiviewComponent implements OnInit {
     this.loadPicker(1, this.pickerQuery().trim(), false);
   }
 
+  togglePickerIncludeHidden(): void {
+    this.pickerIncludeHidden.update(value => !value);
+    this.loadPicker(1, this.pickerQuery().trim(), false);
+  }
+
   closePicker(restoreFocus = true): void {
     if (!this.pickerOpen()) return;
     this.pickerOpen.set(false);
@@ -138,7 +144,7 @@ export class MultiviewComponent implements OnInit {
     const generation = ++this.pickerRequest;
     this.pickerLoading.set(true);
     this.pickerError.set('');
-    this.api.items(source.id, 'live', '', '', page, query).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+    this.api.items(source.id, 'live', '', '', page, query, false, '', false, 0, false, false, this.pickerIncludeHidden()).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: result => {
         if (generation !== this.pickerRequest || this.destroyed) return;
         this.pickerLoading.set(false);

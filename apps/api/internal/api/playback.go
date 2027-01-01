@@ -32,7 +32,60 @@ const (
 	diagnosticTranscoderFailed    = "transcoder_failed"
 )
 
-const mediaUpstreamRetries = 2
+const (
+	playbackLeaseDuration = 90 * time.Second
+	mediaUpstreamRetries  = 1
+	mediaBodyIdleTimeout  = 15 * time.Second
+)
+
+type idleTimeoutReadCloser struct {
+	reader   io.ReadCloser
+	timer    *time.Timer
+	duration time.Duration
+	cancel   context.CancelFunc
+	mu       sync.Mutex
+	timedOut bool
+	closed   bool
+}
+
+func newIdleTimeoutReadCloser(reader io.ReadCloser, duration time.Duration, cancel context.CancelFunc) *idleTimeoutReadCloser {
+	wrapped := &idleTimeoutReadCloser{reader: reader, duration: duration, cancel: cancel}
+	wrapped.timer = time.AfterFunc(duration, func() {
+		wrapped.mu.Lock()
+		if wrapped.closed {
+			wrapped.mu.Unlock()
+			return
+		}
+		wrapped.timedOut = true
+		wrapped.mu.Unlock()
+		cancel()
+	})
+	return wrapped
+}
+
+func (r *idleTimeoutReadCloser) Read(p []byte) (int, error) {
+	n, err := r.reader.Read(p)
+	if n > 0 {
+		r.timer.Reset(r.duration)
+	}
+	if err != nil {
+		r.mu.Lock()
+		timedOut := r.timedOut
+		r.mu.Unlock()
+		if timedOut {
+			return n, context.DeadlineExceeded
+		}
+	}
+	return n, err
+}
+
+func (r *idleTimeoutReadCloser) Close() error {
+	r.mu.Lock()
+	r.closed = true
+	r.mu.Unlock()
+	r.timer.Stop()
+	return r.reader.Close()
+}
 
 type mediaAttemptKey struct{}
 
@@ -225,13 +278,16 @@ func (a *API) createPlayback(w http.ResponseWriter, r *http.Request) {
 	playCtx, cancel := context.WithCancel(context.Background())
 	mediaCtx, mediaCancel := context.WithCancel(playCtx)
 	now := time.Now()
+	if input.Kind == "live" {
+		a.private.hydrateLiveHealth(r.Context(), src.ID)
+	}
 	traktIdentity := a.resolveTraktPlaybackIdentity(r.Context(), sess.User.ID, src.ID, input.Kind, input.ItemID, input.SeriesID, selectedEpisode)
 	resumeIdentity := a.resolvePlaybackIdentity(r.Context(), sess.User.ID, src.ID, input.Kind, input.ItemID, input.SeriesID, selectedEpisode)
 	season, episodeNumber := 0, 0
 	if selectedEpisode != nil {
 		season, episodeNumber = selectedEpisode.Season, selectedEpisode.Episode
 	}
-	p := &playback{ID: id, UserID: sess.User.ID, SessionHash: hex.EncodeToString(hashToken(sess.Token)), SourceID: src.ID, Fingerprint: src.Fingerprint, ExpiresAt: minTime(now.Add(30*time.Second), minTime(sess.Absolute, src.AbsoluteExpiresAt)), StartedAt: now, Title: title, Kind: input.Kind, ContentKey: key, TraktIdentity: traktIdentity, MediaIdentity: resumeIdentity, Season: season, Episode: episodeNumber, Format: format, RootAsset: asset, Assets: map[string]string{asset: upstream}, AssetByURL: map[string]string{upstream: asset}, AssetUsed: map[string]time.Time{asset: now}, Ctx: playCtx, Cancel: cancel, Done: make(chan struct{}), MediaCtx: mediaCtx, MediaCancel: mediaCancel}
+	p := &playback{ID: id, UserID: sess.User.ID, SessionHash: hex.EncodeToString(hashToken(sess.Token)), SourceID: src.ID, Fingerprint: src.Fingerprint, ExpiresAt: minTime(now.Add(playbackLeaseDuration), minTime(sess.Absolute, src.AbsoluteExpiresAt)), StartedAt: now, Title: title, Kind: input.Kind, ItemID: input.ItemID, ContentKey: key, TraktIdentity: traktIdentity, MediaIdentity: resumeIdentity, Season: season, Episode: episodeNumber, Format: format, RootAsset: asset, Assets: map[string]string{asset: upstream}, AssetByURL: map[string]string{upstream: asset}, AssetUsed: map[string]time.Time{asset: now}, Ctx: playCtx, Cancel: cancel, Done: make(chan struct{}), MediaCtx: mediaCtx, MediaCancel: mediaCancel}
 	a.private.storeMu.Lock()
 	checkCtx, checkCancel := context.WithTimeout(r.Context(), 5*time.Second)
 	if err := a.private.checkSourceSession(checkCtx, sess); err != nil {
@@ -304,7 +360,7 @@ func (a *API) heartbeatPlayback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
-	p.ExpiresAt = minTime(now.Add(30*time.Second), minTime(sess.Absolute, src.AbsoluteExpiresAt))
+	p.ExpiresAt = minTime(now.Add(playbackLeaseDuration), minTime(sess.Absolute, src.AbsoluteExpiresAt))
 	src.Activity = now
 	src.ExpiresAt = minTime(now.Add(30*time.Minute), minTime(sess.Absolute, src.AbsoluteExpiresAt))
 	w.WriteHeader(204)
@@ -395,8 +451,10 @@ func (a *API) proxyMedia(w http.ResponseWriter, r *http.Request) {
 	}
 	resourceType := playbackResourceType(p, assetID, upstream)
 	diagnosticGeneration := p.DiagnosticGeneration
-	src.Activity = time.Now()
-	src.ExpiresAt = minTime(time.Now().Add(30*time.Minute), src.AbsoluteExpiresAt)
+	now := time.Now()
+	p.ExpiresAt = minTime(now.Add(playbackLeaseDuration), minTime(sess.Absolute, src.AbsoluteExpiresAt))
+	src.Activity = now
+	src.ExpiresAt = minTime(now.Add(30*time.Minute), minTime(sess.Absolute, src.AbsoluteExpiresAt))
 	playCtx := p.MediaCtx
 	if playCtx == nil {
 		playCtx = p.Ctx
@@ -406,6 +464,7 @@ func (a *API) proxyMedia(w http.ResponseWriter, r *http.Request) {
 	u, err := url.Parse(upstream)
 	if err != nil || !a.private.validMediaURL(u) {
 		a.setPlaybackDiagnostic(p, diagnosticGeneration, diagnosticDestinationRejected, 0, resourceType)
+		a.recordLiveMediaFailure(p, diagnosticDestinationRejected)
 		writeError(w, 502, "UPSTREAM_ERROR", "La solicitud al proveedor ha fallado.")
 		return
 	}
@@ -448,9 +507,11 @@ func (a *API) proxyMedia(w http.ResponseWriter, r *http.Request) {
 			cause = classifyMediaError(err)
 		}
 		a.setPlaybackDiagnostic(p, diagnosticGeneration, cause, 0, resourceType)
+		a.recordLiveMediaFailure(p, cause)
 		writeError(w, 502, "UPSTREAM_ERROR", "La solicitud al proveedor ha fallado.")
 		return
 	}
+	resp.Body = newIdleTimeoutReadCloser(resp.Body, mediaBodyIdleTimeout, cancel)
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		cause := attempt.getCause()
@@ -458,11 +519,13 @@ func (a *API) proxyMedia(w http.ResponseWriter, r *http.Request) {
 			cause = diagnosticInvalidResponse
 		}
 		a.setPlaybackDiagnostic(p, diagnosticGeneration, cause, 0, resourceType)
+		a.recordLiveMediaFailure(p, cause)
 		writeError(w, 502, "UPSTREAM_ERROR", "La solicitud al proveedor ha fallado.")
 		return
 	}
 	if resp.StatusCode != 200 && resp.StatusCode != 206 && resp.StatusCode != 416 {
 		a.setPlaybackDiagnostic(p, diagnosticGeneration, diagnosticUpstreamStatus, resp.StatusCode, resourceType)
+		a.recordLiveMediaFailure(p, diagnosticUpstreamStatus)
 		writeError(w, 502, "UPSTREAM_ERROR", "La solicitud al proveedor ha fallado.")
 		return
 	}
@@ -489,12 +552,15 @@ func (a *API) proxyMedia(w http.ResponseWriter, r *http.Request) {
 			// upstream Content-Length, ETag, Content-Range or Content-Type.
 			body, err := io.ReadAll(io.LimitReader(manifestReader, (5<<20)+1))
 			if err != nil {
-				a.setPlaybackDiagnostic(p, diagnosticGeneration, classifyMediaError(err), 0, resourceType)
+				cause := classifyMediaError(err)
+				a.setPlaybackDiagnostic(p, diagnosticGeneration, cause, 0, resourceType)
+				a.recordLiveMediaFailure(p, cause)
 				writeError(w, 502, "UPSTREAM_ERROR", "La solicitud al proveedor ha fallado.")
 				return
 			}
 			if len(body) > 5<<20 {
 				a.setPlaybackDiagnostic(p, diagnosticGeneration, diagnosticInvalidResponse, 0, resourceType)
+				a.recordLiveMediaFailure(p, diagnosticInvalidResponse)
 				writeError(w, 502, "UPSTREAM_ERROR", "La solicitud al proveedor ha fallado.")
 				return
 			}
@@ -503,6 +569,7 @@ func (a *API) proxyMedia(w http.ResponseWriter, r *http.Request) {
 			manifestText := strings.TrimSpace(string(body))
 			if !strings.HasPrefix(manifestText, "#EXTM3U") {
 				a.setPlaybackDiagnostic(p, diagnosticGeneration, diagnosticInvalidResponse, 0, resourceType)
+				a.recordLiveMediaFailure(p, diagnosticInvalidResponse)
 				writeError(w, 502, "UPSTREAM_ERROR", "La solicitud al proveedor ha fallado.")
 				return
 			}
@@ -517,6 +584,7 @@ func (a *API) proxyMedia(w http.ResponseWriter, r *http.Request) {
 					cause = policyCause
 				}
 				a.setPlaybackDiagnostic(p, diagnosticGeneration, cause, 0, resourceType)
+				a.recordLiveMediaFailure(p, cause)
 				writeError(w, 502, "UPSTREAM_ERROR", "La solicitud al proveedor ha fallado.")
 				return
 			}
@@ -535,12 +603,24 @@ func (a *API) proxyMedia(w http.ResponseWriter, r *http.Request) {
 	if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
 		w.Header().Set("Content-Length", "0")
 	}
+	if p.Format != "hls" {
+		a.recordLiveMediaSuccess(p)
+	}
 	w.WriteHeader(resp.StatusCode)
 	if r.Method == http.MethodHead || resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
+		if resourceType == "segment" {
+			a.recordLiveMediaSuccess(p)
+		}
 		return
 	}
 	if _, err := io.Copy(w, stream); err != nil && r.Context().Err() == nil {
-		a.setPlaybackDiagnostic(p, diagnosticGeneration, classifyMediaError(err), 0, resourceType)
+		cause := classifyMediaError(err)
+		a.setPlaybackDiagnostic(p, diagnosticGeneration, cause, 0, resourceType)
+		if cause == diagnosticTimeout {
+			a.recordLiveMediaFailure(p, cause)
+		}
+	} else if err == nil && resourceType == "segment" {
+		a.recordLiveMediaSuccess(p)
 	}
 }
 
@@ -690,7 +770,7 @@ func isHLSManifestPrefix(prefix []byte) bool {
 }
 
 func (s *privateState) newMediaClient() *http.Client {
-	return &http.Client{Transport: &http.Transport{Proxy: nil, ForceAttemptHTTP2: true, MaxIdleConns: 64, MaxIdleConnsPerHost: 16, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 30 * time.Second, IdleConnTimeout: 60 * time.Second, DialContext: s.dialMediaPublic}, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	return &http.Client{Transport: &http.Transport{Proxy: nil, ForceAttemptHTTP2: true, MaxIdleConns: 64, MaxIdleConnsPerHost: 16, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 15 * time.Second, IdleConnTimeout: 60 * time.Second, DialContext: s.dialMediaPublic}, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		attempt, _ := req.Context().Value(mediaAttemptKey{}).(*mediaAttempt)
 		if len(via) > 8 {
 			attempt.setCause(diagnosticRedirectLimit)

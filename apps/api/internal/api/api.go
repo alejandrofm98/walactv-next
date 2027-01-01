@@ -97,6 +97,7 @@ var apiContractCapabilities = []string{
 	"library-bulk-actions",
 	"library-item-state",
 	"continue-watching-next-up",
+	"live-channel-health",
 	"live-channel-navigation",
 	"live-guide-batch",
 	"live-guide-groups",
@@ -273,6 +274,7 @@ func (a *API) Shutdown(ctx context.Context) error {
 	if err := a.private.stopJanitor(ctx); err != nil {
 		return err
 	}
+	a.private.flushLiveHealth(context.Background())
 	if err := a.waitBackground(ctx); err != nil {
 		return err
 	}

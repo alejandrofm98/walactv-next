@@ -54,8 +54,12 @@ func (a *API) putLibraryItemState(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "INTEGRATION_STORE_UNAVAILABLE", "No se pudo comprobar el elemento de la biblioteca.")
 		return
 	}
-	if !owned || (kind != "movie" && kind != "episode") {
+	if !owned || (kind != "movie" && kind != "episode" && kind != "series") {
 		writeError(w, http.StatusNotFound, "NOT_FOUND", "No se encontró el elemento de la biblioteca.")
+		return
+	}
+	if kind == "series" && input.Action != libraryActionWatched && input.Action != libraryActionUnwatched {
+		writeError(w, http.StatusBadRequest, "INVALID_INPUT", "Acción no válida para una serie.")
 		return
 	}
 
@@ -73,7 +77,9 @@ func (a *API) putLibraryItemState(w http.ResponseWriter, r *http.Request) {
 	configured := a.traktConfigured()
 	var identity *traktMediaIdentity
 	var identityErr error
-	if connected && configured {
+	// Library-wide actions apply to movies and episodes. Series markers only
+	// track completed viewing; Trakt history remains episode-based.
+	if connected && configured && kind != "series" {
 		identity, identityErr = a.libraryActionIdentity(ctx, sess.User.ID, contentKey, kind)
 		if identityErr != nil {
 			writeError(w, http.StatusServiceUnavailable, "INTEGRATION_STORE_UNAVAILABLE", "No se pudo resolver la identidad exacta para Trakt.")
@@ -83,7 +89,7 @@ func (a *API) putLibraryItemState(w http.ResponseWriter, r *http.Request) {
 
 	syncStatus := "not_applicable"
 	errorCode := ""
-	if connected && !configured {
+	if kind != "series" && connected && !configured {
 		syncStatus, errorCode = "failed", "trakt_not_configured"
 	} else if connected && identity != nil {
 		syncStatus = "pending"
@@ -235,7 +241,7 @@ func (a *API) getLibraryItemState(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "INTEGRATION_STORE_UNAVAILABLE", "No se pudo comprobar el elemento de la biblioteca.")
 		return
 	}
-	if !owned || (kind != "movie" && kind != "episode") {
+	if !owned || (kind != "movie" && kind != "episode" && kind != "series") {
 		writeError(w, http.StatusNotFound, "NOT_FOUND", "No se encontró el elemento de la biblioteca.")
 		return
 	}
@@ -257,7 +263,7 @@ func (a *API) getLibraryWatched(w http.ResponseWriter, r *http.Request) {
 	if kind == "" {
 		kind = "movie"
 	}
-	if kind != "movie" && kind != "episode" {
+	if kind != "movie" && kind != "episode" && kind != "series" {
 		writeError(w, http.StatusBadRequest, "INVALID_INPUT", "Tipo de contenido no válido.")
 		return
 	}
@@ -559,7 +565,10 @@ func (a *API) ownedLibraryItemKind(ctx context.Context, userID, contentKey strin
 	if _, ok := a.private.knownContent(userID, contentKey, "episode"); ok {
 		return "episode", true, nil
 	}
-	for _, candidateKind := range []string{"movie", "episode"} {
+	if _, ok := a.private.knownContent(userID, contentKey, "series"); ok {
+		return "series", true, nil
+	}
+	for _, candidateKind := range []string{"movie", "episode", "series"} {
 		if _, found, err := a.favoriteDestination(ctx, userID, contentKey, candidateKind); err != nil {
 			return "", false, err
 		} else if found {

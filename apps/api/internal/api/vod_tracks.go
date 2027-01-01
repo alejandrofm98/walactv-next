@@ -536,29 +536,62 @@ func (a *API) runVODProbe(parent context.Context, p *playback, marker *vodJob) (
 	}()
 	ctx, cancel := context.WithTimeout(parent, vodProbeTimeout)
 	defer cancel()
-	args := []string{"-v", "error", "-protocol_whitelist", "http,tcp", "-probesize", strconv.FormatInt(vodProbeMaxBytes, 10), "-analyzeduration", "10000000", "-f", probeDemuxer(p.RootExtension()), "-show_entries", "stream=index,codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate:stream_tags=language,title:stream_disposition=default,forced,attached_pic:format=duration", "-of", "json", inputURL}
-	cmd := exec.CommandContext(ctx, "ffprobe", args...)
-	cmd.WaitDelay = 3 * time.Second
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/tmp", "LANG=C"}
-	cmd.Stderr = io.Discard
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return probeOutput{}, err
+	demuxer := probeDemuxer(p.RootExtension())
+	attempts := []string{}
+	if demuxer != "" {
+		// Prefer the declared container but fall back to content probing when the
+		// URL extension is wrong or the declared demuxer cannot parse it.
+		attempts = append(attempts, demuxer)
 	}
-	if err := cmd.Start(); err != nil {
-		return probeOutput{}, err
-	}
-	data, readErr := io.ReadAll(io.LimitReader(stdout, vodProbeMaxJSON+1))
-	waitErr := cmd.Wait()
-	if len(data) > vodProbeMaxJSON || readErr != nil {
-		return probeOutput{}, errors.New("probe failed or output limit exceeded")
-	}
+	attempts = append(attempts, "")
 	var result ffprobeResult
-	if err := json.Unmarshal(data, &result); err != nil || len(result.Streams) > vodProbeMaxStreams {
-		return probeOutput{}, errors.New("probe metadata invalid or limited")
+	var lastErr error
+	for _, attemptDemuxer := range attempts {
+		remaining.Store(vodProbeMaxBytes)
+		requests.Store(0)
+		partial.Store(false)
+		args := []string{"-v", "error", "-protocol_whitelist", "http,tcp", "-probesize", strconv.FormatInt(vodProbeMaxBytes, 10), "-analyzeduration", "10000000"}
+		if attemptDemuxer != "" {
+			args = append(args, "-f", attemptDemuxer)
+		}
+		args = append(args, "-show_entries", "stream=index,codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate:stream_tags=language,title:stream_disposition=default,forced,attached_pic:format=duration", "-of", "json", inputURL)
+		cmd := exec.CommandContext(ctx, "ffprobe", args...)
+		cmd.WaitDelay = 3 * time.Second
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/tmp", "LANG=C"}
+		cmd.Stderr = io.Discard
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if err := cmd.Start(); err != nil {
+			lastErr = err
+			continue
+		}
+		data, readErr := io.ReadAll(io.LimitReader(stdout, vodProbeMaxJSON+1))
+		waitErr := cmd.Wait()
+		if len(data) > vodProbeMaxJSON || readErr != nil {
+			lastErr = errors.New("probe failed or output limit exceeded")
+			continue
+		}
+		var parsed ffprobeResult
+		if err := json.Unmarshal(data, &parsed); err != nil || len(parsed.Streams) > vodProbeMaxStreams {
+			lastErr = errors.New("probe metadata invalid or limited")
+			continue
+		}
+		if waitErr != nil && len(parsed.Streams) == 0 {
+			lastErr = waitErr
+			continue
+		}
+		if waitErr != nil {
+			partial.Store(true)
+		}
+		result = parsed
+		lastErr = nil
+		break
 	}
-	if waitErr != nil {
-		partial.Store(true)
+	if lastErr != nil {
+		return probeOutput{}, lastErr
 	}
 	duration := 0.0
 	if parsed, parseErr := strconv.ParseFloat(strings.TrimSpace(result.Format.Duration), 64); parseErr == nil && parsed > 0 && parsed <= 7*24*3600 {
@@ -687,17 +720,25 @@ func (r *atomicLimitReader) Read(p []byte) (int, error) {
 }
 
 func probeDemuxer(ext string) string {
-	switch strings.ToLower(ext) {
-	case "mkv":
+	switch strings.ToLower(strings.TrimPrefix(ext, ".")) {
+	case "mkv", "webm":
 		return "matroska"
-	case "mp4", "m4v", "mov":
+	case "mp4", "m4v", "mov", "3gp":
 		return "mov"
 	case "avi":
 		return "avi"
-	case "ts":
+	case "ts", "m2ts", "mts":
 		return "mpegts"
+	case "flv":
+		return "flv"
+	case "wmv", "asf":
+		return "asf"
+	case "mpg", "mpeg":
+		return "mpeg"
+	case "ogv", "ogg":
+		return "ogg"
 	default:
-		return "mov"
+		return ""
 	}
 }
 func textSubtitleCodec(codec string) bool {
