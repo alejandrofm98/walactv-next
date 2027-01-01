@@ -3,6 +3,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { resolve, sep } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import type { CatalogItem, Source, Progress, SportsEvent, SportsEventsResponse } from '../src/app/models';
+import { alignExternalSubtitleCues } from '../src/app/features/player/subtitle-sync';
 
 const root = resolve('dist/walactv-web/browser');
 const source: Source = { id: 'a', label: 'Demo', accountKey: 'demo', kind: 'xtream', maxConnections: 4, expiresAt: '' };
@@ -1154,7 +1155,7 @@ test('reproductor: sincronización de subtítulos y búsqueda multilingüe en Op
     if (request.url().endsWith('/subtitles/auto')) {
       autoBodies.push(request.postDataJSON());
       return route.fulfill({ json: { status: 'ready', id: 'auto-subtitle-1234567890', label: 'Español auto', language: 'es',
-        cueCount: 1, vtt: 'WEBVTT\n\n00:01.000 --> 00:03.000\nHola\n', results: [
+        cueCount: 3, vtt: 'WEBVTT\n\n00:01.000 --> 00:03.000\nHola\n\n00:04.000 --> 00:05.000\nDos\n\n00:07.000 --> 00:08.000\nTres\n', results: [
           { id: 'auto-spanish-1234567890', label: 'Español auto 1', language: 'es', downloadCount: 60 },
           { id: 'auto-english-1234567890', label: 'English auto 1', language: 'en', downloadCount: 55 },
         ] } });
@@ -1210,6 +1211,19 @@ test('reproductor: sincronización de subtítulos y búsqueda multilingüe en Op
     return cue ? { start: cue.startTime, end: cue.endTime } : null;
   });
   await expect.poll(cueTimes).toMatchObject({ start: 1, end: 3 });
+  await page.evaluate(() => {
+    const video = document.querySelector('video')!;
+    const track = video.addTextTrack('subtitles', 'Referencia incrustada', 'es');
+    track.mode = 'hidden';
+    [[3.5, 5.5], [6.5, 7.5], [9.5, 10.5]].forEach(([start, end], index) => track.addCue(new VTTCue(start, end, `Ref ${index}`)));
+  });
+  await options.getByRole('button', { name: 'Alinear con pistas incrustadas' }).click();
+  await expect(options.locator('.sync-auto-message')).toContainText('Alineación automática aplicada');
+  await expect(options.locator('.sync-auto-message')).toContainText('Retrasados 2,5 s');
+  await expect.poll(cueTimes).toMatchObject({ start: 3.5, end: 5.5 });
+  await options.getByRole('button', { name: 'Restablecer' }).click();
+  await expect.poll(cueTimes).toMatchObject({ start: 1, end: 3 });
+  await expect(options.locator('.sync-auto-message')).toHaveCount(0);
   await options.getByRole('button', { name: 'Retrasar subtítulos medio segundo' }).click();
   await expect(options.locator('.subtitle-sync output')).toHaveText('Retrasados 0,5 s');
   await expect.poll(cueTimes).toMatchObject({ start: 1.5, end: 3.5 });
@@ -1232,4 +1246,54 @@ test('reproductor: sincronización de subtítulos y búsqueda multilingüe en Op
   await expect(options.locator('.subtitle-sync output')).toHaveText('Sincronizados');
   await expect.poll(cueTimes).toMatchObject({ start: 1, end: 3 });
   expect(errors).toEqual([]);
+});
+
+test('sincronización automática: corrige desfase y rechaza referencias no relacionadas', async ({ page }) => {
+  test.skip(page.viewportSize()!.width !== 1280, 'prueba unitaria de escritorio');
+  const reference = Array.from({ length: 40 }, (_, index) => {
+    const start = 20 + index * 4.3 + (index % 3) * 0.25;
+    return { start, end: start + 1.2 + (index % 2) * 0.4, text: `Ref ${index}` };
+  });
+  const external = reference.map((cue, index) => ({
+    start: cue.start + 4.7,
+    end: cue.end + 4.7,
+    text: `Traducido ${index}`,
+  }));
+  // A few SDH-only reference lines should not prevent alignment.
+  reference.push({ start: 25.1, end: 26.0, text: 'Sonido' }, { start: 121.4, end: 122.2, text: 'Música' });
+  reference.sort((left, right) => left.start - right.start);
+  const aligned = alignExternalSubtitleCues(reference, external);
+  expect(aligned).not.toBeNull();
+  expect(aligned!.changed).toBe(true);
+  expect(aligned!.offsetSeconds).toBeCloseTo(-4.7, 1);
+  expect(aligned!.cues[0].start).toBeCloseTo(external[0].start - 4.7, 2);
+  expect(aligned!.cues[0].end).toBeCloseTo(external[0].end - 4.7, 2);
+  const already = alignExternalSubtitleCues(reference, reference);
+  expect(already).not.toBeNull();
+  expect(already!.changed).toBe(false);
+  const unrelated = reference.map((cue, index) => ({
+    start: 10 + index * 1.37,
+    end: 10 + index * 1.37 + 0.5,
+    text: `Otra ${index}`,
+  }));
+  expect(alignExternalSubtitleCues(reference, unrelated)).toBeNull();
+
+  // Frame-rate drift: external subtitles run at a different speed across the film.
+  const longReference = Array.from({ length: 90 }, (_, index) => {
+    const start = 30 + index * 21.3 + (index % 4) * 0.35;
+    return { start, end: start + 1.4, text: `Ref ${index}` };
+  });
+  const driftScale = 1.0427;
+  const drifted = longReference.map((cue, index) => ({
+    start: (cue.start + 1.8) / driftScale,
+    end: (cue.end + 1.8) / driftScale,
+    text: `Traducido ${index}`,
+  }));
+  const corrected = alignExternalSubtitleCues(longReference, drifted);
+  expect(corrected).not.toBeNull();
+  expect(corrected!.changed).toBe(true);
+  expect(corrected!.scale).toBeCloseTo(driftScale, 2);
+  expect(corrected!.cues[0].start).toBeCloseTo(longReference[0].start, 0);
+  expect(corrected!.cues[corrected!.cues.length - 1].start).toBeCloseTo(longReference[longReference.length - 1].start, 0);
+  expect(corrected!.message).toContain('escala');
 });

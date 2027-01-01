@@ -31,7 +31,7 @@
                   <div class="subtitle-sync" [class.is-adjusted]="host.subtitleOffset() !== 0" role="group" aria-label="Sincronización de subtítulos">
                     <div class="subtitle-sync-head">
                       <span>Sincronización</span>
-                      <output aria-live="polite">{{ host.subtitleOffsetLabel() }}</output>
+                      <output aria-live="polite">{{ host.subtitleSyncSummary() }}</output>
                     </div>
                     <div class="sync-range" [style.--sync-start]="host.subtitleOffsetFillStart()" [style.--sync-end]="host.subtitleOffsetFillEnd()">
                       <div class="sync-range-track" aria-hidden="true"></div>
@@ -41,9 +41,13 @@
                     <div class="sync-scale" aria-hidden="true"><span>Adelantar</span><span>0</span><span>Retrasar</span></div>
                     <div class="subtitle-sync-actions">
                       <button type="button" (click)="host.adjustSubtitleOffset(host.subtitleOffsetStep * -1)" [disabled]="host.subtitleOffset() <= -host.subtitleOffsetLimit" aria-label="Adelantar subtítulos medio segundo" title="Adelantar medio segundo">−0,5 s</button>
-                      <button type="button" class="subtitle-sync-reset" (click)="host.resetSubtitleOffset()" [disabled]="host.subtitleOffset() === 0">Restablecer</button>
+                      <button type="button" class="subtitle-sync-reset" (click)="host.resetSubtitleOffset()" [disabled]="host.subtitleOffset() === 0 && !host.subtitleAutoSyncApplied()">Restablecer</button>
                       <button type="button" (click)="host.adjustSubtitleOffset(host.subtitleOffsetStep)" [disabled]="host.subtitleOffset() >= host.subtitleOffsetLimit" aria-label="Retrasar subtítulos medio segundo" title="Retrasar medio segundo">+0,5 s</button>
                     </div>
+                    @if (host.canAutoSyncSubtitles()) {
+                      <button type="button" class="subtitle-auto-sync" (click)="host.autoSyncSubtitles()" [disabled]="host.subtitleAutoSyncBusy() || host.trackSourcesBusy()"><svg class="player-icon" aria-hidden="true"><use href="/icons.svg#sliders"/></svg>{{ host.subtitleAutoSyncBusy() ? 'Analizando sincronía…' : 'Alinear con pistas incrustadas' }}</button>
+                    }
+                    @if (host.subtitleAutoSyncMessage()) { <small class="sync-auto-message" role="status">{{ host.subtitleAutoSyncMessage() }}</small> }
                   </div>
                   <div class="external-subtitle-section">
                     <fieldset class="subtitle-language-group">
@@ -131,7 +135,7 @@
                     }
                     <button type="button" class="more-item" (click)="openPanel('sync')">
                       <svg aria-hidden="true"><use href="/icons.svg#subtitles"/></svg>
-                      <span><strong>Sincronización</strong><small>{{ host.subtitleOffsetLabel() }}</small></span>
+                      <span><strong>Sincronización</strong><small>{{ host.subtitleSyncSummary() }}</small></span>
                       <svg class="more-item-chevron" aria-hidden="true"><use href="/icons.svg#chevron-right"/></svg>
                     </button>
                     <button type="button" class="more-item" (click)="openPanel('speed')">
@@ -157,7 +161,7 @@
                   <div class="more-sync" [class.is-adjusted]="host.subtitleOffset() !== 0" role="group" aria-label="Sincronización de subtítulos">
                     <div class="more-sync-head">
                       <div class="more-sync-direction">
-                        <strong>{{ host.subtitleOffsetDirection() }}</strong>
+                        <strong>{{ host.subtitleSyncHeadline() }}</strong>
                         <span>{{ host.subtitleOffsetEffectHint() }}</span>
                       </div>
                       <output class="more-sync-value" aria-live="polite">{{ host.subtitleOffsetValueLabel() }}</output>
@@ -169,13 +173,17 @@
                     </div>
                     <div class="sync-scale" aria-hidden="true"><span>Adelantar</span><span>0</span><span>Retrasar</span></div>
                     <p class="more-sync-hint">Mueve la barra hasta que el texto coincida con la voz.</p>
+                    @if (host.canAutoSyncSubtitles()) {
+                      <button type="button" class="more-sync-auto" (click)="host.autoSyncSubtitles()" [disabled]="host.subtitleAutoSyncBusy() || host.trackSourcesBusy()"><svg aria-hidden="true"><use href="/icons.svg#sliders"/></svg>{{ host.subtitleAutoSyncBusy() ? 'Analizando sincronía…' : 'Alinear con pistas incrustadas' }}</button>
+                    }
+                    @if (host.subtitleAutoSyncMessage()) { <p class="more-sync-auto-message" role="status">{{ host.subtitleAutoSyncMessage() }}</p> }
                     <div class="more-sync-actions">
                       <button type="button" (click)="host.adjustSubtitleOffset(-1)" [disabled]="host.subtitleOffset() <= -host.subtitleOffsetLimit" aria-label="Adelantar subtítulos un segundo">−1 s</button>
                       <button type="button" (click)="host.adjustSubtitleOffset(host.subtitleOffsetStep * -1)" [disabled]="host.subtitleOffset() <= -host.subtitleOffsetLimit" aria-label="Adelantar subtítulos medio segundo">−0,5 s</button>
                       <button type="button" (click)="host.adjustSubtitleOffset(host.subtitleOffsetStep)" [disabled]="host.subtitleOffset() >= host.subtitleOffsetLimit" aria-label="Retrasar subtítulos medio segundo">+0,5 s</button>
                       <button type="button" (click)="host.adjustSubtitleOffset(1)" [disabled]="host.subtitleOffset() >= host.subtitleOffsetLimit" aria-label="Retrasar subtítulos un segundo">+1 s</button>
                     </div>
-                    <button type="button" class="more-sync-reset" (click)="host.resetSubtitleOffset()" [disabled]="host.subtitleOffset() === 0">Restablecer sincronización</button>
+                    <button type="button" class="more-sync-reset" (click)="host.resetSubtitleOffset()" [disabled]="host.subtitleOffset() === 0 && !host.subtitleAutoSyncApplied()">Restablecer sincronización</button>
                   </div>
                 } @else if (panel() === 'speed') {
                   <div class="more-speed-grid" role="group" aria-label="Velocidad de reproducción">

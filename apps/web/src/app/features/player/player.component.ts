@@ -24,6 +24,7 @@ import { progressCompleted } from '../../core/progress';
 import { BingeSessionService } from '../../core/binge-session.service';
 import type { PlaybackPreferences } from '../../models';
 import { LiveRecoveryBudget } from './live-recovery';
+import { alignExternalSubtitleCues } from './subtitle-sync';
 import { liveHlsConfig } from './live-hls-config';
 
 type TrackChoice = { key: string; label: string; disabled?: boolean; lang?: string; forced?: boolean };
@@ -262,6 +263,9 @@ export class PlayerComponent implements OnInit, OnDestroy {
   readonly subtitleOffset = signal(0);
   readonly subtitleOffsetStep = SUBTITLE_OFFSET_STEP;
   readonly subtitleOffsetLimit = SUBTITLE_OFFSET_LIMIT;
+  readonly subtitleAutoSyncBusy = signal(false);
+  readonly subtitleAutoSyncApplied = signal(false);
+  readonly subtitleAutoSyncMessage = signal('');
   readonly playbackRate = signal(1);
   readonly stillWatchingOpen = signal(false);
   readonly visibleAudioChoices = computed(() => this.filterPreferredTrackChoices(this.audioChoices(), 'audio'));
@@ -336,6 +340,8 @@ export class PlayerComponent implements OnInit, OnDestroy {
   private cueAbort?: AbortController;
   private cueTrack?: TextTrack;
   private externalSubtitleCues: SubtitleCue[] = [];
+  private externalSubtitleBaseCues: SubtitleCue[] = [];
+  private subtitleAutoSyncGeneration = 0;
   private serverSubtitleCues: SubtitleCue[] = [];
   private externalSearchGeneration = 0;
   private generationSubtitleTrackId = '';
@@ -1076,6 +1082,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
     this.audioChoices.set([]); this.subtitleChoices.set([]); this.selectedAudio.set(''); this.selectedSubtitle.set('off'); this.tracksMessage.set(''); this.tracksBusy.set(false); this.inspectedTracks = []; this.trackRevision = '';
     this.externalSearchGeneration++; this.externalSubtitle.set(null); this.externalSubtitleResults.set([]); this.externalSubtitleCues = []; this.externalSearchBusy.set(false); this.externalSearchMessage.set(''); this.externalDownloadBusy.set(false);
     this.externalSubtitleLanguages.set(this.defaultExternalSubtitleLanguages()); this.subtitleOffset.set(0); this.serverSubtitleCues = []; this.stopNativeCueMirror(); this.nativeMirrorKey = '';
+    this.subtitleAutoSyncGeneration++; this.subtitleAutoSyncBusy.set(false); this.subtitleAutoSyncApplied.set(false); this.subtitleAutoSyncMessage.set(''); this.externalSubtitleBaseCues = [];
     this.transcodeSelection = {}; this.transcodeGeneration = ''; this.generationSubtitleTrackId = ''; this.autoTrackInspectionAttempted = false; this.autoTrackInspectionScheduled = false; this.autoExternalSubtitleAttempted = false; this.autoExternalSubtitleScheduled = false; this.subtitleSelectionTouched = false; this.controlsVisible.set(true);
     this.resetMediaInfo();
     this.resetPlaybackVersions();
@@ -3704,6 +3711,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
     this.subtitleSelectionTouched = true;
     const select = event.target as HTMLSelectElement;
     const key = select.value;
+    const changingSource = key !== this.selectedSubtitle();
     if (key.startsWith('external:')) {
       const external = this.externalSubtitle();
       if (!external || key !== `external:${external.id}`) {
@@ -3711,6 +3719,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
         this.syncTrackSelectValues();
         return;
       }
+      if (changingSource) this.resetSubtitleSyncForSourceChange();
       this.transcodeSelection = { ...this.transcodeSelection, subtitleTrackId: undefined };
       this.clearSubtitleCues();
       this.selectedSubtitle.set(key);
@@ -3730,6 +3739,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
         return;
       }
       if (this.transcoding() && this.generationSubtitleTrackId === track.id && !this.transcodeBusy()) {
+        if (changingSource) this.resetSubtitleSyncForSourceChange();
         const currentAudio = this.selectedAudio().startsWith('server:') ? this.selectedAudio().slice(7) : undefined;
         this.transcodeSelection = { trackRevision: this.trackRevision, subtitleTrackId: track.id, ...(currentAudio ? { audioTrackId: currentAudio } : {}) };
         this.clearSubtitleCues();
@@ -3746,6 +3756,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
         this.syncTrackSelectValues();
         return;
       }
+      if (changingSource) this.resetSubtitleSyncForSourceChange();
       const currentAudio = this.selectedAudio().startsWith('server:') ? this.selectedAudio().slice(7) : undefined;
       this.applyNativeSubtitleRendering('', false);
       this.startTranscode(true, this.logicalPosition(), {trackRevision: this.trackRevision, subtitleTrackId: track.id, ...(currentAudio ? {audioTrackId: currentAudio} : {})});
@@ -3753,6 +3764,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
       return;
     }
     if (key === 'off' && (this.selectedSubtitle().startsWith('server:') || this.selectedSubtitle().startsWith('external:'))) {
+      if (changingSource) this.resetSubtitleSyncForSourceChange();
       if (this.selectedSubtitle().startsWith('server:')) this.transcodeSelection = {...this.transcodeSelection, subtitleTrackId: undefined};
       if (this.selectedSubtitle().startsWith('external:')) this.externalSearchMessage.set('Subtítulos externos desactivados.');
       this.rememberTrackChoice('subtitle', 'off');
@@ -3762,6 +3774,7 @@ export class PlayerComponent implements OnInit, OnDestroy {
       this.syncTrackSelectValues();
       return;
     }
+    if (changingSource) this.resetSubtitleSyncForSourceChange();
     this.rememberTrackChoice('subtitle', key);
     if (this.hls) {
       this.hls.subtitleTrack = key.startsWith('hls-subtitle:') ? Number(key.slice(13)) : -1;
@@ -3902,6 +3915,8 @@ export class PlayerComponent implements OnInit, OnDestroy {
         language: (result.language || candidate.language || '').slice(0, 16),
       };
       this.externalSubtitleCues = cues;
+      this.externalSubtitleBaseCues = cues.map(cue => ({ ...cue }));
+      this.resetSubtitleSyncForSourceChange();
       this.externalSubtitle.set(external);
       this.transcodeSelection = { ...this.transcodeSelection, subtitleTrackId: undefined };
       this.clearSubtitleCues();
@@ -4047,6 +4062,113 @@ export class PlayerComponent implements OnInit, OnDestroy {
     return cues;
   }
 
+  canAutoSyncSubtitles(): boolean {
+    return this.selectedSubtitle().startsWith('external:') && this.externalSubtitleCues.length > 0;
+  }
+
+  subtitleSyncSummary(): string {
+    if (this.subtitleOffset() !== 0) return this.subtitleOffsetLabel();
+    if (this.subtitleAutoSyncApplied()) return 'Alineación automática';
+    return this.subtitleOffsetLabel();
+  }
+
+  subtitleSyncHeadline(): string {
+    if (this.subtitleOffset() !== 0) return this.subtitleOffsetDirection();
+    if (this.subtitleAutoSyncApplied()) return 'Alineación automática';
+    return 'Sincronizados';
+  }
+
+  private normalizeSyncCues(cues: SubtitleCue[]): SubtitleCue[] {
+    return cues
+      .filter(cue => Number.isFinite(cue.start) && Number.isFinite(cue.end) && cue.end > cue.start && cue.start >= 0 && !!cue.text)
+      .sort((left, right) => left.start - right.start || left.end - right.end);
+  }
+
+  private async collectReferenceSubtitleCues(playbackId: string, generation: string): Promise<SubtitleCue[]> {
+    const video = this.videoRef?.nativeElement;
+    let nativeCues: SubtitleCue[] = [];
+    if (video) {
+      for (let index = 0; index < video.textTracks.length; index++) {
+        const track = video.textTracks[index];
+        if (track.label === VOD_CUE_TRACK_LABEL || (track.kind !== 'subtitles' && track.kind !== 'captions')) continue;
+        const cues: SubtitleCue[] = [];
+        try {
+          for (const raw of Array.from(track.cues ?? [])) {
+            const cue = raw as VTTCue;
+            if (!cue?.text || !Number.isFinite(cue.startTime) || !Number.isFinite(cue.endTime) || cue.endTime <= cue.startTime) continue;
+            cues.push({ start: cue.startTime, end: cue.endTime, text: cue.text });
+            if (cues.length >= 2048) break;
+          }
+        } catch { continue; }
+        if (cues.length > nativeCues.length) nativeCues = cues;
+      }
+    }
+    if (nativeCues.length >= 3) return this.normalizeSyncCues(nativeCues);
+    if (!this.transcoding() || !generation || this.playback()?.id !== playbackId) return [];
+    try {
+      const endpoint = `/api/v1/playbacks/${encodeURIComponent(playbackId)}/transcode/${encodeURIComponent(generation)}/reference-subtitles.vtt`;
+      const response = await fetch(endpoint, { credentials: 'same-origin', cache: 'no-store', headers: { 'Accept': 'text/vtt' } });
+      if (!response.ok) return [];
+      return this.normalizeSyncCues(this.parseSubtitleCues(await response.text()));
+    } catch {
+      return [];
+    }
+  }
+
+  private resetSubtitleAutoSync(restoreCues = true): void {
+    this.subtitleAutoSyncGeneration++;
+    this.subtitleAutoSyncBusy.set(false);
+    this.subtitleAutoSyncApplied.set(false);
+    this.subtitleAutoSyncMessage.set('');
+    if (restoreCues && this.externalSubtitleBaseCues.length) {
+      this.externalSubtitleCues = this.externalSubtitleBaseCues.map(cue => ({ ...cue }));
+    }
+  }
+
+  private resetSubtitleSyncForSourceChange(): void {
+    this.timers.clearTimeout('subtitleOffsetApply');
+    this.subtitleOffset.set(0);
+    this.resetSubtitleAutoSync(true);
+  }
+
+  async autoSyncSubtitles(): Promise<void> {
+    if (!this.canAutoSyncSubtitles() || this.subtitleAutoSyncBusy() || this.closing) return;
+    const playback = this.playback();
+    if (!playback) return;
+    const generation = ++this.subtitleAutoSyncGeneration;
+    const playbackId = playback.id;
+    const selectedKey = this.selectedSubtitle();
+    const transcodeGeneration = this.transcodeGeneration;
+    this.subtitleAutoSyncBusy.set(true);
+    this.subtitleAutoSyncMessage.set('Analizando pistas incrustadas…');
+    try {
+      const reference = await this.collectReferenceSubtitleCues(playbackId, transcodeGeneration);
+      if (generation !== this.subtitleAutoSyncGeneration || this.closing || this.playback()?.id !== playbackId || this.selectedSubtitle() !== selectedKey || !this.canAutoSyncSubtitles()) return;
+      const base = this.externalSubtitleBaseCues.length
+        ? this.externalSubtitleBaseCues
+        : this.externalSubtitleCues.map(cue => ({ ...cue }));
+      const aligned = alignExternalSubtitleCues(reference, base);
+      if (!aligned) {
+        this.subtitleAutoSyncMessage.set(reference.length
+          ? 'No se pudo calcular una alineación fiable. Ajusta la barra manualmente.'
+          : 'No hay suficientes subtítulos incrustados para alinear.');
+        return;
+      }
+      this.timers.clearTimeout('subtitleOffsetApply');
+      this.subtitleOffset.set(0);
+      this.externalSubtitleCues = aligned.changed ? aligned.cues : base.map(cue => ({ ...cue }));
+      this.subtitleAutoSyncApplied.set(aligned.changed);
+      this.subtitleAutoSyncMessage.set(aligned.message);
+      this.applySelectedExternalSubtitle();
+    } catch {
+      if (generation === this.subtitleAutoSyncGeneration) {
+        this.subtitleAutoSyncMessage.set('No se pudo analizar la sincronización. Inténtalo de nuevo.');
+      }
+    } finally {
+      if (generation === this.subtitleAutoSyncGeneration) this.subtitleAutoSyncBusy.set(false);
+    }
+  }
+
   subtitleOffsetValueLabel(): string {
     const value = this.subtitleOffset();
     if (Math.abs(value) < 0.05) return '0,0 s';
@@ -4067,7 +4189,11 @@ export class PlayerComponent implements OnInit, OnDestroy {
 
   subtitleOffsetEffectHint(): string {
     const value = this.subtitleOffset();
-    if (Math.abs(value) < 0.05) return 'Alineados con la pista original.';
+    if (Math.abs(value) < 0.05) {
+      return this.subtitleAutoSyncApplied()
+        ? 'Alineados con las pistas incrustadas del vídeo.'
+        : 'Alineados con la pista original.';
+    }
     return value > 0
       ? 'Los subtítulos aparecen más tarde que la voz.'
       : 'Los subtítulos aparecen antes que la voz.';
@@ -4083,12 +4209,20 @@ export class PlayerComponent implements OnInit, OnDestroy {
     return `${Math.max(Math.min(position, 100), 50).toFixed(2)}%`;
   }
 
+  private cancelPendingAutoSync(): void {
+    if (!this.subtitleAutoSyncBusy()) return;
+    this.subtitleAutoSyncGeneration++;
+    this.subtitleAutoSyncBusy.set(false);
+  }
+
   setSubtitleOffset(event: Event): void {
     const input = event.target as HTMLInputElement | null;
     const raw = Number(input?.value);
     if (!Number.isFinite(raw)) return;
     const next = Math.round(Math.min(SUBTITLE_OFFSET_LIMIT, Math.max(-SUBTITLE_OFFSET_LIMIT, raw)) * 10) / 10;
     if (next === this.subtitleOffset()) return;
+    this.cancelPendingAutoSync();
+    this.subtitleAutoSyncMessage.set('');
     this.subtitleOffset.set(next);
     // Coalesce rapid drag events so cue rebuilds do not run on every pointer move.
     this.timers.setTimeout('subtitleOffsetApply', () => {
@@ -4100,6 +4234,8 @@ export class PlayerComponent implements OnInit, OnDestroy {
     if (!Number.isFinite(delta) || delta === 0) return;
     const next = Math.round(Math.min(SUBTITLE_OFFSET_LIMIT, Math.max(-SUBTITLE_OFFSET_LIMIT, this.subtitleOffset() + delta)) * 10) / 10;
     if (next === this.subtitleOffset()) return;
+    this.cancelPendingAutoSync();
+    this.subtitleAutoSyncMessage.set('');
     this.timers.clearTimeout('subtitleOffsetApply');
     this.subtitleOffset.set(next);
     this.applySubtitleOffsetChange();
@@ -4107,9 +4243,18 @@ export class PlayerComponent implements OnInit, OnDestroy {
   }
 
   resetSubtitleOffset(): void {
-    if (this.subtitleOffset() === 0) return;
+    if (this.subtitleOffset() === 0 && !this.subtitleAutoSyncApplied()) return;
     this.timers.clearTimeout('subtitleOffsetApply');
     this.subtitleOffset.set(0);
+    if (this.subtitleAutoSyncApplied()) {
+      const external = this.externalSubtitle();
+      this.resetSubtitleAutoSync(true);
+      if (external && this.selectedSubtitle() === `external:${external.id}` && this.externalSubtitleBaseCues.length) {
+        this.applySelectedExternalSubtitle();
+        this.revealControls();
+        return;
+      }
+    }
     this.applySubtitleOffsetChange();
     this.revealControls();
   }
@@ -4332,6 +4477,8 @@ export class PlayerComponent implements OnInit, OnDestroy {
         language: (result.language || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 16),
       };
       this.externalSubtitleCues = cues;
+      this.externalSubtitleBaseCues = cues.map(cue => ({ ...cue }));
+      this.resetSubtitleSyncForSourceChange();
       this.externalSubtitle.set(external);
       this.selectedSubtitle.set(`external:${external.id}`);
       this.applyNativeSubtitleRendering('', false);

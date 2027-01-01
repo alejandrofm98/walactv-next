@@ -276,6 +276,9 @@
 .subtitle-sync-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) minmax(0, 1fr); gap: 6px; }
 .track-options .subtitle-sync-actions button { justify-content: center; min-height: 44px; padding: 0 6px; text-align: center; font-size: 0.75rem; }
 .track-options .subtitle-sync-actions .subtitle-sync-reset { color: var(--color-text-soft); }
+.track-options .subtitle-auto-sync { justify-content: flex-start; gap: 8px; width: 100%; }
+.track-options .subtitle-auto-sync:disabled { cursor: wait; }
+.subtitle-sync .sync-auto-message { display: block; color: var(--color-text-soft); }
 .external-subtitle-section { display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid var(--color-line); }
 .subtitle-language-group { display: grid; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
 .subtitle-language-group legend { margin-bottom: 2px; padding: 0; color: var(--color-text-soft); font-size: 0.75rem; }
@@ -430,6 +433,26 @@
 .more-sync.is-adjusted .more-sync-value { color: var(--color-accent); }
 .more-sync .sync-range { margin: 2px 0 -2px; }
 .more-sync-hint { margin: 0; color: var(--color-text-muted); font-size: 0.75rem; line-height: 1.45; }
+.more-sync-auto {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid color-mix(in oklab, var(--color-accent) 42%, var(--color-line));
+  border-radius: 12px;
+  background: var(--color-accent-soft);
+  color: var(--color-text);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.more-sync-auto svg { width: 17px; height: 17px; color: var(--color-accent); }
+.more-sync-auto:hover:not(:disabled) { border-color: var(--color-accent); }
+.more-sync-auto:disabled { opacity: 0.6; cursor: wait; }
+.more-sync-auto-message { margin: 0; color: var(--color-text-soft); font-size: 0.75rem; line-height: 1.45; }
 .more-sync-actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding-top: 2px; }
 .more-sync-actions button {
   min-height: 46px;

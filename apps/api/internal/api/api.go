@@ -409,6 +409,7 @@ func (a *API) routes() {
 	a.mux.Handle("DELETE /api/v1/playbacks/{id}/transcode", a.auth(a.csrf(http.HandlerFunc(a.cancelVODTranscode))))
 	a.mux.Handle("GET /api/v1/playbacks/{id}/transcode/{generation}/{asset}", a.auth(http.HandlerFunc(a.serveVODAsset)))
 	a.mux.Handle("GET /api/v1/playbacks/{id}/transcode/{generation}/subtitles.vtt", a.auth(http.HandlerFunc(a.serveVODSubtitles)))
+	a.mux.Handle("GET /api/v1/playbacks/{id}/transcode/{generation}/reference-subtitles.vtt", a.auth(http.HandlerFunc(a.serveVODReferenceSubtitles)))
 	a.mux.Handle("POST /api/v1/playbacks/{id}/subtitles/search", a.auth(a.csrf(http.HandlerFunc(a.searchExternalSubtitles))))
 	a.mux.Handle("POST /api/v1/playbacks/{id}/subtitles/download", a.auth(a.csrf(http.HandlerFunc(a.downloadExternalSubtitle))))
 	a.mux.Handle("POST /api/v1/playbacks/{id}/subtitles/auto", a.auth(a.csrf(http.HandlerFunc(a.autoExternalSubtitle))))

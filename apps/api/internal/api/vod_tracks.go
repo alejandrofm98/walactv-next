@@ -212,6 +212,14 @@ type vodCue struct {
 }
 
 func (a *API) readVODSubtitles(job *vodJob, pipe io.ReadCloser) {
+	a.readVODCues(job, pipe, false)
+}
+
+func (a *API) readVODReferenceSubtitles(job *vodJob, pipe io.ReadCloser) {
+	a.readVODCues(job, pipe, true)
+}
+
+func (a *API) readVODCues(job *vodJob, pipe io.ReadCloser, reference bool) {
 	defer pipe.Close()
 	reader := bufio.NewReaderSize(pipe, 32*1024)
 	var block strings.Builder
@@ -223,12 +231,12 @@ func (a *API) readVODSubtitles(job *vodJob, pipe io.ReadCloser) {
 			block.WriteString(line)
 		}
 		if strings.TrimSpace(line) == "" {
-			a.storeVODCueBlock(job, block.String())
+			a.storeVODCueBlockFor(job, block.String(), reference)
 			block.Reset()
 		}
 		if err != nil {
 			if block.Len() > 0 {
-				a.storeVODCueBlock(job, block.String())
+				a.storeVODCueBlockFor(job, block.String(), reference)
 			}
 			return
 		}
@@ -256,6 +264,10 @@ func readBoundedCueLine(reader *bufio.Reader, limit int) (string, bool, error) {
 }
 
 func (a *API) storeVODCueBlock(job *vodJob, text string) {
+	a.storeVODCueBlockFor(job, text, false)
+}
+
+func (a *API) storeVODCueBlockFor(job *vodJob, text string, reference bool) {
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	timing := -1
 	for i, line := range lines {
@@ -310,6 +322,15 @@ func (a *API) storeVODCueBlock(job *vodJob, text string) {
 	cue := vodCue{Start: start, End: end, Text: cueText}
 	job.cueMu.Lock()
 	defer job.cueMu.Unlock()
+	if reference {
+		job.referenceCues = append(job.referenceCues, cue)
+		job.referenceCueBytes += len(cue.Text)
+		for len(job.referenceCues) > 0 && (len(job.referenceCues) > 8192 || job.referenceCueBytes > 8<<20) {
+			job.referenceCueBytes -= len(job.referenceCues[0].Text)
+			job.referenceCues = job.referenceCues[1:]
+		}
+		return
+	}
 	job.cues = append(job.cues, cue)
 	job.cueBytes += len(cue.Text)
 	for len(job.cues) > 0 && (len(job.cues) > 8192 || job.cueBytes > 8<<20) {
@@ -420,6 +441,61 @@ func (a *API) serveVODSubtitles(w http.ResponseWriter, r *http.Request) {
 	if output.Len() > 2<<20 {
 		writeError(w, http.StatusRequestEntityTooLarge, "CUES_LIMIT", "La ventana de subtítulos supera el límite permitido")
 		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = io.WriteString(w, output.String())
+}
+
+func (a *API) serveVODReferenceSubtitles(w http.ResponseWriter, r *http.Request) {
+	sess, id, generation := requestSession(r), r.PathValue("id"), r.PathValue("generation")
+	a.private.mu.Lock()
+	p := a.private.playbacks[id]
+	job := (*vodJob)(nil)
+	if p != nil && p.UserID == sess.User.ID && !p.Closing && !time.Now().After(p.ExpiresAt) && p.Format == "file" && p.VOD != nil && !p.VOD.pending && p.VOD.dir != "" && !p.VOD.failed.Load() && p.VOD.generation == generation && generation != "pending" && generation != "probe" && (p.VOD.referenceStream >= 0 || p.VOD.subtitleStream >= 0) {
+		job = p.VOD
+	}
+	a.private.mu.Unlock()
+	if job == nil {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", "Subtítulos de referencia no encontrados")
+		return
+	}
+	job.lastUse.Store(time.Now().UnixNano())
+	job.cueMu.Lock()
+	source := job.referenceCues
+	if job.referenceStream < 0 || job.referenceStream == job.subtitleStream || len(source) == 0 && len(job.cues) > 0 {
+		source = job.cues
+	}
+	cues := append([]vodCue(nil), source...)
+	job.cueMu.Unlock()
+	if len(cues) > 1024 {
+		sampled := make([]vodCue, 0, 1024)
+		step := float64(len(cues)) / 1024
+		for i := 0; i < 1024; i++ {
+			sampled = append(sampled, cues[int(float64(i)*step)])
+		}
+		cues = sampled
+	}
+	a.private.mu.Lock()
+	stillCurrent := a.private.playbacks[id] == p && p.UserID == sess.User.ID && !p.Closing && !time.Now().After(p.ExpiresAt) && p.VOD == job && job.generation == generation
+	a.private.mu.Unlock()
+	if !stillCurrent {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", "Subtítulos de referencia no encontrados")
+		return
+	}
+	var output strings.Builder
+	output.WriteString("WEBVTT\n\n")
+	for i, cue := range cues {
+		text := truncateSubtitleRunes(cue.Text, 120)
+		if text == "" {
+			continue
+		}
+		if output.Len() > 2<<20 {
+			writeError(w, http.StatusRequestEntityTooLarge, "CUES_LIMIT", "La referencia de subtítulos supera el límite permitido")
+			return
+		}
+		fmt.Fprintf(&output, "%d\n%s --> %s\n%s\n\n", i+1, formatVODTimestamp(cue.Start), formatVODTimestamp(cue.End), escapeVODVTT(text))
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/vtt; charset=utf-8")

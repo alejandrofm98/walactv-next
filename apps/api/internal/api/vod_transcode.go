@@ -29,39 +29,42 @@ const (
 )
 
 type vodJob struct {
-	generation      string
-	offset          float64
-	duration        float64
-	trackRevision   string
-	audioTrackID    string
-	subtitleTrackID string
-	audioStream     int
-	subtitleStream  int
-	dir             string
-	ctx             context.Context
-	cancel          context.CancelFunc
-	done            chan struct{}
-	started         chan struct{}
-	startOnce       sync.Once
-	doneOnce        sync.Once
-	inputURL        string
-	lastUse         atomic.Int64
-	failed          atomic.Bool
-	bytes           atomic.Int64
-	stopParent      func() bool
-	pending         bool
-	gatewayWG       sync.WaitGroup
-	inputMu         sync.Mutex
-	inputCancel     context.CancelFunc
-	inputDone       chan struct{}
-	inputWaiting    bool
-	diagnosticMu    sync.Mutex
-	failureCause    string
-	upstreamStatus  atomic.Int32
-	cueMu           sync.Mutex
-	cues            []vodCue
-	cueBytes        int
-	subtitleWG      sync.WaitGroup
+	generation        string
+	offset            float64
+	duration          float64
+	trackRevision     string
+	audioTrackID      string
+	subtitleTrackID   string
+	audioStream       int
+	subtitleStream    int
+	referenceStream   int
+	dir               string
+	ctx               context.Context
+	cancel            context.CancelFunc
+	done              chan struct{}
+	started           chan struct{}
+	startOnce         sync.Once
+	doneOnce          sync.Once
+	inputURL          string
+	lastUse           atomic.Int64
+	failed            atomic.Bool
+	bytes             atomic.Int64
+	stopParent        func() bool
+	pending           bool
+	gatewayWG         sync.WaitGroup
+	inputMu           sync.Mutex
+	inputCancel       context.CancelFunc
+	inputDone         chan struct{}
+	inputWaiting      bool
+	diagnosticMu      sync.Mutex
+	failureCause      string
+	upstreamStatus    atomic.Int32
+	cueMu             sync.Mutex
+	cues              []vodCue
+	cueBytes          int
+	referenceCues     []vodCue
+	referenceCueBytes int
+	subtitleWG        sync.WaitGroup
 }
 
 func (j *vodJob) stop() {
@@ -285,6 +288,20 @@ func (a *API) startVODTranscode(w http.ResponseWriter, r *http.Request) {
 	}
 	job.trackRevision, job.audioTrackID, job.subtitleTrackID = input.TrackRevision, input.AudioTrackID, input.SubtitleTrackID
 	job.audioStream, job.subtitleStream = audioStream, subtitleStream
+	referenceStream := subtitleStream
+	if referenceStream < 0 {
+		a.private.mu.Lock()
+		if p.Tracks != nil {
+			for _, track := range p.Tracks.tracks {
+				if track.Type == "subtitle" && track.Selectable {
+					referenceStream = track.streamIndex
+					break
+				}
+			}
+		}
+		a.private.mu.Unlock()
+	}
+	job.referenceStream = referenceStream
 	job.stopParent = context.AfterFunc(p.Ctx, job.cancel)
 	a.private.mu.Lock()
 	if a.private.shuttingDown || a.private.playbacks[id] != p || p.Closing || p.VOD != marker || marker.ctx.Err() != nil {
@@ -494,7 +511,7 @@ func (a *API) newVODJob(parent context.Context, p *playback, offset float64) (*v
 	_ = os.Chmod(dir, 0700)
 	_ = parent // job lifetime follows playback/session, not the short POST request.
 	ctx, cancel := context.WithTimeout(context.Background(), vodMaxLifetime)
-	job := &vodJob{generation: generation, offset: offset, dir: dir, ctx: ctx, cancel: cancel, done: make(chan struct{}), started: make(chan struct{}), audioStream: -1, subtitleStream: -1}
+	job := &vodJob{generation: generation, offset: offset, dir: dir, ctx: ctx, cancel: cancel, done: make(chan struct{}), started: make(chan struct{}), audioStream: -1, subtitleStream: -1, referenceStream: -1}
 	job.lastUse.Store(time.Now().UnixNano())
 	return job, nil
 }
@@ -504,10 +521,36 @@ func (a *API) startVODProcess(p *playback, job *vodJob) error {
 	if err != nil {
 		return err
 	}
-	var cueReader, cueWriter *os.File
-	if job.subtitleStream >= 0 {
+	referenceDistinct := job.referenceStream >= 0 && job.referenceStream != job.subtitleStream
+	primaryPipeStream := job.subtitleStream
+	primaryIsReference := false
+	if primaryPipeStream < 0 && job.referenceStream >= 0 {
+		primaryPipeStream = job.referenceStream
+		primaryIsReference = true
+	}
+	secondaryPipeStream := -1
+	if job.subtitleStream >= 0 && referenceDistinct {
+		secondaryPipeStream = job.referenceStream
+	}
+	var cueReader, cueWriter, referenceReader, referenceWriter *os.File
+	closePipes := func() {
+		for _, file := range []*os.File{cueReader, cueWriter, referenceReader, referenceWriter} {
+			if file != nil {
+				_ = file.Close()
+			}
+		}
+	}
+	if primaryPipeStream >= 0 {
 		cueReader, cueWriter, err = os.Pipe()
 		if err != nil {
+			_ = listener.Close()
+			return err
+		}
+	}
+	if secondaryPipeStream >= 0 {
+		referenceReader, referenceWriter, err = os.Pipe()
+		if err != nil {
+			closePipes()
 			_ = listener.Close()
 			return err
 		}
@@ -520,10 +563,13 @@ func (a *API) startVODProcess(p *playback, job *vodJob) error {
 		a.serveVODInput(w, r, p, job, secretPath)
 	}), ReadHeaderTimeout: 3 * time.Second, IdleTimeout: 10 * time.Second}
 	go func() { _ = inputServer.Serve(listener) }()
-	args := buildVODFFmpegArgsWithTracks(job.inputURL, job.dir, p.RootExtension(), job.offset, job.audioStream, job.subtitleStream)
+	args := buildVODFFmpegArgsWithStreams(job.inputURL, job.dir, p.RootExtension(), job.offset, job.audioStream, primaryPipeStream, secondaryPipeStream)
 	cmd := exec.CommandContext(job.ctx, "ffmpeg", args...)
 	if cueWriter != nil {
-		cmd.ExtraFiles = []*os.File{cueWriter}
+		cmd.ExtraFiles = append(cmd.ExtraFiles, cueWriter)
+	}
+	if referenceWriter != nil {
+		cmd.ExtraFiles = append(cmd.ExtraFiles, referenceWriter)
 	}
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/tmp", "LANG=C"}
 	cmd.Stdin = nil
@@ -531,12 +577,7 @@ func (a *API) startVODProcess(p *playback, job *vodJob) error {
 	cmd.Stderr = io.Discard
 	cmd.WaitDelay = 3 * time.Second
 	if err := cmd.Start(); err != nil {
-		if cueReader != nil {
-			_ = cueReader.Close()
-		}
-		if cueWriter != nil {
-			_ = cueWriter.Close()
-		}
+		closePipes()
 		_ = inputServer.Close()
 		_ = os.RemoveAll(job.dir)
 		if job.stopParent != nil {
@@ -546,9 +587,21 @@ func (a *API) startVODProcess(p *playback, job *vodJob) error {
 	}
 	if cueWriter != nil {
 		_ = cueWriter.Close()
+		cueWriter = nil
 		job.subtitleWG.Add(1)
-		go func() { defer job.subtitleWG.Done(); a.readVODSubtitles(job, cueReader) }()
+		if primaryIsReference {
+			go func() { defer job.subtitleWG.Done(); a.readVODReferenceSubtitles(job, cueReader) }()
+		} else {
+			go func() { defer job.subtitleWG.Done(); a.readVODSubtitles(job, cueReader) }()
+		}
 	}
+	if referenceWriter != nil {
+		_ = referenceWriter.Close()
+		referenceWriter = nil
+		job.subtitleWG.Add(1)
+		go func() { defer job.subtitleWG.Done(); a.readVODReferenceSubtitles(job, referenceReader) }()
+	}
+
 	go func() {
 		defer close(job.done)
 		defer func() {
@@ -669,6 +722,10 @@ func buildVODFFmpegArgs(inputURL, outputDir, ext string, offset float64) []strin
 }
 
 func buildVODFFmpegArgsWithTracks(inputURL, outputDir, ext string, offset float64, audioStream, subtitleStream int) []string {
+	return buildVODFFmpegArgsWithStreams(inputURL, outputDir, ext, offset, audioStream, subtitleStream, -1)
+}
+
+func buildVODFFmpegArgsWithStreams(inputURL, outputDir, ext string, offset float64, audioStream, subtitleStream, referenceStream int) []string {
 	args := []string{"-nostdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "http,tcp", "-threads", "2", "-filter_threads", "1"}
 	if strings.Contains(inputURL, "\x00") || !strings.HasPrefix(inputURL, "http://127.0.0.1:") {
 		return nil
@@ -693,10 +750,16 @@ func buildVODFFmpegArgsWithTracks(inputURL, outputDir, ext string, offset float6
 	// This keeps the HLS output zero-based after seeking while the separate
 	// WebVTT output (below) retains absolute source timestamps.
 	args = append(args, "-dn", "-vf", "scale='min(1280,iw)':'min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,setpts=PTS-STARTPTS", "-af", "asetpts=PTS-STARTPTS", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-crf", "23", "-maxrate", "2500k", "-bufsize", "5000k", "-threads:v", "2", "-c:a", "aac", "-ac", "2", "-b:a", "128k", "-threads:a", "1", "-force_key_frames", "expr:gte(t,n_forced*4)", "-f", "hls", "-hls_time", "4", "-hls_list_size", "12", "-hls_flags", "delete_segments+independent_segments+temp_file", "-hls_segment_filename", filepath.Join(outputDir, "segment_%06d.ts"), "-progress", "pipe:1", filepath.Join(outputDir, "index.m3u8"))
-	if subtitleStream >= 0 {
-		// Keep original absolute timestamps for the subtitle output so cues stay
+	if subtitleStream >= 0 || referenceStream >= 0 {
+		// Keep original absolute timestamps for subtitle outputs so cues stay
 		// aligned after seeking. The HLS output above resets its own timestamps.
-		args = append(args, "-copyts", "-map", fmt.Sprintf("0:%d?", subtitleStream), "-c:s", "webvtt", "-flush_packets", "1", "-f", "webvtt", "pipe:3")
+		args = append(args, "-copyts")
+	}
+	if subtitleStream >= 0 {
+		args = append(args, "-map", fmt.Sprintf("0:%d?", subtitleStream), "-c:s", "webvtt", "-flush_packets", "1", "-f", "webvtt", "pipe:3")
+	}
+	if referenceStream >= 0 {
+		args = append(args, "-map", fmt.Sprintf("0:%d?", referenceStream), "-c:s", "webvtt", "-flush_packets", "1", "-f", "webvtt", "pipe:4")
 	}
 	return args
 }
